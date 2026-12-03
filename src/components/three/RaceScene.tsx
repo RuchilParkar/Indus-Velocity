@@ -83,6 +83,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const driverNameRef = useRef(driverName);
   const storyChapterRef = useRef(storyChapter);
   const onStoryCompleteRef = useRef(onStoryComplete);
+  const onUpdateCameraModeRef = useRef(onUpdateCameraMode);
+  const onRaceCompleteRef = useRef(onRaceComplete);
 
   useEffect(() => {
     driverNameRef.current = driverName;
@@ -95,6 +97,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   useEffect(() => {
     onStoryCompleteRef.current = onStoryComplete;
   }, [onStoryComplete]);
+
+  useEffect(() => {
+    onUpdateCameraModeRef.current = onUpdateCameraMode;
+  }, [onUpdateCameraMode]);
+
+  useEffect(() => {
+    onRaceCompleteRef.current = onRaceComplete;
+  }, [onRaceComplete]);
 
   useMenuGamepadNavigation(isPaused || Boolean(results));
 
@@ -431,7 +441,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const idx = CAMERA_ORDER.indexOf(cameraModeRef.current);
         const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
         cameraModeRef.current = next;
-        onUpdateCameraMode(next);
+        onUpdateCameraModeRef.current(next);
       } else if (code === 'KeyB' && isRealRace && !pausedRef.current) {
         const { station, sampleDelta } = findNearestPitStation();
         if (sampleDelta <= pitQuickSamples && pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94)) {
@@ -610,7 +620,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const idx = CAMERA_ORDER.indexOf(cameraModeRef.current);
         const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
         cameraModeRef.current = next;
-        onUpdateCameraMode(next);
+        onUpdateCameraModeRef.current(next);
       }
       if (pad.pitPressed && isRealRace) {
         const { station, sampleDelta } = findNearestPitStation();
@@ -949,7 +959,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                   : 1.0;
           const prize = Math.round(basePrize * diffMult * (0.7 + raceConfig.laps * 0.1));
           setEarnedCredits(prize);
-          onRaceComplete(prize);
+          onRaceCompleteRef.current(prize);
+          if (playerFinishPos <= 3) {
+            soundEngine.playVictoryFanfare(playerFinishPos === 1);
+          }
 
           if (storyChapterRef.current && onStoryCompleteRef.current) {
             const outcome = onStoryCompleteRef.current(storyChapterRef.current.id, playerFinishPos);
@@ -1181,7 +1194,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [raceConfig, carUpgrades, raceKey, onUpdateCameraMode, onRaceComplete]);
+  }, [raceConfig, carUpgrades, raceKey]);
 
   const handleRestart = () => {
     setIsPaused(false);
@@ -1203,6 +1216,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         results={results}
         earnedCredits={earnedCredits}
         storyResult={storyResult}
+        driverName={driverName}
         trackName={getTrackById(raceConfig.trackId).name}
         raceMeta={`${raceConfig.raceCategory} · ${raceConfig.difficulty} · ${raceConfig.laps}L`}
         onSelectPitTyre={(compound) => {

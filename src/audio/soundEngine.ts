@@ -312,6 +312,29 @@ class SoundEngine {
     osc.stop(now + 0.3);
   }
 
+  public playVictoryFanfare(isWinner: boolean) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.soundVol <= 0.01 || this.isMuted) return;
+
+    const notes = isWinner ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.11;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.45);
+    });
+  }
+
   public startMenuMusic() {
     const ctx = this.ensureContext();
     if (!ctx || this.musicInterval !== null) return;

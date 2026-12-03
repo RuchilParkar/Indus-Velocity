@@ -40,6 +40,7 @@ interface RaceHUDProps {
   results: RaceResultEntry[] | null;
   earnedCredits: number;
   storyResult?: StoryResultSummary | null;
+  driverName: string;
   trackName: string;
   raceMeta: string;
   onSelectPitTyre: (compound: TyreCompound) => void;
@@ -59,6 +60,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   results,
   earnedCredits,
   storyResult = null,
+  driverName,
   trackName,
   raceMeta,
   onSelectPitTyre,
@@ -450,19 +452,70 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         const winnerEntry = results[0];
         const totalBonus = storyResult?.bonusRsAwarded ?? 0;
         const totalRsEarned = earnedCredits + totalBonus;
+        const pos = playerEntry?.position ?? results.length;
+        const isWinner = pos === 1;
+        const isPodium = pos <= 3;
 
         return (
           <div className="pointer-events-auto fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
             <div className="paddock-panel w-full max-w-3xl p-6 border-t-2 border-t-[#E10600] max-h-[92vh] flex flex-col">
-              {/* Header */}
-              <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/[0.08] shrink-0">
-                <div>
-                  <div className="flex items-center gap-2 text-xs text-[#A1A7B3]">
-                    <Trophy className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
-                    <span>Chequered flag · Official classification</span>
+              {/* Congratulation / Podium Celebration Banner */}
+              <div
+                className={`mb-4 px-4 py-3.5 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                  isWinner
+                    ? 'bg-[#211A0E] border-[#FACC15]/45'
+                    : isPodium
+                      ? 'bg-[#17211A] border-emerald-500/35'
+                      : 'bg-[#14171E] border-white/[0.08]'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 ${
+                      isWinner
+                        ? 'bg-[#FACC15] text-[#0A0B0E]'
+                        : isPodium
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-[#1C2029] text-[#A1A7B3]'
+                    }`}
+                  >
+                    <Trophy className="w-5 h-5" strokeWidth={1.75} />
                   </div>
-                  <h2 className="font-display text-2xl md:text-3xl font-semibold text-[#F4F5F7] mt-1">
-                    {trackName}
+                  <div>
+                    <div className="font-display text-lg md:text-xl font-semibold text-[#F4F5F7]">
+                      {isWinner
+                        ? `Congratulations, ${driverName}! Grand Prix Victory`
+                        : isPodium
+                          ? `Congratulations, ${driverName}! Podium Finish (P${pos})`
+                          : `Chequered Flag, ${driverName} — Finished P${pos}`}
+                    </div>
+                    <div className="text-xs text-[#A1A7B3]">
+                      {isWinner
+                        ? 'Top step of the podium · Fastest overall race run'
+                        : isPodium
+                          ? 'Strong race pace to secure championship podium silverware'
+                          : 'Official race classification recorded'}
+                    </div>
+                  </div>
+                </div>
+
+                {totalRsEarned > 0 && (
+                  <div className="px-3.5 py-2 rounded-md bg-[#12141A] border border-emerald-500/30 text-right shrink-0">
+                    <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                      Total payout
+                    </div>
+                    <div className="font-mono-tech text-sm font-semibold text-emerald-400">
+                      +Rs {totalRsEarned.toLocaleString()}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-white/[0.08] shrink-0">
+                <div>
+                  <h2 className="font-display text-xl md:text-2xl font-semibold text-[#F4F5F7]">
+                    {trackName} — Official Scoreboard
                   </h2>
                   <div className="font-mono-tech text-xs text-[#8E95A3] mt-0.5">
                     {raceMeta}
@@ -470,27 +523,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   </div>
                 </div>
 
-                {/* Top Summary Pills */}
-                <div className="flex items-center gap-2.5">
-                  {playerEntry && (
-                    <div className="px-3.5 py-2 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
-                      <div className="text-[10px] uppercase tracking-wider text-[#8E95A3]">Finish</div>
-                      <div className="font-mono-tech text-lg font-semibold text-[#F4F5F7]">
-                        P{playerEntry.position}
-                      </div>
+                <div className="flex items-center gap-2">
+                  <div className="px-3 py-1.5 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
+                    <div className="text-[10px] uppercase tracking-wider text-[#8E95A3]">Result</div>
+                    <div className="font-mono-tech text-base font-semibold text-[#F4F5F7]">
+                      P{pos}/{results.length}
                     </div>
-                  )}
-
-                  {totalRsEarned > 0 && (
-                    <div className="px-3.5 py-2 rounded-md bg-[#17211A] border border-emerald-500/30 text-right">
-                      <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                        Earnings
-                      </div>
-                      <div className="font-mono-tech text-sm font-semibold text-emerald-400">
-                        +Rs {totalRsEarned.toLocaleString()}
-                      </div>
-                    </div>
-                  )}
+                  </div>
                 </div>
               </div>
 

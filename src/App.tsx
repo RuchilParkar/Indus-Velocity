@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCarById } from './data/cars';
 import { STORY_CHAPTERS, getStoryChapterById } from './data/story';
 import { getTrackById } from './data/tracks';
 import { useGameConfig } from './hooks/useGameConfig';
 import { soundEngine } from './audio/soundEngine';
 import { useMenuGamepadNavigation } from './input/gamepad';
-import { MenuScreen, RaceConfig, StoryChapter } from './types/game';
+import { CameraMode, MenuScreen, RaceConfig, StoryChapter } from './types/game';
 import { ShowroomScene } from './components/three/ShowroomScene';
 import { RaceScene } from './components/three/RaceScene';
 import { TopBar } from './components/menu/TopBar';
@@ -110,6 +110,13 @@ export function App() {
     }
   };
 
+  const handleUpdateCameraMode = useCallback(
+    (mode: CameraMode) => {
+      updateSettings({ cameraMode: mode });
+    },
+    [updateSettings]
+  );
+
   const handleLaunchStoryChapter = (chapter: StoryChapter) => {
     setActiveStoryChapter(chapter);
     setIsRacing(true);
@@ -123,7 +130,7 @@ export function App() {
         settings={settings}
         driverName={driverName}
         storyChapter={activeStoryChapter}
-        onUpdateCameraMode={(mode) => updateSettings({ cameraMode: mode })}
+        onUpdateCameraMode={handleUpdateCameraMode}
         onRaceComplete={awardCredits}
         onStoryComplete={recordStoryAttempt}
         onLaunchStoryChapter={(nextId) => {
