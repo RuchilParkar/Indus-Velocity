@@ -1,0 +1,447 @@
+import React, { useState } from 'react';
+import {
+  ArrowUpCircle,
+  Check,
+  Coins,
+  Lock,
+  MoveHorizontal,
+  RotateCcw,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import {
+  FORMULA_CARS,
+  UPGRADE_CATALOG,
+  UPGRADE_COSTS,
+  getUpgradedCarSpecs,
+} from '../../data/cars';
+import { CarUpgrades, FormulaCar, UpgradeCategory } from '../../types/game';
+import { soundEngine } from '../../audio/soundEngine';
+
+interface GarageViewProps {
+  selectedCarId: string;
+  previewCarId: string;
+  credits: number;
+  isCarUnlocked: (carId: string) => boolean;
+  getCarUpgrades: (carId: string) => CarUpgrades;
+  onPreviewCar: (carId: string) => void;
+  onSelectCar: (carId: string) => void;
+  onUnlockCar: (carId: string) => boolean;
+  onPurchaseUpgrade: (carId: string, category: UpgradeCategory) => boolean;
+  onRefundUpgrades: (carId: string) => void;
+}
+
+interface StatBarProps {
+  label: string;
+  baseValue: number;
+  effectiveValue: number;
+}
+
+const StatBar: React.FC<StatBarProps> = ({ label, baseValue, effectiveValue }) => {
+  const bonus = effectiveValue - baseValue;
+  return (
+    <div>
+      <div className="flex items-center justify-between text-xs mb-1.5">
+        <span className="text-[#A1A7B3]">{label}</span>
+        <span className="font-mono-tech font-medium text-[#F4F5F7]">
+          {effectiveValue}
+          <span className="text-[#6E7685]">/100</span>
+          {bonus > 0 && <span className="ml-1.5 text-emerald-400">+{bonus}</span>}
+        </span>
+      </div>
+      <div className="h-1.5 rounded-sm bg-[#1F232D] overflow-hidden flex">
+        <div
+          className="h-full bg-[#E10600] transition-colors"
+          style={{ width: `${baseValue}%` }}
+        />
+        {bonus > 0 && (
+          <div
+            className="h-full bg-emerald-400 transition-colors"
+            style={{ width: `${bonus}%` }}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const GarageView: React.FC<GarageViewProps> = ({
+  selectedCarId,
+  previewCarId,
+  credits,
+  isCarUnlocked,
+  getCarUpgrades,
+  onPreviewCar,
+  onSelectCar,
+  onUnlockCar,
+  onPurchaseUpgrade,
+  onRefundUpgrades,
+}) => {
+  const [rightTab, setRightTab] = useState<'specs' | 'upgrades'>('specs');
+
+  const activePreview: FormulaCar =
+    FORMULA_CARS.find((c) => c.id === previewCarId) ?? FORMULA_CARS[0];
+  const isEquipped = activePreview.id === selectedCarId;
+  const unlocked = isCarUnlocked(activePreview.id);
+  const price = activePreview.priceCredits ?? 0;
+  const canUnlock = !unlocked && credits >= price;
+  const currentUpgrades = getCarUpgrades(activePreview.id);
+  const upgradedSpecs = getUpgradedCarSpecs(activePreview.specs, currentUpgrades);
+  const totalUpgradeLevel =
+    currentUpgrades.engine +
+    currentUpgrades.aero +
+    currentUpgrades.chassis +
+    currentUpgrades.brakes;
+
+  return (
+    <div className="relative z-10 flex-1 flex flex-col justify-between px-6 md:px-8 py-5 pointer-events-none min-h-0">
+      <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col lg:flex-row justify-between gap-6 items-stretch min-h-0">
+        {/* Left: Formula Fleet */}
+        <div className="pointer-events-auto w-full lg:w-72 flex flex-col min-h-0 max-h-[72vh]">
+          <div className="text-xs font-medium text-[#A1A7B3] mb-2 shrink-0">
+            Formula cars ({FORMULA_CARS.length})
+          </div>
+          <div className="flex-1 overflow-y-auto custom-scroll pr-1 space-y-2">
+            {FORMULA_CARS.map((car) => {
+              const isSelected = car.id === selectedCarId;
+              const isInspected = car.id === previewCarId;
+              const carUnlocked = isCarUnlocked(car.id);
+              const upg = getCarUpgrades(car.id);
+              const stageSum = upg.engine + upg.aero + upg.chassis + upg.brakes;
+
+              return (
+                <button
+                  key={car.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onPreviewCar(car.id);
+                  }}
+                  onMouseEnter={() => soundEngine.playHover()}
+                  className={`w-full px-3.5 py-3 rounded-md border text-left transition-colors cursor-pointer ${
+                    isInspected
+                      ? 'bg-[#181B22] border-[#E10600]'
+                      : 'bg-[#12141A]/90 border-white/[0.07] hover:border-white/[0.16]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-1 h-7 rounded-sm shrink-0"
+                        style={{
+                          backgroundColor: car.design.isHyperPrototype
+                            ? '#D90400'
+                            : car.livery.primary,
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#F4F5F7] truncate">
+                          {car.name}
+                        </div>
+                        <div className="text-xs text-[#8E95A3] truncate mt-0.5">
+                          {car.team}
+                          {stageSum > 0 && (
+                            <span className="ml-1.5 text-emerald-400 font-mono-tech">
+                              · +{stageSum}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {isSelected ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#E10600] shrink-0">
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        Active
+                      </span>
+                    ) : !carUnlocked ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono-tech text-[#D4AF37] shrink-0">
+                        <Lock className="w-3 h-3" strokeWidth={1.5} />
+                        Rs {(car.priceCredits ?? 0).toLocaleString()}
+                      </span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Center Orbit Hint */}
+        <div className="hidden lg:flex flex-col items-center justify-end pb-3">
+          <div className="flex items-center gap-2 px-3.5 py-2 rounded-md bg-[#12141A]/85 border border-white/[0.08] text-xs text-[#A1A7B3]">
+            <MoveHorizontal className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+            <span>Drag viewport to orbit chassis</span>
+          </div>
+        </div>
+
+        {/* Right: Specifications & Upgrades */}
+        <div className="pointer-events-auto w-full lg:w-96 paddock-panel p-5 self-start max-h-[76vh] flex flex-col">
+          <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-white/[0.07] shrink-0">
+            <div>
+              <div className="font-mono-tech text-xs text-[#6E7685]">
+                {activePreview.chassis} · #{activePreview.number}
+              </div>
+              <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-0.5">
+                {activePreview.name}
+              </h2>
+            </div>
+
+            <div className="text-right shrink-0">
+              <div className="text-[11px] text-[#6E7685]">Budget</div>
+              <div className="font-mono-tech text-xs font-medium text-[#F4F5F7] flex items-center gap-1 justify-end mt-0.5">
+                <Coins className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                Rs {credits.toLocaleString()}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 mt-3.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setRightTab('specs');
+              }}
+              className={`h-9 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                rightTab === 'specs'
+                  ? 'bg-[#1F232D] border-white/[0.2] text-[#F4F5F7]'
+                  : 'bg-[#12141A] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+              }`}
+            >
+              Specifications
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setRightTab('upgrades');
+              }}
+              className={`h-9 rounded-md text-xs font-medium border flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                rightTab === 'upgrades'
+                  ? 'bg-[#1F232D] border-white/[0.2] text-[#F4F5F7]'
+                  : 'bg-[#12141A] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Upgrades ({totalUpgradeLevel}/12)</span>
+            </button>
+          </div>
+
+          <div className="mt-4 flex-1 overflow-y-auto custom-scroll pr-1">
+            {rightTab === 'specs' ? (
+              <>
+                <p className="text-xs text-[#A1A7B3] leading-relaxed">{activePreview.tagline}</p>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  <span className="px-2 py-0.5 rounded bg-[#181B22] border border-white/[0.06] text-[11px] font-mono-tech text-[#A1A7B3]">
+                    {activePreview.design.noseStyle} nose
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[#181B22] border border-white/[0.06] text-[11px] font-mono-tech text-[#A1A7B3]">
+                    {activePreview.design.sidepodStyle} pods
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-[#181B22] border border-white/[0.06] text-[11px] font-mono-tech text-[#A1A7B3]">
+                    {activePreview.design.rearWingStyle} wing
+                  </span>
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  <StatBar
+                    label="Top speed"
+                    baseValue={activePreview.specs.topSpeed}
+                    effectiveValue={upgradedSpecs.topSpeed}
+                  />
+                  <StatBar
+                    label="Acceleration"
+                    baseValue={activePreview.specs.acceleration}
+                    effectiveValue={upgradedSpecs.acceleration}
+                  />
+                  <StatBar
+                    label="Handling"
+                    baseValue={activePreview.specs.handling}
+                    effectiveValue={upgradedSpecs.handling}
+                  />
+                  <StatBar
+                    label="Braking"
+                    baseValue={activePreview.specs.braking}
+                    effectiveValue={upgradedSpecs.braking}
+                  />
+                  <StatBar
+                    label="Downforce"
+                    baseValue={activePreview.specs.downforce}
+                    effectiveValue={upgradedSpecs.downforce}
+                  />
+                </div>
+
+                <div className="mt-4 pt-3.5 border-t border-white/[0.07] grid grid-cols-2 gap-y-3 gap-x-4 text-xs">
+                  <div>
+                    <div className="text-[#6E7685]">Max velocity</div>
+                    <div className="font-mono-tech font-medium text-[#F4F5F7] mt-0.5">
+                      {upgradedSpecs.maxSpeedKmh} km/h
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#6E7685]">0–100 km/h</div>
+                    <div className="font-mono-tech font-medium text-[#F4F5F7] mt-0.5">
+                      {upgradedSpecs.zeroToHundredSec} s
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#6E7685]">Output</div>
+                    <div className="font-mono-tech font-medium text-[#F4F5F7] mt-0.5">
+                      {upgradedSpecs.horsepower} HP
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#6E7685]">Min weight</div>
+                    <div className="font-mono-tech font-medium text-[#F4F5F7] mt-0.5">
+                      {upgradedSpecs.weightKg} kg
+                    </div>
+                  </div>
+                  <div className="col-span-2">
+                    <div className="text-[#6E7685]">Power unit</div>
+                    <div className="text-[#F4F5F7] flex items-center gap-1.5 mt-0.5">
+                      <Zap className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                      <span>{activePreview.specs.powerUnit}</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                {UPGRADE_CATALOG.map((item) => {
+                  const level = currentUpgrades[item.key];
+                  const isMax = level >= 3;
+                  const nextCost = isMax ? 0 : UPGRADE_COSTS[level + 1];
+                  const canAfford = !isMax && credits >= nextCost;
+
+                  return (
+                    <div
+                      key={item.key}
+                      className="p-3.5 rounded-md bg-[#14171E] border border-white/[0.07] space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-[#F4F5F7]">{item.name}</div>
+                          <div className="text-xs text-[#6E7685] mt-0.5">{item.subtitle}</div>
+                          <div className="text-[11px] font-medium text-emerald-400 mt-1">
+                            {item.effectText}
+                          </div>
+                        </div>
+                        <span className="font-mono-tech text-xs text-[#A1A7B3] shrink-0">
+                          {level}/3
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[1, 2, 3].map((s) => (
+                          <div
+                            key={s}
+                            className={`h-1 rounded-sm ${
+                              s <= level ? 'bg-[#E10600]' : 'bg-[#232732]'
+                            }`}
+                          />
+                        ))}
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={!unlocked || isMax || !canAfford}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onPurchaseUpgrade(activePreview.id, item.key);
+                          }}
+                          className={`flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors ${
+                            !unlocked
+                              ? 'bg-[#181B22] border-white/[0.07] text-[#6E7685] cursor-not-allowed'
+                              : isMax
+                                ? 'bg-[#17211A] border-emerald-500/30 text-emerald-400 cursor-default'
+                                : canAfford
+                                  ? 'bg-[#E10600] hover:bg-[#C90600] border-[#E10600] text-[#F4F5F7] cursor-pointer'
+                                  : 'bg-[#181B22] border-white/[0.07] text-[#6E7685] cursor-not-allowed'
+                          }`}
+                        >
+                          <ArrowUpCircle className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          <span>
+                            {!unlocked
+                              ? 'Unlock car first'
+                              : isMax
+                                ? 'Max stage'
+                                : `Install (Rs ${nextCost.toLocaleString()})`}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {totalUpgradeLevel > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onRefundUpgrades(activePreview.id);
+                    }}
+                    className="w-full h-9 px-3 rounded-md bg-[#14171E] hover:bg-[#1C2029] border border-white/[0.08] text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Refund upgrades</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {!unlocked ? (
+            <button
+              type="button"
+              disabled={!canUnlock}
+              onClick={() => {
+                soundEngine.playClick();
+                if (onUnlockCar(activePreview.id)) {
+                  onSelectCar(activePreview.id);
+                }
+              }}
+              className={`mt-4 w-full h-10 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors shrink-0 ${
+                canUnlock
+                  ? 'bg-[#D4AF37] hover:bg-[#c5a02e] text-[#0A0B0E] cursor-pointer'
+                  : 'bg-[#181B22] border border-white/[0.08] text-[#8E95A3] cursor-not-allowed'
+              }`}
+            >
+              <Lock className="w-4 h-4" strokeWidth={1.5} />
+              <span>
+                {canUnlock
+                  ? `Unlock for Rs ${price.toLocaleString()}`
+                  : `Need Rs ${(price - credits).toLocaleString()} more (Rs ${price.toLocaleString()})`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isEquipped}
+              onClick={() => {
+                soundEngine.playClick();
+                onSelectCar(activePreview.id);
+              }}
+              className={`mt-4 w-full h-10 rounded-md text-sm font-semibold flex items-center justify-center gap-2 transition-colors shrink-0 ${
+                isEquipped
+                  ? 'bg-[#17211A] text-emerald-400 border border-emerald-500/30 cursor-default'
+                  : 'bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] cursor-pointer'
+              }`}
+            >
+              {isEquipped ? (
+                <>
+                  <Check className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Selected car</span>
+                </>
+              ) : (
+                <span>Select car</span>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

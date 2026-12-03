@@ -1,0 +1,337 @@
+import React, { useState } from 'react';
+import { Camera, Check, Gamepad2, Keyboard, Monitor, Music, RotateCcw, User, Volume2 } from 'lucide-react';
+import { CameraMode, GameSettings, GraphicsQuality } from '../../types/game';
+import { soundEngine } from '../../audio/soundEngine';
+import { useConnectedGamepad } from '../../input/gamepad';
+
+interface SettingsViewProps {
+  driverName: string;
+  settings: GameSettings;
+  onSetDriverName: (name: string) => void;
+  onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onResetSettings: () => void;
+}
+
+const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; desc: string }> = [
+  { id: 'Low', desc: '1.0x render scale, shadows off for integrated GPUs' },
+  { id: 'Medium', desc: '1.35x scale with antialiasing, balanced clarity' },
+  { id: 'High', desc: 'Full resolution, antialiasing, and dynamic shadows' },
+];
+
+const CAMERA_MODES: Array<{ id: CameraMode; desc: string }> = [
+  { id: 'Chase', desc: 'Rear pursuit angle' },
+  { id: 'Cockpit', desc: 'Driver eye-line over halo' },
+  { id: 'TV Pod', desc: 'Overhead airbox cam' },
+  { id: 'Far Chase', desc: 'Wide pack view' },
+];
+
+const KEYBOARD_CONTROLS = [
+  { action: 'Throttle', keys: 'W / ↑' },
+  { action: 'Brake and reverse', keys: 'S / ↓' },
+  { action: 'Steer left / right', keys: 'A / D or ← / →' },
+  { action: 'DRS boost', keys: 'Space' },
+  { action: 'Enter pit box (Real Race)', keys: 'B' },
+  { action: 'Switch camera', keys: 'C' },
+  { action: 'Reset to track', keys: 'R' },
+  { action: 'Pause race', keys: 'Esc / P' },
+];
+
+const GAMEPAD_CONTROLS = [
+  { action: 'Throttle', keys: 'RT / R2 or A / Cross' },
+  { action: 'Brake and reverse', keys: 'LT / L2 or X / Square' },
+  { action: 'Steer left / right', keys: 'Left Stick or D-Pad ◀ / ▶' },
+  { action: 'DRS boost', keys: 'B / Circle or RB / R1' },
+  { action: 'Enter pit box (Real Race)', keys: 'LB / L1' },
+  { action: 'Switch camera', keys: 'Y / Triangle' },
+  { action: 'Reset to track', keys: 'Back / Share' },
+  { action: 'Pause & menus', keys: 'Start · D-Pad + A / B' },
+];
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  driverName,
+  settings,
+  onSetDriverName,
+  onUpdateSettings,
+  onResetSettings,
+}) => {
+  const gamepad = useConnectedGamepad();
+  const [controlTab, setControlTab] = useState<'keyboard' | 'controller'>(
+    gamepad.connected ? 'controller' : 'keyboard'
+  );
+  const [nameDraft, setNameDraft] = useState(driverName);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const activeControls = controlTab === 'controller' ? GAMEPAD_CONTROLS : KEYBOARD_CONTROLS;
+
+  const handleSaveName = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = nameDraft.trim();
+    if (!cleaned) return;
+    soundEngine.playClick();
+    onSetDriverName(cleaned);
+    setSavedNotice(true);
+    window.setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  return (
+    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-6 md:px-8 py-6">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-7 space-y-5">
+          {/* Driver Profile */}
+          <form onSubmit={handleSaveName} className="paddock-panel p-6">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2.5">
+                <User className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
+                <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
+                  Driver profile
+                </h2>
+              </div>
+              <span className="text-[11px] text-[#6E7685]">Saved on this device</span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                maxLength={18}
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                aria-label="Driver name"
+                className="flex-1 h-9 px-3 rounded-md bg-[#14171E] border border-white/[0.1] focus:border-[#E10600] text-sm text-[#F4F5F7] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!nameDraft.trim()}
+                className="h-9 px-4 rounded-md bg-[#E10600] hover:bg-[#C90600] disabled:bg-[#181B22] disabled:text-[#6E7685] text-[#F4F5F7] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {savedNotice && <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                <span>{savedNotice ? 'Saved' : 'Save name'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Graphics Quality */}
+          <div className="paddock-panel p-6">
+            <div className="flex items-center gap-2.5 mb-4">
+              <Monitor className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
+                Graphics quality
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {GRAPHICS_OPTIONS.map((opt) => {
+                const active = settings.graphicsQuality === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onUpdateSettings({ graphicsQuality: opt.id });
+                    }}
+                    className={`p-3.5 rounded-md border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                        : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold text-[#F4F5F7]">{opt.id}</div>
+                    <p className="text-xs text-[#6E7685] mt-1 leading-snug">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Audio Mix */}
+          <div className="paddock-panel p-6 space-y-5">
+            <div className="flex items-center gap-2.5">
+              <Volume2 className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">Audio mix</h2>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="text-[#A1A7B3] flex items-center gap-2">
+                  <Volume2 className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                  Sound effects and engine
+                </span>
+                <span className="font-mono-tech font-medium text-[#F4F5F7]">
+                  {settings.soundVolume}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={settings.soundVolume}
+                onChange={(e) => onUpdateSettings({ soundVolume: Number(e.target.value) })}
+                className="racing-slider w-full"
+                aria-label="Sound volume"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2">
+                <span className="text-[#A1A7B3] flex items-center gap-2">
+                  <Music className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                  Menu music volume
+                </span>
+                <span className="font-mono-tech font-medium text-[#F4F5F7]">
+                  {settings.musicVolume}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={settings.musicVolume}
+                onChange={(e) => onUpdateSettings({ musicVolume: Number(e.target.value) })}
+                className="racing-slider w-full"
+                aria-label="Music volume"
+              />
+            </div>
+          </div>
+
+          {/* Camera Settings */}
+          <div className="paddock-panel p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Camera className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
+                Camera settings
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {CAMERA_MODES.map((cam) => {
+                const active = settings.cameraMode === cam.id;
+                return (
+                  <button
+                    key={cam.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onUpdateSettings({ cameraMode: cam.id });
+                    }}
+                    className={`p-3 rounded-md border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                        : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-[#F4F5F7]">{cam.id}</div>
+                    <div className="text-[11px] text-[#6E7685] mt-1">{cam.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 flex flex-wrap gap-6">
+              <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showMinimap}
+                  onChange={(e) => onUpdateSettings({ showMinimap: e.target.checked })}
+                  className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                />
+                <span>Show track radar minimap</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showRacingLine}
+                  onChange={(e) => onUpdateSettings({ showRacingLine: e.target.checked })}
+                  className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                />
+                <span>Show racing line guide</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Control Instructions */}
+        <div className="lg:col-span-5 paddock-panel p-6 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+            <div className="flex items-center gap-2.5">
+              {controlTab === 'controller' ? (
+                <Gamepad2 className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              ) : (
+                <Keyboard className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              )}
+              <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
+                Control instructions
+              </h2>
+            </div>
+
+            <span
+              className={`text-[11px] font-mono-tech px-2 py-0.5 rounded border ${
+                gamepad.connected
+                  ? 'bg-[#17211A] border-emerald-500/30 text-emerald-400'
+                  : 'bg-[#14171E] border-white/[0.07] text-[#8E95A3]'
+              }`}
+            >
+              {gamepad.connected ? gamepad.name : 'Plug & play controller'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setControlTab('keyboard');
+              }}
+              className={`h-8 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                controlTab === 'keyboard'
+                  ? 'bg-[#1F232D] border-white/[0.2] text-[#F4F5F7]'
+                  : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+              }`}
+            >
+              Keyboard
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setControlTab('controller');
+              }}
+              className={`h-8 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                controlTab === 'controller'
+                  ? 'bg-[#1F232D] border-white/[0.2] text-[#F4F5F7]'
+                  : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+              }`}
+            >
+              Controller
+            </button>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {activeControls.map((item) => (
+              <div key={item.action} className="py-2.5 flex items-center justify-between gap-4">
+                <span className="text-sm text-[#A1A7B3]">{item.action}</span>
+                <kbd className="font-mono-tech text-xs px-2.5 py-1 rounded bg-[#14171E] border border-white/[0.1] text-[#F4F5F7] shrink-0">
+                  {item.keys}
+                </kbd>
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-3 border-t border-white/[0.07] flex items-center justify-between">
+            <span className="text-xs text-[#6E7685]">Preferences save automatically</span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onResetSettings();
+              }}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-md bg-[#14171E] hover:bg-[#1C2029] border border-white/[0.08] text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>Reset defaults</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,319 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { getCarById } from '../../data/cars';
+import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
+import { GraphicsQuality, MenuScreen } from '../../types/game';
+
+interface ShowroomSceneProps {
+  carId: string;
+  activeScreen: MenuScreen;
+  graphicsQuality: GraphicsQuality;
+}
+
+export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
+  carId,
+  activeScreen,
+  graphicsQuality,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<MenuScreen>(activeScreen);
+  const carIdRef = useRef<string>(carId);
+  const rebuildCarRef = useRef<((nextCarId: string) => void) | null>(null);
+
+  useEffect(() => {
+    screenRef.current = activeScreen;
+  }, [activeScreen]);
+
+  useEffect(() => {
+    carIdRef.current = carId;
+    rebuildCarRef.current?.(carId);
+  }, [carId]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+
+    const darkBg = new THREE.Color(0x090a0c);
+    const whiteBg = new THREE.Color(0xedf0f5);
+    const darkFloor = new THREE.Color(0x0b0d11);
+    const whiteFloor = new THREE.Color(0xe3e7ef);
+    const darkDisc = new THREE.Color(0x13161d);
+    const whiteDisc = new THREE.Color(0xd5dbe6);
+    const redRimColor = new THREE.Color(0xe10600);
+    const whiteRimColor = new THREE.Color(0xffffff);
+
+    const scene = new THREE.Scene();
+    scene.background = darkBg.clone();
+    scene.fog = new THREE.FogExp2(0x090a0c, 0.036);
+
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    camera.position.set(4.5, 1.8, 5.2);
+
+    const isHigh = graphicsQuality === 'High';
+    const isLow = graphicsQuality === 'Low';
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isLow,
+      powerPreference: 'high-performance',
+    });
+    const maxDpr = isLow ? 1 : isHigh ? 2 : 1.35;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    if (isHigh) {
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
+
+    container.appendChild(renderer.domElement);
+
+    // Studio Lighting Rig (smoothly transitions to bright white studio in Garage)
+    const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(ambient);
+
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x1e2430, 0.4);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    keyLight.position.set(6, 9, 5);
+    if (isHigh) {
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.width = 1024;
+      keyLight.shadow.mapSize.height = 1024;
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 25;
+    }
+    scene.add(keyLight);
+
+    const rimLight = new THREE.PointLight(0xe10600, 18, 22);
+    rimLight.position.set(-4.5, 2.8, -3.5);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.PointLight(0xdbeafe, 10, 22);
+    fillLight.position.set(5, 3.4, -4);
+    scene.add(fillLight);
+
+    const frontBounceLight = new THREE.PointLight(0xffffff, 0, 20);
+    frontBounceLight.position.set(2.5, 2.4, 5.2);
+    scene.add(frontBounceLight);
+
+    // Studio Floor & Turntable Disc
+    const floorGeo = new THREE.PlaneGeometry(70, 70);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: darkFloor.clone(),
+      roughness: 0.42,
+      metalness: 0.25,
+    });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.receiveShadow = isHigh;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(48, 36, 0x262b36, 0x14171f);
+    grid.position.y = 0.006;
+    scene.add(grid);
+
+    const turntableGroup = new THREE.Group();
+    const discGeo = new THREE.CylinderGeometry(3.15, 3.3, 0.08, 48);
+    const discMat = new THREE.MeshStandardMaterial({
+      color: darkDisc.clone(),
+      metalness: 0.45,
+      roughness: 0.35,
+    });
+    const disc = new THREE.Mesh(discGeo, discMat);
+    disc.position.y = 0.04;
+    disc.receiveShadow = isHigh;
+    turntableGroup.add(disc);
+
+    const redRingGeo = new THREE.RingGeometry(3.18, 3.25, 64);
+    redRingGeo.rotateX(-Math.PI / 2);
+    const redRingMat = new THREE.MeshBasicMaterial({
+      color: 0xe10600,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const redRing = new THREE.Mesh(redRingGeo, redRingMat);
+    redRing.position.y = 0.085;
+    turntableGroup.add(redRing);
+
+    scene.add(turntableGroup);
+
+    // Overhead Softbox Light Bars
+    const stripGeo = new THREE.BoxGeometry(7.5, 0.06, 0.4);
+    const stripMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    [-1.4, 1.4].forEach((zPos) => {
+      const strip = new THREE.Mesh(stripGeo, stripMat);
+      strip.position.set(0, 4.4, zPos);
+      scene.add(strip);
+    });
+
+    // Current Car Rig
+    let carRig: FormulaCarRig | null = null;
+    const disposeObject = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else {
+            obj.material.dispose();
+          }
+        }
+      });
+    };
+
+    const mountCar = (id: string) => {
+      if (carRig) {
+        turntableGroup.remove(carRig.group);
+        disposeObject(carRig.group);
+      }
+      const car = getCarById(id);
+      carRig = buildFormulaCar(car, isHigh);
+      carRig.group.position.y = 0.08;
+      turntableGroup.add(carRig.group);
+    };
+    mountCar(carIdRef.current);
+    rebuildCarRef.current = mountCar;
+
+    // Interactive Drag-to-Orbit in Garage
+    let isDragging = false;
+    let lastPointerX = 0;
+    let manualYawOffset = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (screenRef.current !== 'garage') return;
+      isDragging = true;
+      lastPointerX = e.clientX;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastPointerX;
+      lastPointerX = e.clientX;
+      manualYawOffset += dx * 0.0085;
+    };
+
+    const onPointerUp = () => {
+      isDragging = false;
+    };
+
+    const dom = renderer.domElement;
+    dom.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+
+    const onResize = () => {
+      if (!container) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    // Animation loop
+    let animId = 0;
+    let lastTime = performance.now();
+    let autoYaw = 0.45;
+    let studioMix = screenRef.current === 'garage' ? 1 : 0;
+    const targetCamPos = new THREE.Vector3();
+    const targetLookAt = new THREE.Vector3();
+    const currentLookAt = new THREE.Vector3(0, 0.5, 0);
+
+    const animate = (now: number) => {
+      animId = requestAnimationFrame(animate);
+      if (document.hidden) {
+        lastTime = now;
+        return;
+      }
+
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      const mode = screenRef.current;
+      const targetMix = mode === 'garage' ? 1 : 0;
+      studioMix = THREE.MathUtils.lerp(studioMix, targetMix, Math.min(1, dt * 6));
+
+      // Blend smoothly between dark paddock (menus) and bright white studio (Garage)
+      (scene.background as THREE.Color).copy(darkBg).lerp(whiteBg, studioMix);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.copy(scene.background as THREE.Color);
+        scene.fog.density = THREE.MathUtils.lerp(0.036, 0.018, studioMix);
+      }
+
+      floorMat.color.copy(darkFloor).lerp(whiteFloor, studioMix);
+      discMat.color.copy(darkDisc).lerp(whiteDisc, studioMix);
+      grid.visible = studioMix < 0.5;
+
+      ambient.intensity = THREE.MathUtils.lerp(0.5, 1.35, studioMix);
+      hemi.intensity = THREE.MathUtils.lerp(0.4, 1.25, studioMix);
+      keyLight.intensity = THREE.MathUtils.lerp(2.2, 2.8, studioMix);
+      rimLight.color.copy(redRimColor).lerp(whiteRimColor, studioMix);
+      rimLight.intensity = THREE.MathUtils.lerp(18, 26, studioMix);
+      fillLight.intensity = THREE.MathUtils.lerp(10, 22, studioMix);
+      frontBounceLight.intensity = THREE.MathUtils.lerp(0, 16, studioMix);
+
+      if (!isDragging) {
+        autoYaw += dt * (mode === 'garage' ? 0.22 : 0.14);
+      }
+
+      turntableGroup.rotation.y = autoYaw + manualYawOffset;
+
+      if (carRig && mode === 'home') {
+        carRig.wheels.forEach((w) => {
+          w.rotation.x -= dt * 1.4;
+        });
+      }
+
+      if (mode === 'home') {
+        targetCamPos.set(3.2, 1.35, 5.15);
+        targetLookAt.set(-1.15, 0.45, 0.1);
+      } else if (mode === 'garage') {
+        targetCamPos.set(4.1, 1.55, 4.4);
+        targetLookAt.set(-0.35, 0.48, 0.0);
+      } else if (mode === 'play') {
+        targetCamPos.set(4.9, 1.9, 5.4);
+        targetLookAt.set(-0.9, 0.45, 0);
+      } else {
+        targetCamPos.set(5.6, 2.25, 6.2);
+        targetLookAt.set(-0.8, 0.4, 0);
+      }
+
+      camera.position.lerp(targetCamPos, Math.min(1, dt * 4.2));
+      currentLookAt.lerp(targetLookAt, Math.min(1, dt * 4.2));
+      camera.lookAt(currentLookAt);
+
+      renderer.render(scene, camera);
+    };
+
+    animId = requestAnimationFrame(animate);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      rebuildCarRef.current = null;
+      dom.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('resize', onResize);
+      renderer.dispose();
+      if (dom.parentNode === container) {
+        container.removeChild(dom);
+      }
+    };
+  }, [graphicsQuality]);
+
+  const isInteractive = activeScreen === 'garage';
+
+  return (
+    <div
+      ref={containerRef}
+      className={`fixed inset-0 z-0 ${isInteractive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'}`}
+      aria-hidden="true"
+    />
+  );
+};
