@@ -20,6 +20,8 @@ export type GraphicsQuality = 'Low' | 'Medium' | 'High';
 
 export type CameraMode = 'Chase' | 'Cockpit' | 'TV Pod' | 'Far Chase';
 
+export type TouchControlsMode = 'Auto' | 'On' | 'Off';
+
 export interface CarSpecs {
   topSpeed: number; // 0-100 rating
   acceleration: number; // 0-100 rating
@@ -125,6 +127,7 @@ export interface GameSettings {
   cameraMode: CameraMode;
   showMinimap: boolean;
   showRacingLine: boolean;
+  touchControls: TouchControlsMode;
 }
 
 export interface RaceConfig {

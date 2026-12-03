@@ -22,6 +22,7 @@ import {
   TyreCompound,
 } from '../../types/game';
 import { RaceHUD, RaceTelemetry } from '../race/RaceHUD';
+import { TouchDriveState } from '../race/MobileControls';
 
 interface RaceSceneProps {
   raceConfig: RaceConfig;
@@ -138,6 +139,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const cameraModeRef = useRef<CameraMode>(settings.cameraMode);
   const settingsRef = useRef(settings);
   const nextPitTyreRef = useRef<TyreCompound>(raceConfig.startingTyre ?? 'Medium');
+  const touchStateRef = useRef<TouchDriveState>({
+    throttle: false,
+    brake: false,
+    steerLeft: false,
+    steerRight: false,
+    drs: false,
+  });
+  const quickPitTriggerRef = useRef<(() => void) | null>(null);
+  const resetCarTriggerRef = useRef<(() => void) | null>(null);
+
+  const isTouchDevice =
+    typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+  const showTouchControls =
+    settings.touchControls === 'On' || (settings.touchControls === 'Auto' && isTouchDevice);
 
   useEffect(() => {
     pausedRef.current = isPaused;
@@ -175,16 +190,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     scene.background = new THREE.Color(fogColor);
     scene.fog = new THREE.FogExp2(fogColor, fogDensity);
 
-    const camera = new THREE.PerspectiveCamera(64, width / height, 0.15, 5500);
+    const isPortrait = width < height;
+    const camera = new THREE.PerspectiveCamera(isPortrait ? 74 : 64, width / height, 0.15, 5500);
 
     const isLow = settingsRef.current.graphicsQuality === 'Low';
     const isHigh = settingsRef.current.graphicsQuality === 'High';
+    const isMobileScreen = width < 768 || navigator.maxTouchPoints > 0;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isLow ? 1 : isHigh ? 1.85 : 1.3;
+    const maxDpr = isLow ? 1 : isMobileScreen ? (isHigh ? 1.5 : 1.15) : isHigh ? 1.85 : 1.3;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -473,11 +490,29 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
+      camera.fov = w < h ? 74 : 64;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+
+    quickPitTriggerRef.current = () => {
+      if (!isRealRace || pausedRef.current || isPitting) return;
+      const { station, sampleDelta } = findNearestPitStation();
+      if (sampleDelta <= pitQuickSamples && pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94)) {
+        startPitStop(station);
+      }
+    };
+
+    resetCarTriggerRef.current = () => {
+      if (pausedRef.current || isPitting) return;
+      const sPos = builtTrack.samples[playerState.sampleIdx];
+      const sTan = builtTrack.tangents[playerState.sampleIdx];
+      playerState.pos.copy(sPos);
+      playerState.heading = Math.atan2(sTan.x, sTan.z);
+      playerState.speed = 0;
+    };
 
     // Start Sequence Timer (5 red lights -> GO!)
     let raceStarted = false;
@@ -639,18 +674,23 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.speed = 0;
       }
 
-      // Player Controls (Keyboard + Analog Gamepad)
-      const kbThrottle = keys['KeyW'] || keys['ArrowUp'] ? 1 : 0;
-      const kbBrake = keys['KeyS'] || keys['ArrowDown'] ? 1 : 0;
+      // Player Controls (Keyboard + Analog Gamepad + Multi-Touch Mobile Controls)
+      const touch = touchStateRef.current;
+      const kbThrottle = keys['KeyW'] || keys['ArrowUp'] || touch.throttle ? 1 : 0;
+      const kbBrake = keys['KeyS'] || keys['ArrowDown'] || touch.brake ? 1 : 0;
       const kbSteer =
-        (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
+        (keys['KeyA'] || keys['ArrowLeft'] || touch.steerLeft ? 1 : 0) -
+        (keys['KeyD'] || keys['ArrowRight'] || touch.steerRight ? 1 : 0);
       const rawThrottle = Math.max(kbThrottle, pad.throttle);
       const rawBrake = Math.max(kbBrake, pad.brake);
 
       const throttle = raceStarted && !playerState.finished ? rawThrottle : 0;
       const brake = raceStarted && !playerState.finished ? rawBrake : 0;
       const drsBoost =
-        raceStarted && !playerState.finished && (Boolean(keys['Space']) || pad.drs) && playerState.speed > 25
+        raceStarted &&
+        !playerState.finished &&
+        (Boolean(keys['Space']) || pad.drs || touch.drs) &&
+        playerState.speed > 25
           ? 1
           : 0;
 
@@ -1183,6 +1223,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       if (goBannerTimeout !== null) clearTimeout(goBannerTimeout);
+      quickPitTriggerRef.current = null;
+      resetCarTriggerRef.current = null;
       soundEngine.stopEngine();
       soundEngine.stopCrowd();
       window.removeEventListener('keydown', onKeyDown);
@@ -1210,6 +1252,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       <RaceHUD
         telemetry={telemetry}
         showMinimap={settings.showMinimap}
+        showTouchControls={showTouchControls}
+        touchStateRef={touchStateRef}
         countdownLights={countdownLights}
         goBanner={goBanner}
         isPaused={isPaused}
@@ -1222,6 +1266,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         onSelectPitTyre={(compound) => {
           nextPitTyreRef.current = compound;
         }}
+        onQuickPit={() => quickPitTriggerRef.current?.()}
+        onResetCar={() => resetCarTriggerRef.current?.()}
+        onPause={() => setIsPaused((prev) => !prev)}
         onResume={() => setIsPaused(false)}
         onRestart={handleRestart}
         onNextStoryChapter={

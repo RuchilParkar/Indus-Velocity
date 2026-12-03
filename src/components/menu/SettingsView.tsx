@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Camera, Check, Gamepad2, Keyboard, Monitor, Music, RotateCcw, User, Volume2 } from 'lucide-react';
-import { CameraMode, GameSettings, GraphicsQuality } from '../../types/game';
+import { Camera, Check, Gamepad2, Keyboard, Monitor, Music, RotateCcw, Smartphone, User, Volume2 } from 'lucide-react';
+import { CameraMode, GameSettings, GraphicsQuality, TouchControlsMode } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { useConnectedGamepad } from '../../input/gamepad';
 
@@ -47,6 +47,22 @@ const GAMEPAD_CONTROLS = [
   { action: 'Pause & menus', keys: 'Start · D-Pad + A / B' },
 ];
 
+const TOUCH_CONTROLS = [
+  { action: 'Throttle', keys: 'Hold GAS (Bottom Right)' },
+  { action: 'Brake and reverse', keys: 'Hold BRAKE (Bottom Right)' },
+  { action: 'Steer left / right', keys: 'Hold ◀ / ▶ (Bottom Left)' },
+  { action: 'DRS boost', keys: 'Hold DRS (Above Gas)' },
+  { action: 'Enter pit box (Real Race)', keys: 'Tap PIT NOW button' },
+  { action: 'Switch camera / Reset / Pause', keys: 'Top-Right HUD Icons' },
+  { action: 'Garage 3D orbit', keys: 'Swipe car showcase' },
+];
+
+const TOUCH_MODES: Array<{ id: TouchControlsMode; label: string }> = [
+  { id: 'Auto', label: 'Auto (touch devices)' },
+  { id: 'On', label: 'Always On' },
+  { id: 'Off', label: 'Off' },
+];
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   driverName,
   settings,
@@ -55,12 +71,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetSettings,
 }) => {
   const gamepad = useConnectedGamepad();
-  const [controlTab, setControlTab] = useState<'keyboard' | 'controller'>(
-    gamepad.connected ? 'controller' : 'keyboard'
+  const isTouchDevice =
+    typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+  const [controlTab, setControlTab] = useState<'keyboard' | 'controller' | 'touch'>(
+    gamepad.connected ? 'controller' : isTouchDevice ? 'touch' : 'keyboard'
   );
   const [nameDraft, setNameDraft] = useState(driverName);
   const [savedNotice, setSavedNotice] = useState(false);
-  const activeControls = controlTab === 'controller' ? GAMEPAD_CONTROLS : KEYBOARD_CONTROLS;
+  const activeControls =
+    controlTab === 'controller'
+      ? GAMEPAD_CONTROLS
+      : controlTab === 'touch'
+        ? TOUCH_CONTROLS
+        : KEYBOARD_CONTROLS;
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -246,6 +269,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <span>Show racing line guide</span>
               </label>
             </div>
+
+            <div className="pt-3 border-t border-white/[0.06]">
+              <div className="text-xs font-medium text-[#A1A7B3] mb-2 flex items-center gap-2">
+                <Smartphone className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                <span>Mobile touch controls</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {TOUCH_MODES.map((tm) => {
+                  const active = (settings.touchControls ?? 'Auto') === tm.id;
+                  return (
+                    <button
+                      key={tm.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ touchControls: tm.id });
+                      }}
+                      className={`h-9 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                          : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                      }`}
+                    >
+                      {tm.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -255,6 +307,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-2.5">
               {controlTab === 'controller' ? (
                 <Gamepad2 className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
+              ) : controlTab === 'touch' ? (
+                <Smartphone className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
               ) : (
                 <Keyboard className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
               )}
@@ -270,11 +324,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   : 'bg-[#14171E] border-white/[0.07] text-[#8E95A3]'
               }`}
             >
-              {gamepad.connected ? gamepad.name : 'Plug & play controller'}
+              {gamepad.connected ? gamepad.name : 'Plug & play'}
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => {
@@ -302,6 +356,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }`}
             >
               Controller
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setControlTab('touch');
+              }}
+              className={`h-8 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                controlTab === 'touch'
+                  ? 'bg-[#1F232D] border-white/[0.2] text-[#F4F5F7]'
+                  : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+              }`}
+            >
+              Mobile Touch
             </button>
           </div>
 

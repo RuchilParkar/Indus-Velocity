@@ -94,14 +94,15 @@ export const GarageView: React.FC<GarageViewProps> = ({
     currentUpgrades.brakes;
 
   return (
-    <div className="relative z-10 flex-1 flex flex-col justify-between px-6 md:px-8 py-5 pointer-events-none min-h-0">
-      <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col lg:flex-row justify-between gap-6 items-stretch min-h-0">
-        {/* Left: Formula Fleet */}
-        <div className="pointer-events-auto w-full lg:w-72 flex flex-col min-h-0 max-h-[72vh]">
-          <div className="text-xs font-medium text-[#A1A7B3] mb-2 shrink-0">
-            Formula cars ({FORMULA_CARS.length})
+    <div className="relative z-10 flex-1 flex flex-col justify-between px-3.5 sm:px-6 md:px-8 py-3 sm:py-5 pointer-events-none min-h-0">
+      <div className="max-w-7xl w-full mx-auto flex-1 flex flex-col lg:flex-row justify-between gap-3 sm:gap-6 items-stretch min-h-0">
+        {/* Left / Top-Strip: Formula Fleet */}
+        <div className="pointer-events-auto w-full lg:w-72 flex flex-col min-h-0 shrink-0 lg:shrink lg:max-h-[72vh]">
+          <div className="text-xs font-medium text-[#A1A7B3] mb-1.5 sm:mb-2 shrink-0 flex items-center justify-between">
+            <span>Formula cars ({FORMULA_CARS.length})</span>
+            <span className="lg:hidden text-[11px] text-[#6E7685]">Swipe car list · Drag car to orbit</span>
           </div>
-          <div className="flex-1 overflow-y-auto custom-scroll pr-1 space-y-2">
+          <div className="flex flex-row lg:flex-col overflow-x-auto lg:overflow-y-auto custom-scroll pb-1 lg:pb-0 lg:pr-1 gap-2 lg:gap-0 lg:space-y-2">
             {FORMULA_CARS.map((car) => {
               const isSelected = car.id === selectedCarId;
               const isInspected = car.id === previewCarId;
@@ -118,7 +119,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
                     onPreviewCar(car.id);
                   }}
                   onMouseEnter={() => soundEngine.playHover()}
-                  className={`w-full px-3.5 py-3 rounded-md border text-left transition-colors cursor-pointer ${
+                  className={`shrink-0 w-56 sm:w-60 lg:w-full px-3.5 py-2.5 lg:py-3 rounded-md border text-left transition-colors cursor-pointer ${
                     isInspected
                       ? 'bg-[#181B22] border-[#E10600]'
                       : 'bg-[#12141A]/90 border-white/[0.07] hover:border-white/[0.16]'
@@ -167,16 +168,16 @@ export const GarageView: React.FC<GarageViewProps> = ({
           </div>
         </div>
 
-        {/* Center Orbit Hint */}
-        <div className="hidden lg:flex flex-col items-center justify-end pb-3">
-          <div className="flex items-center gap-2 px-3.5 py-2 rounded-md bg-[#12141A]/85 border border-white/[0.08] text-xs text-[#A1A7B3]">
+        {/* Center Open 3D Stage & Orbit Hint */}
+        <div className="flex-1 min-h-[110px] lg:flex-none flex flex-col items-center justify-end pb-1 lg:pb-3 pointer-events-none">
+          <div className="hidden lg:flex items-center gap-2 px-3.5 py-2 rounded-md bg-[#12141A]/85 border border-white/[0.08] text-xs text-[#A1A7B3]">
             <MoveHorizontal className="w-4 h-4 text-[#6E7685]" strokeWidth={1.5} />
             <span>Drag viewport to orbit chassis</span>
           </div>
         </div>
 
-        {/* Right: Specifications & Upgrades */}
-        <div className="pointer-events-auto w-full lg:w-96 paddock-panel p-5 self-start max-h-[76vh] flex flex-col">
+        {/* Right / Bottom: Specifications & Upgrades */}
+        <div className="pointer-events-auto w-full lg:w-96 paddock-panel p-4 sm:p-5 self-start max-h-[45dvh] lg:max-h-[76vh] flex flex-col shrink-0">
           <div className="flex items-start justify-between gap-3 pb-3.5 border-b border-white/[0.07] shrink-0">
             <div>
               <div className="font-mono-tech text-xs text-[#6E7685]">

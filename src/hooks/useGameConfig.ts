@@ -48,6 +48,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   cameraMode: 'Chase',
   showMinimap: true,
   showRacingLine: true,
+  touchControls: 'Auto',
 };
 
 const DEFAULT_RACE_CONFIG: RaceConfig = {

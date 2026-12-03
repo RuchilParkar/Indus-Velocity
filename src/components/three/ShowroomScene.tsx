@@ -49,17 +49,18 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     scene.background = darkBg.clone();
     scene.fog = new THREE.FogExp2(0x090a0c, 0.036);
 
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+    const camera = new THREE.PerspectiveCamera(width < height ? 54 : 40, width / height, 0.1, 100);
     camera.position.set(4.5, 1.8, 5.2);
 
     const isHigh = graphicsQuality === 'High';
     const isLow = graphicsQuality === 'Low';
+    const isMobileScreen = width < 768 || navigator.maxTouchPoints > 0;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isLow ? 1 : isHigh ? 2 : 1.35;
+    const maxDpr = isLow ? 1 : isMobileScreen ? (isHigh ? 1.5 : 1.15) : isHigh ? 2 : 1.35;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -202,14 +203,17 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     };
 
     const dom = renderer.domElement;
+    dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
 
     const onResize = () => {
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
+      camera.fov = w < h ? 54 : 40;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -299,6 +303,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
       renderer.dispose();
       if (dom.parentNode === container) {

@@ -4,6 +4,7 @@ import { TYRE_COMPOUNDS } from '../../data/cars';
 import { CameraMode, RaceResultEntry, StoryResultSummary, TyreCompound } from '../../types/game';
 import { formatRaceTime } from '../../utils/formatTime';
 import { useConnectedGamepad } from '../../input/gamepad';
+import { MobileControls, TouchDriveState } from './MobileControls';
 
 export interface RaceTelemetry {
   speedKmh: number;
@@ -34,6 +35,8 @@ export interface RaceTelemetry {
 interface RaceHUDProps {
   telemetry: RaceTelemetry;
   showMinimap: boolean;
+  showTouchControls: boolean;
+  touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
   goBanner: boolean;
   isPaused: boolean;
@@ -44,6 +47,9 @@ interface RaceHUDProps {
   trackName: string;
   raceMeta: string;
   onSelectPitTyre: (compound: TyreCompound) => void;
+  onQuickPit: () => void;
+  onResetCar: () => void;
+  onPause: () => void;
   onResume: () => void;
   onRestart: () => void;
   onNextStoryChapter?: () => void;
@@ -54,6 +60,8 @@ interface RaceHUDProps {
 export const RaceHUD: React.FC<RaceHUDProps> = ({
   telemetry,
   showMinimap,
+  showTouchControls,
+  touchStateRef,
   countdownLights,
   goBanner,
   isPaused,
@@ -64,6 +72,9 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   trackName,
   raceMeta,
   onSelectPitTyre,
+  onQuickPit,
+  onResetCar,
+  onPause,
   onResume,
   onRestart,
   onNextStoryChapter,
@@ -80,24 +91,24 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
     telemetry.isRealRace && !telemetry.isPitting && (lowFuel || wornTyres || telemetry.canQuickPit);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-5 md:p-6">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5 md:p-6">
       {/* Top Row: Left Telemetry | Top-Center Pit Messages | Right Controls */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Top-Left: Position, Lap, Timing, Fuel & Tyres */}
-        <div className="flex items-start gap-2.5 flex-wrap">
-          <div className="paddock-panel px-3.5 py-2 border-l-2 border-l-[#E10600]">
-            <div className="text-[11px] text-[#8E95A3]">Position</div>
-            <div className="font-mono-tech text-xl font-semibold leading-tight text-[#F4F5F7]">
+        <div className="flex items-start gap-1.5 sm:gap-2.5 flex-wrap">
+          <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-l-2 border-l-[#E10600]">
+            <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Position</div>
+            <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
               P{telemetry.position}
-              <span className="text-xs text-[#6E7685]">/{telemetry.totalRacers}</span>
+              <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalRacers}</span>
             </div>
           </div>
 
-          <div className="paddock-panel px-3.5 py-2">
-            <div className="text-[11px] text-[#8E95A3]">Lap</div>
-            <div className="font-mono-tech text-xl font-semibold leading-tight text-[#F4F5F7]">
+          <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+            <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Lap</div>
+            <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
               {telemetry.lap}
-              <span className="text-xs text-[#6E7685]">/{telemetry.totalLaps}</span>
+              <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalLaps}</span>
             </div>
           </div>
 
@@ -112,7 +123,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           </div>
 
           {telemetry.isRealRace && (
-            <div className="paddock-panel px-3.5 py-2 min-w-[180px]">
+            <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-[132px] sm:min-w-[180px]">
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="text-[#8E95A3] flex items-center gap-1">
                   <Fuel className="w-3 h-3" strokeWidth={1.5} />
@@ -221,27 +232,49 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Circuit, Camera, Menu */}
-        <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+        {/* Top-Right: Circuit, Reset (mobile), Camera, Pause, Menu */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="paddock-panel hidden xl:flex items-center gap-2 h-9 px-3 text-xs text-[#A1A7B3]">
             <Flag className="w-3.5 h-3.5 text-[#8E95A3]" strokeWidth={1.5} />
             <span>{trackName}</span>
           </div>
 
+          {showTouchControls && (
+            <button
+              type="button"
+              onClick={onResetCar}
+              className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+              title="Reset car to track"
+              aria-label="Reset car to track"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onCycleCamera}
-            className="paddock-panel flex items-center gap-2 h-9 px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+            className="paddock-panel flex items-center gap-1.5 sm:gap-2 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
             title="Switch camera (C)"
           >
             <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>{telemetry.cameraMode}</span>
+            <span className="hidden sm:inline">{telemetry.cameraMode}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onPause}
+            className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+            title="Pause race (Esc)"
+            aria-label="Pause race"
+          >
+            <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
 
           <button
             type="button"
             onClick={onExitToMenu}
-            className="paddock-panel flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+            className="paddock-panel flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
             title="Exit to menu"
           >
             <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -250,16 +283,43 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         </div>
       </div>
 
-      {/* Mobile Top Pit Notice Fallback */}
+      {/* Mobile Pit Box Notice / Compound Picker (Top-Center fallback when < md) */}
       {(telemetry.isPitting || showPitNotice) && (
-        <div className="md:hidden self-center">
-          <div className="paddock-panel px-3 py-1.5 border-l-2 border-l-[#E10600] text-xs text-[#F4F5F7]">
-            {telemetry.isPitting
-              ? `Pitting (${Math.round(telemetry.pitProgress * 100)}%)`
-              : telemetry.canQuickPit
-                ? `Pit 0${telemetry.activePitId ?? 1} open — press B`
-                : 'Pit recommended'}
-          </div>
+        <div className="md:hidden self-center w-full max-w-xs">
+          {telemetry.isPitting ? (
+            <div className="pointer-events-auto paddock-panel px-3 py-2 border-t-2 border-t-[#E10600] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#F4F5F7]">
+                  Pit 0{telemetry.activePitId ?? 1} · Servicing
+                </span>
+                <span className="font-mono-tech text-[#A1A7B3]">
+                  {Math.round(telemetry.pitProgress * 100)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp) => (
+                  <button
+                    key={comp}
+                    type="button"
+                    onClick={() => onSelectPitTyre(comp)}
+                    className="h-7 rounded bg-[#14171E] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7]"
+                  >
+                    {comp}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={telemetry.canQuickPit ? onQuickPit : undefined}
+              className="pointer-events-auto w-full paddock-panel px-3 py-1.5 border-l-2 border-l-[#E10600] text-xs text-[#F4F5F7] text-center"
+            >
+              {telemetry.canQuickPit
+                ? `Pit 0${telemetry.activePitId ?? 1} open — Tap to Pit Now`
+                : 'Low fuel or worn tyres — pit soon'}
+            </button>
+          )}
         </div>
       )}
 
@@ -292,114 +352,162 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         )}
       </div>
 
-      {/* Bottom Bar */}
-      <div className="flex items-end justify-between gap-4">
-        {showMinimap && telemetry.minimapPoints.length > 0 ? (
-          <div className="paddock-panel p-3 w-36 h-36">
-            <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
-              <polygon
-                points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
-                fill="none"
-                stroke="rgba(255,255,255,0.24)"
-                strokeWidth="0.045"
-                strokeLinejoin="round"
-              />
-              {telemetry.isRealRace &&
-                telemetry.pitDots.map((pDot, idx) => (
-                  <rect
-                    key={`pit-${idx}`}
-                    x={pDot.x - 0.024}
-                    y={pDot.y - 0.024}
-                    width="0.048"
-                    height="0.048"
-                    fill="#FACC15"
+      {/* Bottom Bar: Touch Controls + Center Speedometer on Mobile, or Standard Desktop HUD */}
+      {showTouchControls ? (
+        <div className="flex items-end justify-between gap-2 pb-1">
+          <MobileControls
+            touchStateRef={touchStateRef}
+            canQuickPit={telemetry.canQuickPit}
+            drsActive={telemetry.drsActive}
+            onQuickPit={onQuickPit}
+          />
+
+          {/* Compact Center Speed / Gear Readout placed cleanly between thumb zones */}
+          <div className="pointer-events-none paddock-panel px-3 py-2 min-w-[116px] sm:min-w-[155px] border-b-2 border-b-[#E10600] mb-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <div>
+                <div className="font-mono-tech text-xl sm:text-2xl font-semibold leading-none text-[#F4F5F7]">
+                  {telemetry.speedKmh}
+                </div>
+                <div className="text-[10px] text-[#8E95A3] mt-0.5">km/h</div>
+              </div>
+              <div className="text-right">
+                <div className="font-mono-tech text-xl sm:text-2xl font-semibold leading-none text-[#E10600]">
+                  {telemetry.gear}
+                </div>
+                <div className="text-[10px] text-[#8E95A3] mt-0.5">
+                  {telemetry.drsActive ? <span className="text-emerald-400">DRS</span> : 'Gear'}
+                </div>
+              </div>
+            </div>
+            <div className="mt-1.5 flex items-center gap-0.5">
+              {Array.from({ length: rpmSegments }).map((_, idx) => {
+                const lit = idx < activeSegments;
+                const color =
+                  idx >= rpmSegments - 3
+                    ? 'bg-[#E10600]'
+                    : idx >= rpmSegments - 6
+                      ? 'bg-amber-400'
+                      : 'bg-[#F4F5F7]';
+                return (
+                  <div
+                    key={idx}
+                    className={`h-1 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-end justify-between gap-4">
+          {showMinimap && telemetry.minimapPoints.length > 0 ? (
+            <div className="paddock-panel p-3 w-36 h-36">
+              <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
+                <polygon
+                  points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.24)"
+                  strokeWidth="0.045"
+                  strokeLinejoin="round"
+                />
+                {telemetry.isRealRace &&
+                  telemetry.pitDots.map((pDot, idx) => (
+                    <rect
+                      key={`pit-${idx}`}
+                      x={pDot.x - 0.024}
+                      y={pDot.y - 0.024}
+                      width="0.048"
+                      height="0.048"
+                      fill="#FACC15"
+                      stroke="#0A0B0E"
+                      strokeWidth="0.01"
+                    />
+                  ))}
+                {telemetry.racerDots.map((dot, i) => (
+                  <circle
+                    key={i}
+                    cx={dot.x}
+                    cy={dot.y}
+                    r={dot.isPlayer ? 0.045 : 0.03}
+                    fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
                     stroke="#0A0B0E"
-                    strokeWidth="0.01"
+                    strokeWidth="0.012"
                   />
                 ))}
-              {telemetry.racerDots.map((dot, i) => (
-                <circle
-                  key={i}
-                  cx={dot.x}
-                  cy={dot.y}
-                  r={dot.isPlayer ? 0.045 : 0.03}
-                  fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
-                  stroke="#0A0B0E"
-                  strokeWidth="0.012"
-                />
-              ))}
-            </svg>
-          </div>
-        ) : (
-          <div />
-        )}
-
-        <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
-          {gamepad.connected ? (
-            <>
-              <span>RT/LT Drive</span>
-              <span>LS Steer</span>
-              <span>B/RB DRS</span>
-              {telemetry.isRealRace && <span>LB Pit</span>}
-              <span>Y Cam</span>
-              <span>Back Reset</span>
-              <span>Start Pause</span>
-            </>
+              </svg>
+            </div>
           ) : (
-            <>
-              <span>W/S Drive</span>
-              <span>A/D Steer</span>
-              <span>Space DRS</span>
-              {telemetry.isRealRace && <span>B Pit</span>}
-              <span>C Cam</span>
-              <span>R Reset</span>
-              <span>Esc Pause</span>
-            </>
+            <div />
           )}
-        </div>
 
-        <div className="paddock-panel px-4 py-3.5 min-w-[210px] border-r-2 border-r-[#E10600]">
-          <div className="flex items-baseline justify-between gap-4">
-            <div>
-              <div className="font-mono-tech text-3xl font-semibold leading-none text-[#F4F5F7]">
-                {telemetry.speedKmh}
-              </div>
-              <div className="text-[11px] text-[#8E95A3] mt-1">km/h</div>
-            </div>
-
-            <div className="text-right">
-              <div className="font-mono-tech text-3xl font-semibold leading-none text-[#E10600]">
-                {telemetry.gear}
-              </div>
-              <div className="text-[11px] text-[#8E95A3] mt-1">
-                {telemetry.drsActive ? (
-                  <span className="text-emerald-400 font-medium">DRS open</span>
-                ) : (
-                  'Gear'
-                )}
-              </div>
-            </div>
+          <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
+            {gamepad.connected ? (
+              <>
+                <span>RT/LT Drive</span>
+                <span>LS Steer</span>
+                <span>B/RB DRS</span>
+                {telemetry.isRealRace && <span>LB Pit</span>}
+                <span>Y Cam</span>
+                <span>Back Reset</span>
+                <span>Start Pause</span>
+              </>
+            ) : (
+              <>
+                <span>W/S Drive</span>
+                <span>A/D Steer</span>
+                <span>Space DRS</span>
+                {telemetry.isRealRace && <span>B Pit</span>}
+                <span>C Cam</span>
+                <span>R Reset</span>
+                <span>Esc Pause</span>
+              </>
+            )}
           </div>
 
-          <div className="mt-2.5 flex items-center gap-1">
-            {Array.from({ length: rpmSegments }).map((_, idx) => {
-              const lit = idx < activeSegments;
-              const color =
-                idx >= rpmSegments - 3
-                  ? 'bg-[#E10600]'
-                  : idx >= rpmSegments - 6
-                    ? 'bg-amber-400'
-                    : 'bg-[#F4F5F7]';
-              return (
-                <div
-                  key={idx}
-                  className={`h-1.5 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
-                />
-              );
-            })}
+          <div className="paddock-panel px-4 py-3.5 min-w-[210px] border-r-2 border-r-[#E10600]">
+            <div className="flex items-baseline justify-between gap-4">
+              <div>
+                <div className="font-mono-tech text-3xl font-semibold leading-none text-[#F4F5F7]">
+                  {telemetry.speedKmh}
+                </div>
+                <div className="text-[11px] text-[#8E95A3] mt-1">km/h</div>
+              </div>
+
+              <div className="text-right">
+                <div className="font-mono-tech text-3xl font-semibold leading-none text-[#E10600]">
+                  {telemetry.gear}
+                </div>
+                <div className="text-[11px] text-[#8E95A3] mt-1">
+                  {telemetry.drsActive ? (
+                    <span className="text-emerald-400 font-medium">DRS open</span>
+                  ) : (
+                    'Gear'
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-2.5 flex items-center gap-1">
+              {Array.from({ length: rpmSegments }).map((_, idx) => {
+                const lit = idx < activeSegments;
+                const color =
+                  idx >= rpmSegments - 3
+                    ? 'bg-[#E10600]'
+                    : idx >= rpmSegments - 6
+                      ? 'bg-amber-400'
+                      : 'bg-[#F4F5F7]';
+                return (
+                  <div
+                    key={idx}
+                    className={`h-1.5 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Pause Modal */}
       {isPaused && !results && (

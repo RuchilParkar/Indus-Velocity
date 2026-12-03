@@ -20,10 +20,10 @@ export const TrackSelectionView: React.FC<TrackSelectionViewProps> = ({
   const isSelected = inspectedTrack.id === selectedTrackId;
 
   return (
-    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-6 md:px-8 py-6">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-3.5 sm:px-6 md:px-8 py-4 sm:py-6">
+      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         {/* Left: Available Circuits */}
-        <div className="lg:col-span-5 flex flex-col max-h-[76vh]">
+        <div className="lg:col-span-5 flex flex-col max-h-[34dvh] lg:max-h-[76vh]">
           <div className="text-xs font-medium text-[#A1A7B3] mb-2 shrink-0">
             Circuits ({CIRCUIT_TRACKS.length})
           </div>
