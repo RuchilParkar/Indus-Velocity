@@ -58,6 +58,7 @@ interface RacerState {
   finishTimeMs: number;
   laneOffset: number;
   aiTargetSpeedFactor: number;
+  aiSteer: number;
 }
 
 export const RaceScene: React.FC<RaceSceneProps> = ({
@@ -359,6 +360,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         finishTimeMs: 0,
         laneOffset,
         aiTargetSpeedFactor: aiFactor,
+        aiSteer: 0,
       });
     };
 
@@ -895,6 +897,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
           const turnLimit = isExtreme ? 3.8 : 3.2;
           r.heading += THREE.MathUtils.clamp(angleDiff * (isExtreme ? 5.2 : 4.5), -turnLimit, turnLimit) * dt;
+          r.aiSteer = THREE.MathUtils.lerp(r.aiSteer, THREE.MathUtils.clamp(angleDiff * 1.8, -1, 1), dt * 8);
 
           r.pos.x += Math.sin(r.heading) * r.speed * dt;
           r.pos.z += Math.cos(r.heading) * r.speed * dt;
@@ -965,9 +968,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             const targetRoll = -steerInput * Math.min(0.045, (Math.abs(r.speed) / maxSpeedMs) * 0.045);
             r.rig.group.rotation.z = THREE.MathUtils.lerp(r.rig.group.rotation.z, targetRoll, dt * 8);
           }
-          const wheelSpin = (r.speed / 0.36) * dt;
-          r.rig.wheels.forEach((w) => {
-            w.rotation.x -= wheelSpin;
+
+          r.rig.wheels.forEach((wheel, wheelIndex) => {
+            const tireRadius = r.rig.wheelRadii[wheelIndex] || 0.37;
+            const wheelSpin = (r.speed / tireRadius) * dt;
+            wheel.rotation.x -= wheelSpin;
+          });
+
+          const targetSteer = r.isPlayer ? steerInput : r.aiSteer;
+          r.rig.frontSteerPivots.forEach((pivot) => {
+            pivot.rotation.y = THREE.MathUtils.lerp(pivot.rotation.y, targetSteer * 0.34, dt * 12);
+          });
+
+          r.rig.wheelPivots.forEach((pivot) => {
+            const baseY = typeof pivot.userData.baseWheelY === 'number' ? pivot.userData.baseWheelY : pivot.position.y;
+            const suspensionTravel = r.isPlayer
+              ? THREE.MathUtils.clamp(Math.abs(r.speed) / Math.max(1, maxSpeedMs) * 0.012 + Math.abs(targetSteer) * 0.006, 0, 0.018)
+              : THREE.MathUtils.clamp(Math.abs(r.speed) / Math.max(1, maxSpeedMs) * 0.008, 0, 0.012);
+            pivot.position.y = THREE.MathUtils.lerp(pivot.position.y, baseY - suspensionTravel, dt * 10);
           });
         });
 
@@ -1231,6 +1249,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
       builtTrack.dispose();
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.material) {
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          materials.forEach((material) => {
+            for (const value of Object.values(material)) {
+              if (value instanceof THREE.Texture) value.dispose();
+            }
+            material.dispose();
+          });
+        }
+      });
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

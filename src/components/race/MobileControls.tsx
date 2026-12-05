@@ -67,6 +67,7 @@ const TouchHoldPad: React.FC<TouchHoldPadProps> = ({
       onPointerDown={handleDown}
       onPointerUp={handleUp}
       onPointerCancel={handleUp}
+      onLostPointerCapture={handleUp}
       className={`touch-control flex items-center justify-center rounded-xl border transition-colors ${
         pressed ? activeClassName : className
       }`}
@@ -84,17 +85,17 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 }) => {
   return (
     <>
-      {/* Left Hand: Left / Right Steering Pads */}
-      <div className="pointer-events-auto flex items-end gap-2.5 sm:gap-3">
+      {/* Left thumb zone: steering */}
+      <div className="pointer-events-auto flex items-end gap-2 sm:gap-3">
         <TouchHoldPad
           ariaLabel="Steer left"
           onActiveChange={(active) => {
             touchStateRef.current.steerLeft = active;
           }}
-          className="w-16 h-16 sm:w-20 sm:h-20 bg-[#101218]/80 border-white/[0.15] text-[#F4F5F7]"
-          activeClassName="bg-[#E10600] border-[#F4F5F7] text-white"
+          className="w-[clamp(58px,10vw,82px)] h-[clamp(58px,10vw,82px)] rounded-full bg-[#101218]/75 border-white/[0.20] text-[#F4F5F7] shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-sm"
+          activeClassName="w-[clamp(58px,10vw,82px)] h-[clamp(58px,10vw,82px)] rounded-full bg-[#E10600]/95 border-white text-white shadow-[0_8px_28px_rgba(225,6,0,0.45)] scale-[0.94]"
         >
-          <ChevronLeft className="w-8 h-8 sm:w-9 sm:h-9" strokeWidth={2} />
+          <ChevronLeft className="w-9 h-9 sm:w-10 sm:h-10" strokeWidth={2.2} />
         </TouchHoldPad>
 
         <TouchHoldPad
@@ -102,15 +103,15 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           onActiveChange={(active) => {
             touchStateRef.current.steerRight = active;
           }}
-          className="w-16 h-16 sm:w-20 sm:h-20 bg-[#101218]/80 border-white/[0.15] text-[#F4F5F7]"
-          activeClassName="bg-[#E10600] border-[#F4F5F7] text-white"
+          className="w-[clamp(58px,10vw,82px)] h-[clamp(58px,10vw,82px)] rounded-full bg-[#101218]/75 border-white/[0.20] text-[#F4F5F7] shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-sm"
+          activeClassName="w-[clamp(58px,10vw,82px)] h-[clamp(58px,10vw,82px)] rounded-full bg-[#E10600]/95 border-white text-white shadow-[0_8px_28px_rgba(225,6,0,0.45)] scale-[0.94]"
         >
-          <ChevronRight className="w-8 h-8 sm:w-9 sm:h-9" strokeWidth={2} />
+          <ChevronRight className="w-9 h-9 sm:w-10 sm:h-10" strokeWidth={2.2} />
         </TouchHoldPad>
       </div>
 
-      {/* Right Hand: DRS + Optional Pit Trigger + Brake & Tall Gas Pedal */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2">
+      {/* Right thumb zone: pit/DRS, brake and accelerator */}
+      <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2">
         <div className="flex items-center gap-2">
           {canQuickPit && (
             <button
@@ -120,51 +121,51 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
                 soundEngine.playClick();
                 onQuickPit();
               }}
-              className="touch-control h-10 px-3.5 rounded-lg bg-[#FACC15] text-[#0A0B0E] font-display text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 border border-white/40"
+              className="touch-control h-[clamp(38px,6vh,46px)] px-3 rounded-full bg-[#FACC15]/95 text-[#0A0B0E] font-display text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 border border-white/50 shadow-lg"
             >
-              <Wrench className="w-3.5 h-3.5" strokeWidth={2} />
-              <span>Pit Now</span>
+              <Wrench className="w-4 h-4" strokeWidth={2} />
+              <span>PIT</span>
             </button>
           )}
 
           <TouchHoldPad
-            ariaLabel="DRS boost"
+            ariaLabel="Nitro and DRS boost"
             onActiveChange={(active) => {
               touchStateRef.current.drs = active;
             }}
-            className={`h-10 px-3.5 font-mono-tech text-xs font-semibold gap-1.5 ${
+            className={`h-[clamp(38px,6vh,46px)] px-3 rounded-full font-mono-tech text-[11px] font-semibold gap-1.5 backdrop-blur-sm ${
               drsActive
                 ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
-                : 'bg-[#101218]/80 border-white/[0.15] text-[#A1A7B3]'
+                : 'bg-[#101218]/75 border-white/[0.20] text-[#A1A7B3]'
             }`}
-            activeClassName="bg-emerald-500 border-white text-[#0A0B0E] font-mono-tech text-xs font-bold gap-1.5"
+            activeClassName="h-[clamp(38px,6vh,46px)] px-3 rounded-full bg-emerald-500 border-white text-[#0A0B0E] font-mono-tech text-[11px] font-bold gap-1.5 scale-[0.96]"
           >
-            <Flame className="w-3.5 h-3.5" strokeWidth={2} />
-            <span>DRS</span>
+            <Flame className="w-4 h-4" strokeWidth={2} />
+            <span>NITRO</span>
           </TouchHoldPad>
         </div>
 
-        <div className="flex items-end gap-2.5 sm:gap-3">
+        <div className="flex items-end gap-2 sm:gap-3">
           <TouchHoldPad
             ariaLabel="Brake and reverse"
             onActiveChange={(active) => {
               touchStateRef.current.brake = active;
             }}
-            className="w-16 h-16 sm:w-18 sm:h-18 bg-[#101218]/85 border-white/[0.16] text-[#F4F5F7] font-mono-tech text-xs font-semibold"
-            activeClassName="bg-amber-500 border-white text-[#0A0B0E] font-mono-tech text-xs font-bold"
+            className="w-[clamp(62px,11vw,88px)] h-[clamp(62px,12vh,92px)] rounded-[28px] bg-[#101218]/82 border-white/[0.20] text-[#F4F5F7] font-mono-tech text-[10px] font-semibold shadow-[0_10px_28px_rgba(0,0,0,0.38)] backdrop-blur-sm"
+            activeClassName="w-[clamp(62px,11vw,88px)] h-[clamp(62px,12vh,92px)] rounded-[28px] bg-amber-500/95 border-white text-[#0A0B0E] font-mono-tech text-[10px] font-bold scale-[0.96]"
           >
             <span>BRAKE</span>
           </TouchHoldPad>
 
           <TouchHoldPad
-            ariaLabel="Throttle"
+            ariaLabel="Accelerator"
             onActiveChange={(active) => {
               touchStateRef.current.throttle = active;
             }}
-            className="w-18 h-24 sm:w-20 sm:h-28 bg-[#E10600]/85 border-white/25 text-white font-mono-tech text-xs font-bold"
-            activeClassName="bg-[#ff1b14] border-white text-white font-mono-tech text-xs font-bold"
+            className="w-[clamp(70px,12vw,96px)] h-[clamp(92px,18vh,132px)] rounded-[34px] bg-[#E10600]/86 border-white/30 text-white font-mono-tech text-[11px] font-bold shadow-[0_12px_32px_rgba(225,6,0,0.28)] backdrop-blur-sm"
+            activeClassName="w-[clamp(70px,12vw,96px)] h-[clamp(92px,18vh,132px)] rounded-[34px] bg-[#ff2118]/95 border-white text-white font-mono-tech text-[11px] font-bold scale-[0.96] shadow-[0_12px_38px_rgba(255,33,24,0.48)]"
           >
-            <span>GAS</span>
+            <span>THROTTLE</span>
           </TouchHoldPad>
         </div>
       </div>

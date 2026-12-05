@@ -1570,6 +1570,109 @@ export function buildCircuitTrack(
 
   group.add(gantryGroup);
 
+  // Surface lane dashes and bend markers follow the generated spline (single draw calls).
+  const laneGeo = new THREE.BoxGeometry(0.09, 0.018, 3.2);
+  const laneMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.42 });
+  const laneStep = Math.max(10, Math.round((38 / totalLength) * sampleCount));
+  const laneIndices: number[] = [];
+  for (let i = 0; i < sampleCount; i += laneStep) {
+    const prev = tangents[(i - 3 + sampleCount) % sampleCount];
+    const next = tangents[(i + 3) % sampleCount];
+    if (prev.dot(next) > 0.985) laneIndices.push(i);
+  }
+  if (laneIndices.length > 0) {
+    const laneMesh = new THREE.InstancedMesh(laneGeo, laneMat, laneIndices.length);
+    laneIndices.forEach((idx, itemIdx) => {
+      const p = samples[idx];
+      const t = tangents[idx];
+      const right = new THREE.Vector3().crossVectors(t, up).normalize();
+      const pos = p.clone().addScaledVector(right, -0.72);
+      dummy.position.set(pos.x, pos.y + 0.055, pos.z);
+      dummy.rotation.set(0, Math.atan2(t.x, t.z), 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      laneMesh.setMatrixAt(itemIdx, dummy.matrix);
+    });
+    laneMesh.instanceMatrix.needsUpdate = true;
+    group.add(laneMesh);
+  }
+
+  const chevronGeo = new THREE.BoxGeometry(1.25, 0.025, 0.16);
+  const chevronRedMat = new THREE.MeshBasicMaterial({ color: 0xe10600 });
+  const chevronWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  const apexGeo = new THREE.BoxGeometry(0.16, 0.025, 0.75);
+  const chevronItems: Array<{ pos: THREE.Vector3; yaw: number; red: boolean }> = [];
+  const apexItems: Array<{ pos: THREE.Vector3; yaw: number }> = [];
+  let chevronCooldown = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    if (chevronCooldown > 0) chevronCooldown--;
+    const span = Math.max(4, Math.round((24 / totalLength) * sampleCount));
+    const prevT = tangents[(i - span + sampleCount) % sampleCount];
+    const nextT = tangents[(i + span) % sampleCount];
+    const crossY = prevT.x * nextT.z - prevT.z * nextT.x;
+    const turnAmount = Math.abs(crossY);
+    if (turnAmount > 0.22 && chevronCooldown === 0) {
+      chevronCooldown = Math.max(16, Math.round((55 / totalLength) * sampleCount));
+      const side = crossY > 0 ? 1 : -1;
+      const p = samples[i];
+      const t = tangents[i];
+      const right = new THREE.Vector3().crossVectors(t, up).normalize();
+      const yaw = Math.atan2(t.x, t.z);
+      for (let m = -1; m <= 1; m++) {
+        const offset = side * (halfWidth - 0.35 + m * 0.42);
+        chevronItems.push({
+          pos: p.clone().addScaledVector(right, offset),
+          yaw,
+          red: (i / Math.max(1, chevronCooldown)) % 2 < 1,
+        });
+      }
+      apexItems.push({
+        pos: p.clone().addScaledVector(right, side * (halfWidth - 1.1)),
+        yaw,
+      });
+    }
+  }
+
+  if (chevronItems.length > 0) {
+    const redItems = chevronItems.filter((x) => x.red);
+    const whiteItems = chevronItems.filter((x) => !x.red);
+    if (redItems.length > 0) {
+      const mesh = new THREE.InstancedMesh(chevronGeo, chevronRedMat, redItems.length);
+      redItems.forEach((item, idx) => {
+        dummy.position.set(item.pos.x, item.pos.y + 0.055, item.pos.z);
+        dummy.rotation.set(0, item.yaw, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      group.add(mesh);
+    }
+    if (whiteItems.length > 0) {
+      const mesh = new THREE.InstancedMesh(chevronGeo, chevronWhiteMat, whiteItems.length);
+      whiteItems.forEach((item, idx) => {
+        dummy.position.set(item.pos.x, item.pos.y + 0.055, item.pos.z);
+        dummy.rotation.set(0, item.yaw, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      group.add(mesh);
+    }
+  }
+
+  if (apexItems.length > 0) {
+    const apexMat = new THREE.MeshBasicMaterial({ color: 0xffdc26 });
+    const apexMesh = new THREE.InstancedMesh(apexGeo, apexMat, Math.min(apexItems.length, 48));
+    apexItems.slice(0, 48).forEach((item, idx) => {
+      dummy.position.set(item.pos.x, item.pos.y + 0.06, item.pos.z);
+      dummy.rotation.set(0, item.yaw, 0);
+      dummy.updateMatrix();
+      apexMesh.setMatrixAt(idx, dummy.matrix);
+    });
+    apexMesh.instanceMatrix.needsUpdate = true;
+    group.add(apexMesh);
+  }
+
   const dispose = () => {
     const textures = [
       skyTex,

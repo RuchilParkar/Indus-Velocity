@@ -91,7 +91,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
     telemetry.isRealRace && !telemetry.isPitting && (lowFuel || wornTyres || telemetry.canQuickPit);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5 md:p-6">
+    <div className="race-hud pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 sm:p-4 md:p-6">
+      <div className="rotate-device-overlay" role="status" aria-live="polite">
+        <div className="rotate-device-phone" aria-hidden="true">↻</div>
+        <strong>Rotate your device</strong>
+        <span>Landscape view gives you the best racing experience.</span>
+      </div>
+
       {/* Top Row: Left Telemetry | Top-Center Pit Messages | Right Controls */}
       <div className="flex items-start justify-between gap-2 sm:gap-4">
         {/* Top-Left: Position, Lap, Timing, Fuel & Tyres */}
@@ -354,7 +360,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
 
       {/* Bottom Bar: Touch Controls + Center Speedometer on Mobile, or Standard Desktop HUD */}
       {showTouchControls ? (
-        <div className="flex items-end justify-between gap-2 pb-1">
+        <div className="flex items-end justify-between gap-2 race-touch-bottom">
           <MobileControls
             touchStateRef={touchStateRef}
             canQuickPit={telemetry.canQuickPit}

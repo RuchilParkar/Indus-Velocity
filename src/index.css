@@ -38,11 +38,30 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  body {
+    touch-action: manipulation;
+  }
+
   .touch-control {
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
+  }
+
+  .race-hud,
+  .race-hud *,
+  .touch-control {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .race-touch-bottom {
+    padding-bottom: max(2px, env(safe-area-inset-bottom));
+  }
+
+  .rotate-device-overlay {
+    display: none;
   }
 }
 
@@ -124,4 +143,61 @@ input[type='range'].racing-slider::-moz-range-thumb {
 
 .custom-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .rotate-device-overlay {
+    pointer-events: auto;
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 24px;
+    text-align: center;
+    background: radial-gradient(circle at 50% 45%, rgba(28, 32, 41, 0.98), rgba(9, 10, 12, 0.99));
+  }
+
+  .rotate-device-overlay strong {
+    font-family: 'Titillium Web', 'Inter', sans-serif;
+    font-size: 22px;
+  }
+
+  .rotate-device-overlay span {
+    max-width: 280px;
+    color: #a1a7b3;
+    font-size: 13px;
+  }
+
+  .rotate-device-phone {
+    display: grid;
+    place-items: center;
+    width: 58px;
+    height: 58px;
+    border: 2px solid rgba(255,255,255,.18);
+    border-radius: 14px;
+    color: #e10600;
+    font-size: 38px;
+    animation: rotate-phone 2.2s ease-in-out infinite;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .race-hud {
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-right: max(8px, env(safe-area-inset-right));
+    padding-left: max(8px, env(safe-area-inset-left));
+  }
+
+  .race-touch-bottom {
+    gap: 6px;
+  }
+}
+
+@keyframes rotate-phone {
+  0%, 35% { transform: rotate(0deg); }
+  65%, 100% { transform: rotate(90deg); }
 }

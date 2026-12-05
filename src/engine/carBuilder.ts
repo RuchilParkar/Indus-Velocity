@@ -5,6 +5,8 @@ export interface FormulaCarRig {
   group: THREE.Group;
   wheels: THREE.Group[];
   frontSteerPivots: THREE.Group[];
+  wheelPivots: THREE.Group[];
+  wheelRadii: number[];
   rearLight: THREE.Mesh;
 }
 
@@ -834,6 +836,8 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   // --- LATHE PIRELLI TIRES, BRAKE CALIPERS & TUBULAR A-ARM SUSPENSION ---
   const wheels: THREE.Group[] = [];
   const frontSteerPivots: THREE.Group[] = [];
+  const wheelPivots: THREE.Group[] = [];
+  const wheelRadii: number[] = [];
 
   const frontTireGeo = createTireGeometry(0.355, 0.33, true);
   const rearTireGeo = createTireGeometry(0.37, 0.42, false);
@@ -856,13 +860,14 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   wheelPositions.forEach((pos) => {
     const pivot = new THREE.Group();
     pivot.position.set(pos.x, pos.y, pos.z);
+    pivot.userData.baseWheelY = pos.y;
+
+    const sideSign = Math.sign(pos.x);
 
     const wheelGroup = new THREE.Group();
     const tire = new THREE.Mesh(pos.isFront ? frontTireGeo : rearTireGeo, tireMat);
     enableShadows(tire);
     wheelGroup.add(tire);
-
-    const sideSign = Math.sign(pos.x);
 
     if (design.wheelStyle === 'aero-disc') {
       const cover = new THREE.Mesh(
@@ -959,15 +964,16 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     group.add(pivot);
 
     wheels.push(wheelGroup);
-    if (pos.isFront) {
-      frontSteerPivots.push(pivot);
-    }
+    wheelPivots.push(pivot);
+    wheelRadii.push(pos.isFront ? 0.355 : 0.37);
   });
 
   return {
     group,
     wheels,
     frontSteerPivots,
+    wheelPivots,
+    wheelRadii,
     rearLight,
   };
 }
@@ -1130,7 +1136,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   contactShadow.position.set(0, 0.032, -0.05);
   group.add(contactShadow);
 
-  // Razor-Edged Ground-Effect Floor & Crimson-Trimmed Rear Diffuser
+  // --- RAZOR-EDGED GROUND-EFFECT FLOOR & CRIMSON-TRIMMED REAR DIFFUSER ---
   const floorShape = new THREE.Shape();
   floorShape.moveTo(0, -1.35);
   floorShape.lineTo(0.44, -1.12);
@@ -1338,7 +1344,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
 
     for (let g = 0; g < 4; g++) {
       const gill = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.022, 0.07), emberGlowMat);
-      gill.position.set(side * 0.68, 0.56, -0.22 + g * 0.24);
+      gill.position.set(side *  0.68, 0.56, -0.22 + g * 0.24);
       gill.rotation.y = side * -0.4;
       gill.rotation.z = side * -0.18;
       group.add(gill);
@@ -1412,10 +1418,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     const fEndShape = new THREE.Shape();
     fEndShape.moveTo(0, 0);
     fEndShape.lineTo(0.62, 0.02);
-    fEndShape.lineTo(0.68, 0.54);
-    fEndShape.lineTo(0.32, 0.38);
-    fEndShape.lineTo(0.1, 0.44);
-    fEndShape.closePath();
+    fEndShape.quadraticCurveTo(0.68, 0.54, 0.32, 0.38);
+    fEndShape.quadraticCurveTo(0.1, 0.44, 0, 0);
     const fEndGeo = new THREE.ExtrudeGeometry(fEndShape, { depth: 0.036, bevelEnabled: false });
     fEndGeo.rotateY(-Math.PI / 2);
     const fEnd = new THREE.Mesh(fEndGeo, glossObsidianMat);
@@ -1512,6 +1516,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   // Clawed Obsidian Wheel Shrouds & Glowing Inner Brake-Halo Rings
   const wheels: THREE.Group[] = [];
   const frontSteerPivots: THREE.Group[] = [];
+  const wheelPivots: THREE.Group[] = [];
 
   const frontTireGeo = createTireGeometry(0.365, 0.35, true);
   const rearTireGeo = createTireGeometry(0.385, 0.46, false);
@@ -1529,6 +1534,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   wheelPositions.forEach((pos) => {
     const pivot = new THREE.Group();
     pivot.position.set(pos.x, pos.y, pos.z);
+    pivot.userData.baseWheelY = pos.y;
+
     const sideSign = Math.sign(pos.x);
 
     const wheelGroup = new THREE.Group();
@@ -1600,15 +1607,15 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     pivot.add(wheelGroup);
     group.add(pivot);
     wheels.push(wheelGroup);
-    if (pos.isFront) {
-      frontSteerPivots.push(pivot);
-    }
+    wheelPivots.push(pivot);
   });
 
   return {
     group,
     wheels,
     frontSteerPivots,
+    wheelPivots,
+    wheelRadii: [0.365, 0.365, 0.385, 0.385],
     rearLight,
   };
 }

@@ -155,6 +155,12 @@ export function App() {
 
   return (
     <div className="relative w-full h-full flex flex-col bg-[#090A0C] text-white overflow-hidden">
+      <div className="rotate-device-overlay" role="status" aria-live="polite">
+        <div className="rotate-device-phone" aria-hidden="true">↻</div>
+        <strong>Rotate your device</strong>
+        <span>Landscape view gives you the best menu and garage experience.</span>
+      </div>
+
       <ShowroomScene
         carId={showroomCarId}
         activeScreen={activeScreen}
