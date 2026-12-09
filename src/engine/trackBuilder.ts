@@ -9,68 +9,350 @@ export interface PitStation {
   heading: number;
 }
 
+export interface TrackFrameSample {
+  point: THREE.Vector3;
+  tangent: THREE.Vector3;
+  normal: THREE.Vector3;
+  binormal: THREE.Vector3;
+  bankAngle: number;
+  arcLength: number;
+}
+
 export interface BuiltTrack {
   group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   samples: THREE.Vector3[];
   tangents: THREE.Vector3[];
+  normals: THREE.Vector3[];
+  binormals: THREE.Vector3[];
+  bankAngles: number[];
+  arcLengths: number[];
   totalLength: number;
   halfWidth: number;
   startLights: THREE.Mesh[];
   pitStations: PitStation[];
+  skyTexture: THREE.CanvasTexture;
+  sampleAtArcLength: (s: number) => TrackFrameSample;
   dispose: () => void;
 }
 
-function createAsphaltTexture(anisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#252932';
-    ctx.fillRect(0, 0, 512, 512);
+function seededNoise(i: number): number {
+  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
 
-    // Rubbered-in tire grooves
-    const leftGroove = ctx.createLinearGradient(105, 0, 225, 0);
-    leftGroove.addColorStop(0, 'rgba(12,14,18,0)');
-    leftGroove.addColorStop(0.5, 'rgba(10,12,16,0.34)');
-    leftGroove.addColorStop(1, 'rgba(12,14,18,0)');
-    ctx.fillStyle = leftGroove;
-    ctx.fillRect(105, 0, 120, 512);
+function hash2i(x: number, y: number, mask: number, seed: number): number {
+  let h = Math.imul((x & mask) + 374761393, 668265263) ^ Math.imul((y & mask) + 1274126177, 2246822519) ^ seed;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 
-    const rightGroove = ctx.createLinearGradient(287, 0, 407, 0);
-    rightGroove.addColorStop(0, 'rgba(12,14,18,0)');
-    rightGroove.addColorStop(0.5, 'rgba(10,12,16,0.34)');
-    rightGroove.addColorStop(1, 'rgba(12,14,18,0)');
-    ctx.fillStyle = rightGroove;
-    ctx.fillRect(287, 0, 120, 512);
-
-    for (let i = 0; i < 9500; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const v = 28 + Math.floor(Math.random() * 30);
-      ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-      ctx.fillRect(x, y, 2, 2);
-    }
-
-    // Tire marbles near outer edges
-    for (let i = 0; i < 650; i++) {
-      const side = Math.random() < 0.5 ? 24 + Math.random() * 44 : 444 + Math.random() * 44;
-      const y = Math.random() * 512;
-      ctx.fillStyle = 'rgba(10, 11, 14, 0.5)';
-      ctx.fillRect(side, y, 2.5, 2.5);
-    }
-
-    // Crisp FIA white track-limit lines
-    ctx.fillStyle = '#e5e7eb';
-    ctx.fillRect(8, 0, 12, 512);
-    ctx.fillRect(492, 0, 12, 512);
+function makeWrappedNoiseGrid(gridSize: number, seed: number): Float32Array {
+  const arr = new Float32Array(gridSize * gridSize);
+  for (let i = 0; i < arr.length; i++) {
+    arr[i] = seededNoise(i * 17 + seed);
   }
-  const tex = new THREE.CanvasTexture(canvas);
+  return arr;
+}
+
+function sampleWrappedBilinear(grid: Float32Array, gridSize: number, u: number, v: number): number {
+  const gx = u * gridSize;
+  const gy = v * gridSize;
+  const x0 = Math.floor(gx) % gridSize;
+  const y0 = Math.floor(gy) % gridSize;
+  const x1 = (x0 + 1) % gridSize;
+  const y1 = (y0 + 1) % gridSize;
+  const fx = gx - Math.floor(gx);
+  const fy = gy - Math.floor(gy);
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = grid[y0 * gridSize + x0];
+  const b = grid[y0 * gridSize + x1];
+  const c = grid[y1 * gridSize + x0];
+  const d = grid[y1 * gridSize + x1];
+  return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + d * sx) * sy;
+}
+
+function configureSurfaceTexture(
+  tex: THREE.CanvasTexture,
+  anisotropy: number,
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace
+): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = colorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = anisotropy;
   return tex;
+}
+
+interface AsphaltMaps {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+function createAsphaltMaps(anisotropy: number): AsphaltMaps {
+  const SIZE = 1024;
+  const MASK = SIZE - 1;
+
+  const mapCanvas = document.createElement('canvas');
+  mapCanvas.width = SIZE;
+  mapCanvas.height = SIZE;
+  const mapCtx = mapCanvas.getContext('2d');
+
+  const normCanvas = document.createElement('canvas');
+  normCanvas.width = SIZE;
+  normCanvas.height = SIZE;
+  const normCtx = normCanvas.getContext('2d');
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = SIZE;
+  roughCanvas.height = SIZE;
+  const roughCtx = roughCanvas.getContext('2d');
+
+  if (
+    mapCtx &&
+    normCtx &&
+    roughCtx &&
+    typeof mapCtx.createImageData === 'function'
+  ) {
+    const height = new Float32Array(SIZE * SIZE);
+    const tintWarm = new Float32Array(SIZE * SIZE);
+    const coarseGrid = makeWrappedNoiseGrid(16, 101);
+    const medGrid = makeWrappedNoiseGrid(64, 307);
+    const warmGrid = makeWrappedNoiseGrid(16, 521);
+
+    for (let y = 0; y < SIZE; y++) {
+      const v = y / SIZE;
+      for (let x = 0; x < SIZE; x++) {
+        const u = x / SIZE;
+        const idx = y * SIZE + x;
+        const blotch =
+          (sampleWrappedBilinear(coarseGrid, 16, u, v) - 0.5) * 0.24 +
+          (sampleWrappedBilinear(medGrid, 64, u, v) - 0.5) * 0.14;
+        const sand = (hash2i(x, y, MASK, 19) - 0.5) * 0.22;
+        height[idx] = blotch + sand;
+        tintWarm[idx] = (sampleWrappedBilinear(warmGrid, 16, u, v) - 0.5) * 2.0;
+      }
+    }
+
+    // Stamp 155,000 tiny 1-3 px aggregate stones & bitumen micro-pores wrapped cleanly mod 1024
+    const grainTint = new Float32Array(SIZE * SIZE);
+    const STONE_COUNT = 155000;
+    for (let i = 0; i < STONE_COUNT; i++) {
+      const sx = (hash2i(i, i * 3, 0x7fffffff, 73) * SIZE) | 0;
+      const sy = (hash2i(i * 5, i, 0x7fffffff, 139) * SIZE) | 0;
+      const roll = hash2i(i * 7, i * 11, 0x7fffffff, 211);
+      const sizeX = roll > 0.72 ? 3 : roll > 0.28 ? 2 : 1;
+      const sizeY = roll > 0.8 ? 3 : roll > 0.34 ? 2 : 1;
+      const isPore = roll < 0.22;
+      const deltaH = isPore
+        ? -(0.18 + (roll / 0.22) * 0.2)
+        : 0.16 + ((roll - 0.22) / 0.78) * 0.36;
+      const toneShift = isPore
+        ? -(5 + (i % 7))
+        : 4 + ((roll - 0.22) * 22);
+
+      for (let dy = 0; dy < sizeY; dy++) {
+        const py = (sy + dy) & MASK;
+        for (let dx = 0; dx < sizeX; dx++) {
+          const px = (sx + dx) & MASK;
+          const pIdx = py * SIZE + px;
+          height[pIdx] += deltaH;
+          grainTint[pIdx] += toneShift;
+        }
+      }
+    }
+
+    const mapImg = mapCtx.createImageData(SIZE, SIZE);
+    const normImg = normCtx.createImageData(SIZE, SIZE);
+    const roughImg = roughCtx.createImageData(SIZE, SIZE);
+    const mData = mapImg.data;
+    const nData = normImg.data;
+    const rData = roughImg.data;
+    const normalSlopeStrength = 2.6;
+
+    for (let y = 0; y < SIZE; y++) {
+      const yPrev = (y - 1) & MASK;
+      const yNext = (y + 1) & MASK;
+      for (let x = 0; x < SIZE; x++) {
+        const xPrev = (x - 1) & MASK;
+        const xNext = (x + 1) & MASK;
+        const idx = y * SIZE + x;
+        const p = idx * 4;
+
+        const h = height[idx];
+        const w = tintWarm[idx];
+        const gt = grainTint[idx];
+
+        // Dark warm grey aggregate base (#2e2e30 .. #39383a average, fine stone flecks)
+        const baseLuma = 50 + h * 19 + gt * 0.65;
+        mData[p] = Math.min(255, Math.max(0, Math.round(baseLuma + w * 2.8)));
+        mData[p + 1] = Math.min(255, Math.max(0, Math.round(baseLuma - 0.5 + w * 0.6)));
+        mData[p + 2] = Math.min(255, Math.max(0, Math.round(baseLuma + 1.2 - w * 2.8)));
+        mData[p + 3] = 255;
+
+        // Tangent-space normal map (linear) derived from wrapped stone height gradients
+        const dx = (height[y * SIZE + xNext] - height[y * SIZE + xPrev]) * normalSlopeStrength;
+        const dy = (height[yNext * SIZE + x] - height[yPrev * SIZE + x]) * normalSlopeStrength;
+        const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+        nData[p] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+        nData[p + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+        nData[p + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+        nData[p + 3] = 255;
+
+        // Subtle linear roughness variation (0.83..1.0): exposed tops slightly smoother, pores matte
+        const roughNorm = Math.min(1.0, Math.max(0.83, 0.94 - h * 0.14 - gt * 0.002));
+        const rByte = Math.round(roughNorm * 255);
+        rData[p] = rByte;
+        rData[p + 1] = rByte;
+        rData[p + 2] = rByte;
+        rData[p + 3] = 255;
+      }
+    }
+
+    mapCtx.putImageData(mapImg, 0, 0);
+    normCtx.putImageData(normImg, 0, 0);
+    roughCtx.putImageData(roughImg, 0, 0);
+  } else if (mapCtx && normCtx && roughCtx) {
+    mapCtx.fillStyle = '#323133';
+    mapCtx.fillRect(0, 0, SIZE, SIZE);
+    normCtx.fillStyle = '#8080ff';
+    normCtx.fillRect(0, 0, SIZE, SIZE);
+    roughCtx.fillStyle = '#ececec';
+    roughCtx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  return {
+    map: configureSurfaceTexture(new THREE.CanvasTexture(mapCanvas), anisotropy, THREE.SRGBColorSpace),
+    normalMap: configureSurfaceTexture(new THREE.CanvasTexture(normCanvas), anisotropy, THREE.NoColorSpace),
+    roughnessMap: configureSurfaceTexture(new THREE.CanvasTexture(roughCanvas), anisotropy, THREE.NoColorSpace),
+  };
+}
+
+function createAsphaltMacroTexture(anisotropy: number): THREE.CanvasTexture {
+  const SIZE = 512;
+  const MASK = SIZE - 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = SIZE;
+  canvas.height = SIZE;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx && typeof ctx.createImageData === 'function') {
+    const img = ctx.createImageData(SIZE, SIZE);
+    const d = img.data;
+    const coarsePatch = makeWrappedNoiseGrid(10, 811);
+    const medPatch = makeWrappedNoiseGrid(20, 919);
+
+    for (let y = 0; y < SIZE; y++) {
+      const v = y / SIZE;
+      // Gentle meandering coordinates for 2 rare faint longitudinal tar seams (period 512 in Y)
+      const seamX1 = 0.36 + 0.018 * Math.sin(v * Math.PI * 2 * 2 + 0.7) + 0.007 * Math.cos(v * Math.PI * 2 * 5);
+      const seamX2 = 0.67 + 0.015 * Math.sin(v * Math.PI * 2 * 3 + 2.1);
+
+      for (let x = 0; x < SIZE; x++) {
+        const u = x / SIZE;
+        const p = (y * SIZE + x) * 4;
+
+        // Large-scale 50m patch variation around 1.0 (128 = 1.0x when scaled x2 in shader)
+        const patch =
+          (sampleWrappedBilinear(coarsePatch, 10, u, v) - 0.5) * 26 +
+          (sampleWrappedBilinear(medPatch, 20, u, v) - 0.5) * 14;
+
+        // Dual tyre grooves + smooth racing-line wear band centered smoothly with Gaussian falloff
+        const dLeft = (u - 0.31) / 0.14;
+        const dRight = (u - 0.69) / 0.14;
+        const dCenter = (u - 0.5) / 0.24;
+        const grooveWear =
+          Math.exp(-dLeft * dLeft) * 0.75 +
+          Math.exp(-dRight * dRight) * 0.75 +
+          Math.exp(-dCenter * dCenter) * 0.42;
+
+        // Soft outer-edge dusty marbles zone (0..0.14 & 0.86..1.0) fading gently to edge
+        const edgeDist = Math.min(u, 1 - u);
+        const marblesBand = edgeDist < 0.15 ? Math.sin((edgeDist / 0.15) * Math.PI) : 0;
+        const outerSoftBlend = edgeDist < 0.045 ? (1 - edgeDist / 0.045) : 0;
+        const grit = marblesBand > 0.05 ? (hash2i(x, y, MASK, 607) - 0.45) * 18 * marblesBand : 0;
+
+        // Rare faint tar crack-seal seams (soft hairline, low contrast)
+        const distSeam1 = Math.abs(u - seamX1) * SIZE;
+        const distSeam2 = Math.abs(u - seamX2) * SIZE;
+        const tarLine =
+          Math.max(0, 1 - distSeam1 / 1.8) * 13 +
+          Math.max(0, 1 - distSeam2 / 1.6) * 11;
+
+        // One rare subtle weathered resurfacing patch around v = 0.58..0.70, u = 0.22..0.44
+        const pu = Math.max(0, 1 - Math.abs(u - 0.33) / 0.11);
+        const pv = Math.max(0, 1 - Math.abs(v - 0.64) / 0.06);
+        const repairPatch = Math.min(1, pu * 2.5) * Math.min(1, pv * 2.5) * -9;
+
+        const val = 128 + patch - grooveWear * 15 + marblesBand * 11 - outerSoftBlend * 8 + grit - tarLine + repairPatch;
+        const byteVal = Math.min(255, Math.max(60, Math.round(val)));
+
+        d[p] = byteVal;
+        d[p + 1] = byteVal;
+        d[p + 2] = Math.max(58, byteVal - Math.round(marblesBand * 2));
+        // Roughness channel in alpha: racing line slightly smoother (~214), marbles/shoulders high (~250)
+        const roughBias = 242 - grooveWear * 28 + marblesBand * 10;
+        d[p + 3] = Math.min(255, Math.max(198, Math.round(roughBias)));
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  } else if (ctx) {
+    ctx.fillStyle = 'rgba(128,128,128,0.95)';
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  return configureSurfaceTexture(new THREE.CanvasTexture(canvas), anisotropy, THREE.NoColorSpace);
+}
+
+function createEdgeLineTexture(anisotropy: number): THREE.CanvasTexture {
+  const W = 128;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx && typeof ctx.createImageData === 'function') {
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+    const paintWearGrid = makeWrappedNoiseGrid(16, 409);
+
+    for (let y = 0; y < H; y++) {
+      const v = y / H;
+      for (let x = 0; x < W; x++) {
+        const u = x / W;
+        const p = (y * W + x) * 4;
+        const wearNoise =
+          sampleWrappedBilinear(paintWearGrid, 16, u, v) * 0.6 +
+          hash2i(x, y, 255, 701) * 0.4;
+
+        // Slightly warm faded off-white traffic paint with darker asphalt flecks showing through wear
+        const scuff = wearNoise > 0.72 ? (wearNoise - 0.72) * 1.4 : 0;
+        const base = 212 - wearNoise * 26 - scuff * 85;
+        d[p] = Math.max(45, Math.round(base + 3));
+        d[p + 1] = Math.max(45, Math.round(base + 1));
+        d[p + 2] = Math.max(45, Math.round(base - 6));
+
+        // Soft feathered edge alpha so track boundary paint blends organically onto stone asphalt
+        const edgeDist = Math.min(u, 1 - u);
+        const edgeAlpha = edgeDist < 0.16 ? Math.sin((edgeDist / 0.16) * (Math.PI / 2)) : 1;
+        const alpha = edgeAlpha * Math.max(0.55, 0.94 - scuff * 0.55);
+        d[p + 3] = Math.round(alpha * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  } else if (ctx) {
+    ctx.fillStyle = '#d4d1c9';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  return configureSurfaceTexture(new THREE.CanvasTexture(canvas), anisotropy, THREE.SRGBColorSpace);
 }
 
 function createKerbTexture(colorA: string, colorB: string, anisotropy: number): THREE.CanvasTexture {
@@ -84,18 +366,14 @@ function createKerbTexture(colorA: string, colorB: string, anisotropy: number): 
     ctx.fillStyle = colorB;
     ctx.fillRect(0, 128, 128, 128);
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-    for (let i = 0; i < 360; i++) {
-      ctx.fillRect(Math.random() * 128, Math.random() * 256, 2, 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+    for (let i = 0; i < 240; i++) {
+      ctx.fillRect(seededNoise(i * 2 + 11) * 126, seededNoise(i * 2 + 12) * 254, 2, 2);
     }
-    ctx.fillRect(0, 126, 128, 3);
-    ctx.fillRect(0, 253, 128, 3);
+    ctx.fillRect(0, 126, 128, 2);
+    ctx.fillRect(0, 254, 128, 2);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = anisotropy;
-  return tex;
+  return configureSurfaceTexture(new THREE.CanvasTexture(canvas), anisotropy, THREE.SRGBColorSpace);
 }
 
 function createRunoffTexture(biome: TrackBiome, anisotropy: number): THREE.CanvasTexture {
@@ -106,39 +384,26 @@ function createRunoffTexture(biome: TrackBiome, anisotropy: number): THREE.Canva
   if (ctx) {
     const isStreet = biome === 'night-marina';
     const isDesert = biome === 'desert';
-    ctx.fillStyle = isStreet ? '#1e2430' : isDesert ? '#4a3a27' : '#2d332d';
+    ctx.fillStyle = isStreet ? '#262932' : isDesert ? '#4c3c2a' : '#303332';
     ctx.fillRect(0, 0, 256, 256);
 
-    for (let i = 0; i < 3600; i++) {
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
+    for (let i = 0; i < 4200; i++) {
+      const x = seededNoise(i * 3 + 31) * 254;
+      const y = seededNoise(i * 3 + 32) * 254;
       if (isStreet) {
-        const v = 26 + Math.floor(Math.random() * 20);
-        ctx.fillStyle = `rgb(${v},${v + 4},${v + 10})`;
+        const v = 32 + Math.floor(seededNoise(i * 3 + 33) * 18);
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
       } else if (isDesert) {
-        const v = 64 + Math.floor(Math.random() * 24);
+        const v = 64 + Math.floor(seededNoise(i * 3 + 33) * 22);
         ctx.fillStyle = `rgb(${v + 12},${v},${v - 16})`;
       } else {
-        const v = 42 + Math.floor(Math.random() * 24);
-        ctx.fillStyle = `rgb(${v},${v + 6},${v - 2})`;
+        const v = 42 + Math.floor(seededNoise(i * 3 + 33) * 20);
+        ctx.fillStyle = `rgb(${v},${v + 3},${v})`;
       }
       ctx.fillRect(x, y, 2, 2);
     }
-
-    ctx.strokeStyle = isStreet ? 'rgba(225, 6, 0, 0.25)' : 'rgba(255, 255, 255, 0.08)';
-    ctx.lineWidth = 6;
-    for (let y = -128; y < 384; y += 48) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(256, y + 96);
-      ctx.stroke();
-    }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = anisotropy;
-  return tex;
+  return configureSurfaceTexture(new THREE.CanvasTexture(canvas), anisotropy, THREE.SRGBColorSpace);
 }
 
 function createTerrainTexture(track: CircuitTrack, anisotropy: number): THREE.CanvasTexture {
@@ -372,143 +637,229 @@ function createBannerTexture(text: string): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
+function weldSeamNormals(geo: THREE.BufferGeometry, rowVerts: number, rowCount: number) {
+  const normalAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const n0 = new THREE.Vector3();
+  const n1 = new THREE.Vector3();
+  for (let k = 0; k < rowVerts; k++) {
+    const i0 = k;
+    const i1 = rowCount * rowVerts + k;
+    n0.fromBufferAttribute(normalAttr, i0);
+    n1.fromBufferAttribute(normalAttr, i1);
+    n0.add(n1).normalize();
+    normalAttr.setXYZ(i0, n0.x, n0.y, n0.z);
+    normalAttr.setXYZ(i1, n0.x, n0.y, n0.z);
+  }
+  normalAttr.needsUpdate = true;
+}
+
 function createRibbonGeometry(
   samples: THREE.Vector3[],
-  tangents: THREE.Vector3[],
+  normals: THREE.Vector3[],
+  binormals: THREE.Vector3[],
+  arcLengths: number[],
+  totalLength: number,
   innerOffset: number,
   outerOffset: number,
   innerY: number,
   outerY: number,
   uvRepeatY: number,
-  clampOuterToGround = false
+  groundClampY?: number,
+  uRepeatX = 1,
+  macroRepeatY = 0,
+  edgeVertexColors?: [THREE.Color, THREE.Color]
 ): THREE.BufferGeometry {
   const count = samples.length;
-  const positions: number[] = [];
-  const uvs: number[] = [];
+  const shareStartFinish = uvRepeatY <= 0;
+  const rowCount = shareStartFinish ? count : count + 1;
+  const positions = new Float32Array(rowCount * 2 * 3);
+  const uvs = new Float32Array(rowCount * 2 * 2);
+  const macroUvs = macroRepeatY > 0 ? new Float32Array(rowCount * 2 * 2) : null;
+  const colors = edgeVertexColors ? new Float32Array(rowCount * 2 * 3) : null;
   const indices: number[] = [];
-  const up = new THREE.Vector3(0, 1, 0);
   const flipWinding = outerOffset < innerOffset;
+  const pInner = new THREE.Vector3();
+  const pOuter = new THREE.Vector3();
 
-  for (let i = 0; i <= count; i++) {
+  for (let i = 0; i < rowCount; i++) {
     const idx = i % count;
     const p = samples[idx];
-    const t = tangents[idx];
-    const right = new THREE.Vector3().crossVectors(t, up).normalize();
+    const n = normals[idx];
+    const b = binormals[idx];
 
-    const pInner = p.clone().addScaledVector(right, innerOffset);
-    const pOuter = p.clone().addScaledVector(right, outerOffset);
+    pInner.copy(p).addScaledVector(b, innerOffset).addScaledVector(n, innerY);
+    pOuter.copy(p).addScaledVector(b, outerOffset);
+    if (groundClampY !== undefined) {
+      pOuter.y = groundClampY;
+    } else {
+      pOuter.addScaledVector(n, outerY);
+    }
 
-    const y1 = pInner.y + innerY;
-    const y2 = clampOuterToGround ? -0.35 : pOuter.y + outerY;
+    const pBase = i * 6;
+    positions[pBase] = pInner.x;
+    positions[pBase + 1] = pInner.y;
+    positions[pBase + 2] = pInner.z;
+    positions[pBase + 3] = pOuter.x;
+    positions[pBase + 4] = pOuter.y;
+    positions[pBase + 5] = pOuter.z;
 
-    positions.push(pInner.x, y1, pInner.z);
-    positions.push(pOuter.x, y2, pOuter.z);
+    const s = i === count ? totalLength : arcLengths[idx];
+    const v = uvRepeatY > 0 ? (s / totalLength) * uvRepeatY : 0;
+    const uBase = i * 4;
+    uvs[uBase] = 0;
+    uvs[uBase + 1] = v;
+    uvs[uBase + 2] = uRepeatX;
+    uvs[uBase + 3] = v;
 
-    const v = (i / count) * uvRepeatY;
-    uvs.push(0, v, 1, v);
+    if (macroUvs) {
+      const mv = (s / totalLength) * macroRepeatY;
+      macroUvs[uBase] = 0;
+      macroUvs[uBase + 1] = mv;
+      macroUvs[uBase + 2] = 1;
+      macroUvs[uBase + 3] = mv;
+    }
 
-    if (i < count) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      // Ensure triangle normal ALWAYS points +Y upward regardless of left/right offset direction
-      if (flipWinding) {
-        indices.push(a, c, b);
-        indices.push(b, c, d);
-      } else {
-        indices.push(a, b, c);
-        indices.push(b, d, c);
-      }
+    if (colors && edgeVertexColors) {
+      const [cIn, cOut] = edgeVertexColors;
+      colors[pBase] = cIn.r;
+      colors[pBase + 1] = cIn.g;
+      colors[pBase + 2] = cIn.b;
+      colors[pBase + 3] = cOut.r;
+      colors[pBase + 4] = cOut.g;
+      colors[pBase + 5] = cOut.b;
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const nextRow = shareStartFinish ? (i + 1) % count : i + 1;
+    const a = i * 2;
+    const b = a + 1;
+    const c = nextRow * 2;
+    const d = c + 1;
+    // Ensure triangle normal ALWAYS aligns with +normal regardless of left/right offset direction
+    if (flipWinding) {
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    } else {
+      indices.push(a, b, c);
+      indices.push(b, d, c);
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (macroUvs) {
+    geo.setAttribute('aMacroUv', new THREE.BufferAttribute(macroUvs, 2));
+  }
+  if (colors) {
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  if (!shareStartFinish) {
+    weldSeamNormals(geo, 2, count);
+  }
   return geo;
 }
 
 function createBarrierWallGeometry(
   samples: THREE.Vector3[],
-  tangents: THREE.Vector3[],
+  normals: THREE.Vector3[],
+  binormals: THREE.Vector3[],
+  arcLengths: number[],
+  totalLength: number,
   offsetA: number,
   offsetB: number,
   height: number,
   uvRepeatY: number
 ): THREE.BufferGeometry {
   const count = samples.length;
-  const positions: number[] = [];
-  const uvs: number[] = [];
+  const positions = new Float32Array((count + 1) * 4 * 3);
+  const uvs = new Float32Array((count + 1) * 4 * 2);
   const indices: number[] = [];
-  const up = new THREE.Vector3(0, 1, 0);
   const minOff = Math.min(offsetA, offsetB);
   const maxOff = Math.max(offsetA, offsetB);
+  const pMinBase = new THREE.Vector3();
+  const pMinTop = new THREE.Vector3();
+  const pMaxTop = new THREE.Vector3();
+  const pMaxBase = new THREE.Vector3();
 
   // Build 4 vertices per cross-section: min-base, min-top, max-top, max-bottom
   for (let i = 0; i <= count; i++) {
     const idx = i % count;
     const p = samples[idx];
-    const t = tangents[idx];
-    const right = new THREE.Vector3().crossVectors(t, up).normalize();
+    const n = normals[idx];
+    const b = binormals[idx];
 
-    const pMin = p.clone().addScaledVector(right, minOff);
-    const pMax = p.clone().addScaledVector(right, maxOff);
-    const baseY = p.y - 0.1;
-    const topY = p.y + height;
-    const u = (i / count) * uvRepeatY;
+    pMinBase.copy(p).addScaledVector(b, minOff).addScaledVector(n, -0.1);
+    pMinTop.copy(p).addScaledVector(b, minOff).addScaledVector(n, height);
+    pMaxTop.copy(p).addScaledVector(b, maxOff).addScaledVector(n, height);
+    pMaxBase.copy(p).addScaledVector(b, maxOff).addScaledVector(n, -0.1);
 
-    positions.push(
-      pMin.x, baseY, pMin.z,
-      pMin.x, topY, pMin.z,
-      pMax.x, topY, pMax.z,
-      pMax.x, baseY, pMax.z
-    );
+    const pBase = i * 12;
+    positions[pBase] = pMinBase.x;
+    positions[pBase + 1] = pMinBase.y;
+    positions[pBase + 2] = pMinBase.z;
+    positions[pBase + 3] = pMinTop.x;
+    positions[pBase + 4] = pMinTop.y;
+    positions[pBase + 5] = pMinTop.z;
+    positions[pBase + 6] = pMaxTop.x;
+    positions[pBase + 7] = pMaxTop.y;
+    positions[pBase + 8] = pMaxTop.z;
+    positions[pBase + 9] = pMaxBase.x;
+    positions[pBase + 10] = pMaxBase.y;
+    positions[pBase + 11] = pMaxBase.z;
 
-    uvs.push(
-      u, 0,
-      u, 1,
-      u, 1,
-      u, 0
-    );
+    const s = i === count ? totalLength : arcLengths[idx];
+    const u = (s / totalLength) * uvRepeatY;
+    const uBase = i * 8;
+    uvs[uBase] = u;
+    uvs[uBase + 1] = 0;
+    uvs[uBase + 2] = u;
+    uvs[uBase + 3] = 1;
+    uvs[uBase + 4] = u;
+    uvs[uBase + 5] = 1;
+    uvs[uBase + 6] = u;
+    uvs[uBase + 7] = 0;
 
     if (i < count) {
       const s0 = i * 4;
       const s1 = (i + 1) * 4;
       for (let k = 0; k < 3; k++) {
         const a = s0 + k;
-        const b = s0 + k + 1;
+        const bVert = s0 + k + 1;
         const c = s1 + k;
         const d = s1 + k + 1;
-        indices.push(a, b, c);
-        indices.push(b, d, c);
+        indices.push(a, bVert, c);
+        indices.push(bVert, d, c);
       }
     }
   }
 
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  weldSeamNormals(geo, 4, count);
   return geo;
 }
 
 export function buildCircuitTrack(
   track: CircuitTrack,
   showRacingLine: boolean,
-  maxAnisotropy = 4,
+  maxAnisotropy = 16,
   timeOfDay: TimeOfDay = 'Evening',
   showPitBox = false
 ): BuiltTrack {
   const group = new THREE.Group();
-  const anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  const anisotropy = Math.min(16, Math.max(8, maxAnisotropy));
 
-  // Scale raw 2D track spline strictly to exact real-world length (lengthKm * 1000 m)
+  // Scale raw 2D closed centripetal Catmull-Rom spline strictly to real-world length (lengthKm * 1000 m)
   const rawPts = track.waypoints.map((wp) => new THREE.Vector3(wp.x, 0, wp.z));
-  const rawCurve = new THREE.CatmullRomCurve3(rawPts, true, 'catmullrom', 0.45);
+  const rawCurve = new THREE.CatmullRomCurve3(rawPts, true, 'centripetal', 0.5);
+  rawCurve.arcLengthDivisions = 2400;
   const rawLength = rawCurve.getLength() || 1;
   const targetMeters = track.lengthKm * 1000;
   const xzScale = targetMeters / rawLength;
@@ -517,38 +868,153 @@ export function buildCircuitTrack(
   const points = track.waypoints.map(
     (wp) => new THREE.Vector3(wp.x * xzScale, (wp.y ?? 0) * yScale, wp.z * xzScale)
   );
-  const curve = new THREE.CatmullRomCurve3(points, true, 'catmullrom', 0.45);
-  const totalLength = curve.getLength();
-  const sampleCount = Math.min(1260, Math.max(720, Math.round(totalLength / 5.0)));
+  const curve = new THREE.CatmullRomCurve3(points, true, 'centripetal', 0.5);
+  curve.arcLengthDivisions = Math.max(2800, Math.round(track.lengthKm * 700));
+  const curveLength = curve.getLength();
 
-  const samples: THREE.Vector3[] = [];
+  // Resample uniformly by arc length (~1 sample every 1.75 m) for crisp corners
+  const sampleCount = Math.max(1200, Math.round(curveLength / 1.75));
+  const spacedPoints = curve.getSpacedPoints(sampleCount);
+  const samples: THREE.Vector3[] = spacedPoints.slice(0, sampleCount);
+
+  // Taper start/finish elevation smoothly (C2 cosine blend) then circularly low-pass filter Y
+  const flatHalfSpan = Math.max(18, Math.round((85 / curveLength) * sampleCount));
   for (let i = 0; i < sampleCount; i++) {
-    samples.push(curve.getPointAt(i / sampleCount));
+    const distFromStart = Math.min(i, sampleCount - i);
+    if (distFromStart < flatHalfSpan) {
+      const weight = 0.5 - 0.5 * Math.cos((distFromStart / flatHalfSpan) * Math.PI);
+      samples[i].y *= weight;
+    }
   }
-
-  // Multi-pass circular elevation smoothing so crests and compressions are FIA-smooth with zero bumps
-  const flatZoneCount = Math.max(12, Math.round((90 / totalLength) * sampleCount));
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 12; pass++) {
     const prevY = samples.map((s) => s.y);
     for (let i = 0; i < sampleCount; i++) {
-      if (i < flatZoneCount || i > sampleCount - flatZoneCount) {
-        samples[i].y = prevY[i] * 0.5;
-      } else {
-        const yPrev = prevY[(i - 1 + sampleCount) % sampleCount];
-        const yCur = prevY[i];
-        const yNext = prevY[(i + 1) % sampleCount];
-        samples[i].y = yPrev * 0.25 + yCur * 0.5 + yNext * 0.25;
-      }
+      const yPrev = prevY[(i - 1 + sampleCount) % sampleCount];
+      const yCur = prevY[i];
+      const yNext = prevY[(i + 1) % sampleCount];
+      samples[i].y = yPrev * 0.25 + yCur * 0.5 + yNext * 0.25;
     }
   }
 
-  // Recompute clean unit tangents from smoothed positions
-  const tangents: THREE.Vector3[] = [];
+  // Exact cumulative arc lengths along smoothed closed loop
+  const arcLengths: number[] = new Array(sampleCount + 1);
+  arcLengths[0] = 0;
+  for (let i = 1; i <= sampleCount; i++) {
+    const prev = samples[i - 1];
+    const next = samples[i % sampleCount];
+    arcLengths[i] = arcLengths[i - 1] + prev.distanceTo(next);
+  }
+  const totalLength = arcLengths[sampleCount] || curveLength;
+
+  // Unit tangents across central differences
+  const tangents: THREE.Vector3[] = new Array(sampleCount);
   for (let i = 0; i < sampleCount; i++) {
     const pPrev = samples[(i - 1 + sampleCount) % sampleCount];
     const pNext = samples[(i + 1) % sampleCount];
-    tangents.push(new THREE.Vector3().subVectors(pNext, pPrev).normalize());
+    tangents[i] = new THREE.Vector3().subVectors(pNext, pPrev).normalize();
   }
+
+  // Parallel transport frames around closed loop with global twist distribution so end === start
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const transportedNormals: THREE.Vector3[] = new Array(sampleCount + 1);
+  const n0 = worldUp.clone().addScaledVector(tangents[0], -worldUp.dot(tangents[0]));
+  if (n0.lengthSq() < 1e-6) n0.set(0, 1, 0);
+  transportedNormals[0] = n0.normalize();
+
+  const stepQuat = new THREE.Quaternion();
+  for (let i = 0; i < sampleCount; i++) {
+    const tCurr = tangents[i];
+    const tNext = tangents[(i + 1) % sampleCount];
+    stepQuat.setFromUnitVectors(tCurr, tNext);
+    const nextN = transportedNormals[i].clone().applyQuaternion(stepQuat);
+    nextN.addScaledVector(tNext, -nextN.dot(tNext)).normalize();
+    transportedNormals[i + 1] = nextN;
+  }
+
+  const twistCross = new THREE.Vector3().crossVectors(
+    transportedNormals[0],
+    transportedNormals[sampleCount]
+  );
+  const twistAngle = Math.atan2(
+    twistCross.dot(tangents[0]),
+    THREE.MathUtils.clamp(transportedNormals[0].dot(transportedNormals[sampleCount]), -1, 1)
+  );
+  const twistQuat = new THREE.Quaternion();
+  for (let i = 0; i < sampleCount; i++) {
+    twistQuat.setFromAxisAngle(tangents[i], -twistAngle * (i / sampleCount));
+    transportedNormals[i].applyQuaternion(twistQuat).normalize();
+  }
+
+  // Compute & circularly smooth gentle curvature-based banking (clamped to ~3 deg, flat across grid)
+  const bankAngles: number[] = new Array(sampleCount).fill(0);
+  const curvSpan = Math.max(4, Math.round((16 / totalLength) * sampleCount));
+  const MAX_BANK_RAD = 0.052;
+  for (let i = 0; i < sampleCount; i++) {
+    const distFromStart = Math.min(i, sampleCount - i);
+    const gridTaper =
+      distFromStart < flatHalfSpan
+        ? 0.5 - 0.5 * Math.cos((distFromStart / flatHalfSpan) * Math.PI)
+        : 1;
+    const tPrev = tangents[(i - curvSpan + sampleCount) % sampleCount];
+    const tNext = tangents[(i + curvSpan) % sampleCount];
+    const signedTurn = tPrev.x * tNext.z - tPrev.z * tNext.x;
+    bankAngles[i] = THREE.MathUtils.clamp(-signedTurn * 0.14 * gridTaper, -MAX_BANK_RAD, MAX_BANK_RAD);
+  }
+  for (let pass = 0; pass < 10; pass++) {
+    const prevB = bankAngles.slice();
+    for (let i = 0; i < sampleCount; i++) {
+      bankAngles[i] =
+        prevB[(i - 1 + sampleCount) % sampleCount] * 0.25 +
+        prevB[i] * 0.5 +
+        prevB[(i + 1) % sampleCount] * 0.25;
+    }
+  }
+
+  // Final orthonormal surface frames: (tangent, normal, binormal [right])
+  const normals: THREE.Vector3[] = new Array(sampleCount);
+  const binormals: THREE.Vector3[] = new Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    const t = tangents[i];
+    const baseN = transportedNormals[i];
+    const baseRight = new THREE.Vector3().crossVectors(t, baseN).normalize();
+    const phi = bankAngles[i];
+    const cosPhi = Math.cos(phi);
+    const sinPhi = Math.sin(phi);
+    normals[i] = baseN.clone().multiplyScalar(cosPhi).addScaledVector(baseRight, -sinPhi).normalize();
+    binormals[i] = baseRight.clone().multiplyScalar(cosPhi).addScaledVector(baseN, sinPhi).normalize();
+  }
+
+  let minSampleY = Infinity;
+  samples.forEach((p) => {
+    if (p.y < minSampleY) minSampleY = p.y;
+  });
+  const groundY = Math.min(-0.35, minSampleY - 0.55);
+
+  const sampleAtArcLength = (s: number): TrackFrameSample => {
+    let wrapped = s % totalLength;
+    if (wrapped < 0) wrapped += totalLength;
+
+    let lo = 0;
+    let hi = sampleCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (arcLengths[mid] <= wrapped) lo = mid;
+      else hi = mid - 1;
+    }
+    const i0 = lo;
+    const i1 = (i0 + 1) % sampleCount;
+    const segLen = Math.max(1e-5, arcLengths[i0 + 1] - arcLengths[i0]);
+    const alpha = THREE.MathUtils.clamp((wrapped - arcLengths[i0]) / segLen, 0, 1);
+
+    return {
+      point: samples[i0].clone().lerp(samples[i1], alpha),
+      tangent: tangents[i0].clone().lerp(tangents[i1], alpha).normalize(),
+      normal: normals[i0].clone().lerp(normals[i1], alpha).normalize(),
+      binormal: binormals[i0].clone().lerp(binormals[i1], alpha).normalize(),
+      bankAngle: THREE.MathUtils.lerp(bankAngles[i0], bankAngles[i1], alpha),
+      arcLength: wrapped,
+    };
+  };
 
   // Dynamic circuit center & bounding radius for environment placement
   let minX = Infinity;
@@ -574,6 +1040,8 @@ export function buildCircuitTrack(
 
   // Atmospheric Sky Dome + Radiant Sun Halo Disc
   const skyTex = createSkyTexture(track.biome, timeOfDay);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  skyTex.mapping = THREE.EquirectangularReflectionMapping;
   const skyRadius = Math.max(3600, maxRadius * 3.4);
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(skyRadius, 28, 18),
@@ -617,7 +1085,7 @@ export function buildCircuitTrack(
     metalness: 0.04,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(trackCenterX, -0.35, trackCenterZ);
+  ground.position.set(trackCenterX, groundY, trackCenterZ);
   ground.receiveShadow = true;
   group.add(ground);
 
@@ -631,35 +1099,42 @@ export function buildCircuitTrack(
       metalness: 0.65,
     });
     const sea = new THREE.Mesh(seaGeo, seaMat);
-    sea.position.set(trackCenterX, -0.25, trackCenterZ);
+    sea.position.set(trackCenterX, groundY + 0.1, trackCenterZ);
     group.add(sea);
   }
 
-  // Sculpted Terrain Embankment Shoulders (matches terrain texture & blends cleanly to ground y=-0.35)
+  // Sculpted Terrain Embankment Shoulders (outside runoff, blends cleanly to terrain groundY)
   const bankMat = new THREE.MeshStandardMaterial({
     map: terrainTex,
     roughness: 0.92,
     metalness: 0.04,
   });
+  const bankRepeat = Math.max(1, Math.round(totalLength / 42));
   const leftBank = createRibbonGeometry(
     samples,
-    tangents,
-    -halfWidth - 4.85,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
+    -halfWidth - 4.35,
     -halfWidth - 7.8,
-    -0.05,
-    -0.35,
-    8,
-    true
+    -0.025,
+    groundY,
+    bankRepeat,
+    groundY
   );
   const rightBank = createRibbonGeometry(
     samples,
-    tangents,
-    halfWidth + 4.85,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
+    halfWidth + 4.35,
     halfWidth + 7.8,
-    -0.05,
-    -0.35,
-    8,
-    true
+    -0.025,
+    groundY,
+    bankRepeat,
+    groundY
   );
   const leftBankMesh = new THREE.Mesh(leftBank, bankMat);
   const rightBankMesh = new THREE.Mesh(rightBank, bankMat);
@@ -667,32 +1142,52 @@ export function buildCircuitTrack(
   rightBankMesh.receiveShadow = true;
   group.add(leftBankMesh, rightBankMesh);
 
-  // Run-Off / Gravel Aprons outside kerbs (ends cleanly at barrier wall)
+  // Layer 0: Run-Off / Gravel Aprons strictly outside kerbs with soft vertex-colour transition (no hard seam)
   const runoffTex = createRunoffTexture(track.biome, anisotropy);
-  const runoffRepeat = Math.round(totalLength / 10);
-  runoffTex.repeat.set(1, runoffRepeat);
+  const runoffRepeat = Math.max(1, Math.round(totalLength / 10));
   const runoffMat = new THREE.MeshStandardMaterial({
     map: runoffTex,
-    roughness: 0.88,
-    metalness: 0.04,
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.14,
+    vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
+  const runoffInnerBlend = new THREE.Color(0.76, 0.75, 0.76);
+  const runoffOuterBlend = new THREE.Color(1.0, 1.0, 1.0);
   const leftRunoff = createRibbonGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     -halfWidth - 1.15,
-    -halfWidth - 4.45,
-    0.015,
-    -0.02,
-    runoffRepeat
+    -halfWidth - 4.35,
+    0.012,
+    -0.025,
+    runoffRepeat,
+    undefined,
+    1,
+    0,
+    [runoffInnerBlend, runoffOuterBlend]
   );
   const rightRunoff = createRibbonGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     halfWidth + 1.15,
-    halfWidth + 4.45,
-    0.015,
-    -0.02,
-    runoffRepeat
+    halfWidth + 4.35,
+    0.012,
+    -0.025,
+    runoffRepeat,
+    undefined,
+    1,
+    0,
+    [runoffInnerBlend, runoffOuterBlend]
   );
   const leftRunoffMesh = new THREE.Mesh(leftRunoff, runoffMat);
   const rightRunoffMesh = new THREE.Mesh(rightRunoff, runoffMat);
@@ -700,62 +1195,159 @@ export function buildCircuitTrack(
   rightRunoffMesh.receiveShadow = true;
   group.add(leftRunoffMesh, rightRunoffMesh);
 
-  // Asphalt Track Surface (now with true +Y upward normals!)
-  const asphaltTex = createAsphaltTexture(anisotropy);
-  const asphaltRepeat = Math.round(totalLength / 16);
-  asphaltTex.repeat.set(1, asphaltRepeat);
+  // Layer 1: Matte Worn Asphalt Road Surface (1024x1024 stone grain + 50m macro wear, racing line & marbles)
+  const asphaltMaps = createAsphaltMaps(anisotropy);
+  const asphaltMacroTex = createAsphaltMacroTexture(anisotropy);
+  const asphaltRepeatV = Math.max(1, Math.round(totalLength / 4.0));
+  const asphaltRepeatU = track.trackWidth / 4.0;
+  const asphaltMacroRepeatV = Math.max(1, Math.round(totalLength / 50.0));
   const asphaltMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    roughness: timeOfDay === 'Evening' ? 0.46 : 0.7,
-    metalness: timeOfDay === 'Evening' ? 0.18 : 0.08,
+    map: asphaltMaps.map,
+    normalMap: asphaltMaps.normalMap,
+    normalScale: new THREE.Vector2(0.82, 0.82),
+    roughnessMap: asphaltMaps.roughnessMap,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
   });
+  asphaltMat.customProgramCacheKey = () => 'asphalt_macro_v1';
+  asphaltMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMacroMap = { value: asphaltMacroTex };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <uv_pars_vertex>',
+        `#include <uv_pars_vertex>
+attribute vec2 aMacroUv;
+varying vec2 vMacroUv;`
+      )
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+vMacroUv = aMacroUv;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_pars_fragment>',
+        `#include <map_pars_fragment>
+uniform sampler2D uMacroMap;
+varying vec2 vMacroUv;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+vec4 macroTexel = texture2D( uMacroMap, vMacroUv );
+diffuseColor.rgb *= clamp( macroTexel.rgb * 2.0, 0.72, 1.24 );`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78, 1.0 );`
+      );
+  };
   const roadGeo = createRibbonGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     -halfWidth,
     halfWidth,
     0.03,
     0.03,
-    asphaltRepeat
+    asphaltRepeatV,
+    undefined,
+    asphaltRepeatU,
+    asphaltMacroRepeatV
   );
   const roadMesh = new THREE.Mesh(roadGeo, asphaltMat);
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
-  // 3D Raised Sawtooth Kerbs
+  // Layer 2: Continuous 3D Matte Kerbs generated from exact same road edge points & frames (zero gaps/overlap)
   const kerbTex = createKerbTexture(track.kerbColorA, track.kerbColorB, anisotropy);
-  const kerbRepeat = Math.round(totalLength / 5.5);
-  kerbTex.repeat.set(1, kerbRepeat);
+  const kerbRepeat = Math.max(1, Math.round(totalLength / 5.5));
   const kerbMat = new THREE.MeshStandardMaterial({
     map: kerbTex,
-    roughness: 0.62,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
+    roughness: 0.86,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const leftKerbGeo = createRibbonGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     -halfWidth - 1.15,
     -halfWidth,
-    0.08,
-    0.025,
+    0.085,
+    0.03,
     kerbRepeat
   );
   const rightKerbGeo = createRibbonGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     halfWidth,
     halfWidth + 1.15,
-    0.025,
-    0.08,
+    0.03,
+    0.085,
     kerbRepeat
   );
-  group.add(new THREE.Mesh(leftKerbGeo, kerbMat));
-  group.add(new THREE.Mesh(rightKerbGeo, kerbMat));
+  const leftKerbMesh = new THREE.Mesh(leftKerbGeo, kerbMat);
+  const rightKerbMesh = new THREE.Mesh(rightKerbGeo, kerbMat);
+  leftKerbMesh.receiveShadow = true;
+  rightKerbMesh.receiveShadow = true;
+  group.add(leftKerbMesh, rightKerbMesh);
 
-  // Continuous Metallic Armco / FIA Concrete Safety Walls (at ±(halfWidth + 4.35..4.9))
+  // Layer 3: Worn Off-White Continuous Track-Limit Edge Strips (feathered paint wear noise)
+  const edgeTex = createEdgeLineTexture(anisotropy);
+  const edgeRepeat = Math.max(1, Math.round(totalLength / 4.0));
+  const edgeLineMat = new THREE.MeshStandardMaterial({
+    map: edgeTex,
+    roughness: 0.91,
+    metalness: 0.0,
+    envMapIntensity: 0.14,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const leftEdgeGeo = createRibbonGeometry(
+    samples,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
+    -halfWidth + 0.06,
+    -halfWidth + 0.3,
+    0.035,
+    0.035,
+    edgeRepeat
+  );
+  const rightEdgeGeo = createRibbonGeometry(
+    samples,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
+    halfWidth - 0.3,
+    halfWidth - 0.06,
+    0.035,
+    0.035,
+    edgeRepeat
+  );
+  group.add(new THREE.Mesh(leftEdgeGeo, edgeLineMat), new THREE.Mesh(rightEdgeGeo, edgeLineMat));
+
+  // Continuous Metallic Armco / FIA Concrete Safety Walls
   const barrierTex = createBarrierTexture(anisotropy);
-  const barrierRepeat = Math.round(totalLength / 8);
+  const barrierRepeat = Math.max(1, Math.round(totalLength / 8));
   const barrierMat = new THREE.MeshStandardMaterial({
     map: barrierTex,
     roughness: 0.45,
@@ -764,7 +1356,10 @@ export function buildCircuitTrack(
   });
   const leftWallGeo = createBarrierWallGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     -halfWidth - 4.35,
     -halfWidth - 4.9,
     1.15,
@@ -772,7 +1367,10 @@ export function buildCircuitTrack(
   );
   const rightWallGeo = createBarrierWallGeometry(
     samples,
-    tangents,
+    normals,
+    binormals,
+    arcLengths,
+    totalLength,
     halfWidth + 4.9,
     halfWidth + 4.35,
     1.15,
@@ -781,19 +1379,42 @@ export function buildCircuitTrack(
   group.add(new THREE.Mesh(leftWallGeo, barrierMat));
   group.add(new THREE.Mesh(rightWallGeo, barrierMat));
 
-  // Optional Subtle Racing Line Guide
+  // Layer 4: Optional Subtle Racing Line Guide (continuous shared-vertex strip)
   if (showRacingLine) {
     const lineMat = new THREE.MeshBasicMaterial({
       color: 0xe10600,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.2,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
-    const lineGeo = createRibbonGeometry(samples, tangents, -0.2, 0.2, 0.045, 0.045, 1);
+    const lineGeo = createRibbonGeometry(
+      samples,
+      normals,
+      binormals,
+      arcLengths,
+      totalLength,
+      -0.16,
+      0.16,
+      0.04,
+      0.04,
+      0
+    );
     group.add(new THREE.Mesh(lineGeo, lineMat));
   }
 
   // Painted Starting Grid Slots behind Start Line (supports up to 8 cars)
-  const gridSlotMat = new THREE.MeshBasicMaterial({ color: 0xe5e7eb, transparent: true, opacity: 0.85 });
+  const gridSlotMat = new THREE.MeshBasicMaterial({
+    color: 0xe5e7eb,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
   const slotSideGeo = new THREE.PlaneGeometry(0.18, 2.4);
   slotSideGeo.rotateX(-Math.PI / 2);
   const slotFrontGeo = new THREE.PlaneGeometry(2.1, 0.18);
@@ -804,12 +1425,13 @@ export function buildCircuitTrack(
     const backIdx = (sampleCount - (g + 1) * gridStep) % sampleCount;
     const gp = samples[backIdx];
     const gt = tangents[backIdx];
-    const gRight = new THREE.Vector3().crossVectors(gt, up).normalize();
+    const gNormal = normals[backIdx];
+    const gRight = binormals[backIdx];
     const lane = (g % 2 === 0 ? -1 : 1) * 3.0;
-    const center = gp.clone().addScaledVector(gRight, lane);
+    const center = gp.clone().addScaledVector(gRight, lane).addScaledVector(gNormal, 0.045);
 
     const slotGroup = new THREE.Group();
-    slotGroup.position.set(center.x, center.y + 0.04, center.z);
+    slotGroup.position.copy(center);
     slotGroup.rotation.y = Math.atan2(gt.x, gt.z);
 
     const frontLine = new THREE.Mesh(slotFrontGeo, gridSlotMat);
@@ -999,9 +1621,10 @@ export function buildCircuitTrack(
   // Main Grandstand, Corner Grandstands, Crowd Spectators & Pit Paddock Complex
   const startPos = samples[0];
   const startTan = tangents[0];
-  const straightCenter = samples[4];
-  const straightTan = tangents[4];
-  const straightRight = new THREE.Vector3().crossVectors(straightTan, up).normalize();
+  const straightIdx = Math.max(4, Math.round((20 / totalLength) * sampleCount)) % sampleCount;
+  const straightCenter = samples[straightIdx];
+  const straightTan = tangents[straightIdx];
+  const straightRight = binormals[straightIdx].clone();
 
   const standBaseMat = new THREE.MeshStandardMaterial({ color: 0x202632, roughness: 0.7, metalness: 0.3 });
   const tierMat = new THREE.MeshStandardMaterial({ color: 0x333b4a, roughness: 0.65 });
@@ -1255,7 +1878,7 @@ export function buildCircuitTrack(
   pitSampleIndices.forEach((sIdx, idx) => {
     const anchor = samples[sIdx];
     const tan = tangents[sIdx];
-    const rVec = new THREE.Vector3().crossVectors(tan, up).normalize();
+    const rVec = binormals[sIdx];
     // Station 0 (start/finish) on right (+1 beside paddock), others pick clearest shoulder
     let side = 1;
     if (idx > 0) {
@@ -1267,7 +1890,7 @@ export function buildCircuitTrack(
       if (!rightClear) side = -1;
     }
 
-    const pos = anchor.clone().addScaledVector(rVec, side * (halfWidth + 1.55));
+    const pos = anchor.clone().addScaledVector(rVec, side * (halfWidth + 2.45));
     const exitSampleIdx = (sIdx + pitExitSteps) % sampleCount;
     const exitPos = samples[exitSampleIdx].clone();
     const heading = Math.atan2(tan.x, tan.z);
@@ -1285,17 +1908,20 @@ export function buildCircuitTrack(
       pitGroup.position.copy(pos);
       pitGroup.rotation.y = heading;
 
-      // Dedicated Asphalt Pit Lane + Painted Pit Box Stall
+      // Dedicated Asphalt Pit Lane + Painted Pit Box Stall (flush outside kerb)
       const apron = new THREE.Mesh(
-        new THREE.PlaneGeometry(3.2, 24),
+        new THREE.PlaneGeometry(2.6, 24),
         new THREE.MeshStandardMaterial({
           map: pitApronTex,
           roughness: 0.65,
           metalness: 0.08,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
         })
       );
       apron.rotation.x = -Math.PI / 2;
-      apron.position.y = 0.04;
+      apron.position.y = 0.025;
       // Flip apron UVs if mounted on left side so dashed line stays facing track
       if (side < 0) apron.scale.x = -1;
       pitGroup.add(apron);
@@ -1409,17 +2035,17 @@ export function buildCircuitTrack(
     const upperCrowns = new THREE.InstancedMesh(crownUpperGeo, crownMat, validPositions.length);
 
     validPositions.forEach((tp, idx) => {
-      dummy.position.set(tp.x, 1.8 * tp.s, tp.z);
+      dummy.position.set(tp.x, groundY + 0.35 + 1.8 * tp.s, tp.z);
       dummy.rotation.set(0, tp.rot, 0);
       dummy.scale.setScalar(tp.s);
       dummy.updateMatrix();
       trunks.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(tp.x, 6.8 * tp.s, tp.z);
+      dummy.position.set(tp.x, groundY + 0.35 + 6.8 * tp.s, tp.z);
       dummy.updateMatrix();
       lowerCrowns.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(tp.x, 10.6 * tp.s, tp.z);
+      dummy.position.set(tp.x, groundY + 0.35 + 10.6 * tp.s, tp.z);
       dummy.updateMatrix();
       upperCrowns.setMatrixAt(idx, dummy.matrix);
     });
@@ -1546,12 +2172,19 @@ export function buildCircuitTrack(
     }
   }
   const checkerTex = new THREE.CanvasTexture(checkerCanvas);
+  configureSurfaceTexture(checkerTex, anisotropy);
   const finishLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(track.trackWidth, 2.6),
-    new THREE.MeshBasicMaterial({ map: checkerTex })
+    new THREE.PlaneGeometry(track.trackWidth - 0.16, 2.6),
+    new THREE.MeshBasicMaterial({
+      map: checkerTex,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    })
   );
   finishLine.rotation.x = -Math.PI / 2;
-  finishLine.position.y = 0.045;
+  finishLine.position.y = 0.044;
   gantryGroup.add(finishLine);
 
   // 5 FIA Starting Lights
@@ -1570,116 +2203,17 @@ export function buildCircuitTrack(
 
   group.add(gantryGroup);
 
-  // Surface lane dashes and bend markers follow the generated spline (single draw calls).
-  const laneGeo = new THREE.BoxGeometry(0.09, 0.018, 3.2);
-  const laneMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9, transparent: true, opacity: 0.42 });
-  const laneStep = Math.max(10, Math.round((38 / totalLength) * sampleCount));
-  const laneIndices: number[] = [];
-  for (let i = 0; i < sampleCount; i += laneStep) {
-    const prev = tangents[(i - 3 + sampleCount) % sampleCount];
-    const next = tangents[(i + 3) % sampleCount];
-    if (prev.dot(next) > 0.985) laneIndices.push(i);
-  }
-  if (laneIndices.length > 0) {
-    const laneMesh = new THREE.InstancedMesh(laneGeo, laneMat, laneIndices.length);
-    laneIndices.forEach((idx, itemIdx) => {
-      const p = samples[idx];
-      const t = tangents[idx];
-      const right = new THREE.Vector3().crossVectors(t, up).normalize();
-      const pos = p.clone().addScaledVector(right, -0.72);
-      dummy.position.set(pos.x, pos.y + 0.055, pos.z);
-      dummy.rotation.set(0, Math.atan2(t.x, t.z), 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      laneMesh.setMatrixAt(itemIdx, dummy.matrix);
-    });
-    laneMesh.instanceMatrix.needsUpdate = true;
-    group.add(laneMesh);
-  }
-
-  const chevronGeo = new THREE.BoxGeometry(1.25, 0.025, 0.16);
-  const chevronRedMat = new THREE.MeshBasicMaterial({ color: 0xe10600 });
-  const chevronWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const apexGeo = new THREE.BoxGeometry(0.16, 0.025, 0.75);
-  const chevronItems: Array<{ pos: THREE.Vector3; yaw: number; red: boolean }> = [];
-  const apexItems: Array<{ pos: THREE.Vector3; yaw: number }> = [];
-  let chevronCooldown = 0;
-  for (let i = 0; i < sampleCount; i++) {
-    if (chevronCooldown > 0) chevronCooldown--;
-    const span = Math.max(4, Math.round((24 / totalLength) * sampleCount));
-    const prevT = tangents[(i - span + sampleCount) % sampleCount];
-    const nextT = tangents[(i + span) % sampleCount];
-    const crossY = prevT.x * nextT.z - prevT.z * nextT.x;
-    const turnAmount = Math.abs(crossY);
-    if (turnAmount > 0.22 && chevronCooldown === 0) {
-      chevronCooldown = Math.max(16, Math.round((55 / totalLength) * sampleCount));
-      const side = crossY > 0 ? 1 : -1;
-      const p = samples[i];
-      const t = tangents[i];
-      const right = new THREE.Vector3().crossVectors(t, up).normalize();
-      const yaw = Math.atan2(t.x, t.z);
-      for (let m = -1; m <= 1; m++) {
-        const offset = side * (halfWidth - 0.35 + m * 0.42);
-        chevronItems.push({
-          pos: p.clone().addScaledVector(right, offset),
-          yaw,
-          red: (i / Math.max(1, chevronCooldown)) % 2 < 1,
-        });
-      }
-      apexItems.push({
-        pos: p.clone().addScaledVector(right, side * (halfWidth - 1.1)),
-        yaw,
-      });
-    }
-  }
-
-  if (chevronItems.length > 0) {
-    const redItems = chevronItems.filter((x) => x.red);
-    const whiteItems = chevronItems.filter((x) => !x.red);
-    if (redItems.length > 0) {
-      const mesh = new THREE.InstancedMesh(chevronGeo, chevronRedMat, redItems.length);
-      redItems.forEach((item, idx) => {
-        dummy.position.set(item.pos.x, item.pos.y + 0.055, item.pos.z);
-        dummy.rotation.set(0, item.yaw, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(idx, dummy.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      group.add(mesh);
-    }
-    if (whiteItems.length > 0) {
-      const mesh = new THREE.InstancedMesh(chevronGeo, chevronWhiteMat, whiteItems.length);
-      whiteItems.forEach((item, idx) => {
-        dummy.position.set(item.pos.x, item.pos.y + 0.055, item.pos.z);
-        dummy.rotation.set(0, item.yaw, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(idx, dummy.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
-      group.add(mesh);
-    }
-  }
-
-  if (apexItems.length > 0) {
-    const apexMat = new THREE.MeshBasicMaterial({ color: 0xffdc26 });
-    const apexMesh = new THREE.InstancedMesh(apexGeo, apexMat, Math.min(apexItems.length, 48));
-    apexItems.slice(0, 48).forEach((item, idx) => {
-      dummy.position.set(item.pos.x, item.pos.y + 0.06, item.pos.z);
-      dummy.rotation.set(0, item.yaw, 0);
-      dummy.updateMatrix();
-      apexMesh.setMatrixAt(idx, dummy.matrix);
-    });
-    apexMesh.instanceMatrix.needsUpdate = true;
-    group.add(apexMesh);
-  }
-
   const dispose = () => {
     const textures = [
       skyTex,
       haloTex,
       terrainTex,
       runoffTex,
-      asphaltTex,
+      asphaltMaps.map,
+      asphaltMaps.normalMap,
+      asphaltMaps.roughnessMap,
+      asphaltMacroTex,
+      edgeTex,
       kerbTex,
       barrierTex,
       checkerTex,
@@ -1705,10 +2239,16 @@ export function buildCircuitTrack(
     curve,
     samples,
     tangents,
+    normals,
+    binormals,
+    bankAngles,
+    arcLengths,
     totalLength,
     halfWidth,
     startLights,
     pitStations,
+    skyTexture: skyTex,
+    sampleAtArcLength,
     dispose,
   };
 }

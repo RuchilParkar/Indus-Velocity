@@ -47,9 +47,20 @@ interface RacerState {
   isPlayer: boolean;
   rig: FormulaCarRig;
   pos: THREE.Vector3;
+  prevPos: THREE.Vector3;
   heading: number;
+  prevHeading: number;
+  pitch: number;
+  prevPitch: number;
+  roll: number;
+  prevRoll: number;
   speed: number; // m/s
   sampleIdx: number;
+  arcLength: number;
+  smoothRoadY: number;
+  smoothSplineHeading: number;
+  smoothPitch: number;
+  smoothBankRoll: number;
   lap: number;
   maxCheckpoint: number; // 0..3 quarter checkpoints to prevent reverse crossing
   lapStartMs: number;
@@ -59,6 +70,17 @@ interface RacerState {
   laneOffset: number;
   aiTargetSpeedFactor: number;
   aiSteer: number;
+}
+
+function wrapAngleDiff(target: number, current: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  return a + wrapAngleDiff(b, a) * t;
 }
 
 export const RaceScene: React.FC<RaceSceneProps> = ({
@@ -180,12 +202,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const timeOfDay = raceConfig.timeOfDay ?? 'Evening';
     const fogColor =
       timeOfDay === 'Evening'
-        ? 0x5c3645
+        ? 0x764956
         : timeOfDay === 'Morning'
-          ? 0x9ab5cc
-          : 0x9fc2e0;
+          ? 0x9cb9d2
+          : 0xa4c6e2;
     const fogDensity =
-      timeOfDay === 'Evening' ? 0.00038 : timeOfDay === 'Morning' ? 0.00044 : 0.00026;
+      timeOfDay === 'Evening' ? 0.00042 : timeOfDay === 'Morning' ? 0.00038 : 0.00028;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(fogColor);
@@ -205,47 +227,58 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const maxDpr = isLow ? 1 : isMobileScreen ? (isHigh ? 1.5 : 1.15) : isHigh ? 1.85 : 1.3;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = timeOfDay === 'Evening' ? 1.22 : 1.12;
-    if (isHigh) {
+    renderer.toneMappingExposure = timeOfDay === 'Evening' ? 0.96 : 0.94;
+    if (!isLow) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
 
     container.appendChild(renderer.domElement);
 
-    // Time-of-Day Track Lighting
+    // Time-of-Day Natural Track Lighting: Low-intensity Hemisphere + Single Warm Directional Sun
     const hemiSky =
       timeOfDay === 'Evening'
-        ? 0xffb885
+        ? 0xffc299
         : timeOfDay === 'Morning'
-          ? 0xcfe4ff
-          : 0xeaf4ff;
-    const hemiGround = timeOfDay === 'Evening' ? 0x261d33 : 0x2a3638;
-    const hemi = new THREE.HemisphereLight(hemiSky, hemiGround, timeOfDay === 'Evening' ? 1.1 : 1.0);
+          ? 0xd4e6fa
+          : 0xe8f3ff;
+    const hemiGround = timeOfDay === 'Evening' ? 0x1e1b1a : 0x242322;
+    const hemi = new THREE.HemisphereLight(
+      hemiSky,
+      hemiGround,
+      timeOfDay === 'Evening' ? 0.36 : timeOfDay === 'Morning' ? 0.42 : 0.45
+    );
     scene.add(hemi);
 
     const sunColor =
       timeOfDay === 'Evening'
-        ? 0xffb35c
+        ? 0xffb46b
         : timeOfDay === 'Morning'
-          ? 0xffe8c8
-          : 0xffffff;
-    const sun = new THREE.DirectionalLight(sunColor, timeOfDay === 'Evening' ? 2.65 : 2.3);
+          ? 0xffe7c4
+          : 0xfff5e4;
+    const sun = new THREE.DirectionalLight(
+      sunColor,
+      timeOfDay === 'Evening' ? 2.45 : timeOfDay === 'Morning' ? 2.2 : 2.35
+    );
     if (timeOfDay === 'Evening') {
-      sun.position.set(-280, 52, -200);
+      sun.position.set(-240, 68, -170);
     } else if (timeOfDay === 'Morning') {
-      sun.position.set(240, 82, -160);
+      sun.position.set(220, 95, -150);
     } else {
-      sun.position.set(120, 220, 90);
+      sun.position.set(130, 175, 95);
     }
-    if (isHigh) {
+    if (!isLow) {
       sun.castShadow = true;
-      sun.shadow.mapSize.width = 1024;
-      sun.shadow.mapSize.height = 1024;
+      const shadowSize = isHigh ? 1024 : 512;
+      sun.shadow.mapSize.width = shadowSize;
+      sun.shadow.mapSize.height = shadowSize;
       sun.shadow.camera.near = 20;
-      sun.shadow.camera.far = 550;
-      const d = 160;
+      sun.shadow.camera.far = 480;
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.02;
+      const d = isHigh ? 115 : 85;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
@@ -254,13 +287,6 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const sunOffset = sun.position.clone();
     scene.add(sun);
     scene.add(sun.target);
-
-    if (timeOfDay === 'Evening') {
-      // Soft twilight indigo sky-bounce fill from opposite horizon
-      const twilightRim = new THREE.DirectionalLight(0x8aa8ff, 0.7);
-      twilightRim.position.set(220, 120, 240);
-      scene.add(twilightRim);
-    }
 
     // Build Circuit (show 3D Pit Box in Real Race mode)
     const isRealRace = raceConfig.raceCategory === 'Real Race';
@@ -272,6 +298,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       isRealRace
     );
     scene.add(builtTrack.group);
+
+    // Low-intensity sky environment map for realistic subtle surface & car clearcoat reflections
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    pmremGenerator.compileEquirectangularShader();
+    const envRT = pmremGenerator.fromEquirectangular(builtTrack.skyTexture);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.22;
+    pmremGenerator.dispose();
 
     // Precompute normalized minimap points
     const xs = builtTrack.samples.map((p) => p.x);
@@ -286,13 +320,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       y: ((z - minZ) / span) * 0.8 + 0.1 + (1 - (maxZ - minZ) / span) * 0.4,
     });
 
+    const minimapStride = Math.max(4, Math.floor(builtTrack.samples.length / 260));
     const minimapPoints = builtTrack.samples
-      .filter((_, i) => i % 4 === 0)
+      .filter((_, i) => i % minimapStride === 0)
       .map((p) => toMapCoord(p.x, p.z));
     const pitDots = builtTrack.pitStations.map((st) => toMapCoord(st.pos.x, st.pos.z));
 
     // Spawn Racers on Grid
     const totalSamples = builtTrack.samples.length;
+    const sampleSearchRadius = Math.max(
+      24,
+      Math.round((65 / builtTrack.totalLength) * totalSamples)
+    );
     const isExtreme = raceConfig.difficulty === 'Extreme';
     const difficultyBase =
       raceConfig.difficulty === 'Rookie'
@@ -304,7 +343,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             : 1.04;
 
     const standardAiPool = FORMULA_CARS.filter(
-      (c) => c.id !== playerCar.id && !c.design.isHyperPrototype
+      (c) => c.id !== playerCar.id && !c.design.isHyperPrototype && !c.design.isHadesPrototype
     );
     const hyperBossCar = FORMULA_CARS.find((c) => c.design.isHyperPrototype);
     const racers: RacerState[] = [];
@@ -318,7 +357,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       gridIndex: number,
       aiFactor: number
     ) => {
-      const rig = buildFormulaCar(carDef, isHigh);
+      const rig = buildFormulaCar(carDef, !isLow);
       scene.add(rig.group);
 
       // Place grid behind start line with consistent 8m physical spacing matching painted slots
@@ -330,16 +369,23 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       const sIdx = (totalSamples - backSamples) % totalSamples;
       const samplePos = builtTrack.samples[sIdx];
       const tan = builtTrack.tangents[sIdx];
-      const right = new THREE.Vector3().crossVectors(tan, new THREE.Vector3(0, 1, 0)).normalize();
+      const norm = builtTrack.normals[sIdx];
+      const right = builtTrack.binormals[sIdx];
       const laneOffset = (gridIndex % 2 === 0 ? -1 : 1) * 3.0;
 
-      const pos = samplePos.clone().addScaledVector(right, laneOffset);
+      const pos = samplePos
+        .clone()
+        .addScaledVector(right, laneOffset)
+        .addScaledVector(norm, 0.03);
       const heading = Math.atan2(tan.x, tan.z);
+      const initialPitch = Math.asin(THREE.MathUtils.clamp(tan.y, -0.35, 0.35));
+      const initialBank = builtTrack.bankAngles[sIdx] ?? 0;
 
       rig.group.position.copy(pos);
       rig.group.rotation.order = 'YXZ';
       rig.group.rotation.y = heading + Math.PI; // Car mesh faces -Z locally
-      rig.group.rotation.x = Math.asin(THREE.MathUtils.clamp(tan.y, -0.35, 0.35));
+      rig.group.rotation.x = initialPitch;
+      rig.group.rotation.z = initialBank;
 
       racers.push({
         id,
@@ -349,9 +395,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         isPlayer,
         rig,
         pos,
+        prevPos: pos.clone(),
         heading,
+        prevHeading: heading,
+        pitch: initialPitch,
+        prevPitch: initialPitch,
+        roll: initialBank,
+        prevRoll: initialBank,
         speed: 0,
         sampleIdx: sIdx,
+        arcLength: builtTrack.arcLengths[sIdx] ?? 0,
+        smoothRoadY: pos.y,
+        smoothSplineHeading: heading,
+        smoothPitch: initialPitch,
+        smoothBankRoll: initialBank,
         lap: 1,
         maxCheckpoint: 0,
         lapStartMs: 0,
@@ -406,6 +463,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let tyrePct = 100;
     let activeTyre: TyreCompound = raceConfig.startingTyre ?? 'Medium';
     nextPitTyreRef.current = activeTyre;
+    const syncTyreRingColor = (rig: FormulaCarRig, compound: TyreCompound) => {
+      const hex = TYRE_COMPOUNDS[compound].color;
+      rig.tyreCompoundRingMats?.forEach((mat) => {
+        mat.color.set(hex);
+      });
+    };
+    syncTyreRingColor(playerState.rig, activeTyre);
     let isPitting = false;
     let activePitStation: PitStation | null = null;
     let pitTimer = 0;
@@ -437,13 +501,41 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       return { station: best, dist: bestDist, sampleDelta: bestSampleDelta };
     };
 
+    const resetRacerToTrackSample = (r: RacerState, sIdx: number, speed = 0) => {
+      const sPos = builtTrack.samples[sIdx];
+      const sTan = builtTrack.tangents[sIdx];
+      const sNorm = builtTrack.normals[sIdx];
+      const sHeading = Math.atan2(sTan.x, sTan.z);
+      const sPitch = Math.asin(THREE.MathUtils.clamp(sTan.y, -0.35, 0.35));
+      const sBank = builtTrack.bankAngles[sIdx] ?? 0;
+
+      r.pos.copy(sPos).addScaledVector(sNorm, 0.03);
+      r.prevPos.copy(r.pos);
+      r.heading = sHeading;
+      r.prevHeading = sHeading;
+      r.pitch = sPitch;
+      r.prevPitch = sPitch;
+      r.roll = sBank;
+      r.prevRoll = sBank;
+      r.sampleIdx = sIdx;
+      r.arcLength = builtTrack.arcLengths[sIdx] ?? 0;
+      r.smoothRoadY = r.pos.y;
+      r.smoothSplineHeading = sHeading;
+      r.smoothPitch = sPitch;
+      r.smoothBankRoll = sBank;
+      r.speed = speed;
+    };
+
     const startPitStop = (station: PitStation) => {
       if (!isRealRace || isPitting || !raceStarted || playerState.finished) return;
       isPitting = true;
       activePitStation = station;
       pitTimer = 0;
-      playerState.pos.copy(station.pos);
+      playerState.pos.copy(station.pos).setY(station.pos.y + 0.03);
+      playerState.prevPos.copy(playerState.pos);
       playerState.heading = station.heading;
+      playerState.prevHeading = station.heading;
+      playerState.smoothRoadY = playerState.pos.y;
       playerState.speed = 0;
       soundEngine.playPitWheelGuns();
     };
@@ -473,12 +565,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       } else if (isPitting && code === 'Digit3') {
         nextPitTyreRef.current = 'Hard';
       } else if (code === 'KeyR' && !pausedRef.current && !isPitting) {
-        // Reset player car cleanly onto nearest track spline point
-        const sPos = builtTrack.samples[playerState.sampleIdx];
-        const sTan = builtTrack.tangents[playerState.sampleIdx];
-        playerState.pos.copy(sPos);
-        playerState.heading = Math.atan2(sTan.x, sTan.z);
-        playerState.speed = 0;
+        resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
+        camSnapRequested = true;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -509,16 +597,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     resetCarTriggerRef.current = () => {
       if (pausedRef.current || isPitting) return;
-      const sPos = builtTrack.samples[playerState.sampleIdx];
-      const sTan = builtTrack.tangents[playerState.sampleIdx];
-      playerState.pos.copy(sPos);
-      playerState.heading = Math.atan2(sTan.x, sTan.z);
-      playerState.speed = 0;
+      resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
+      camSnapRequested = true;
     };
 
     // Start Sequence Timer (5 red lights -> GO!)
     let raceStarted = false;
-    let raceStartTimestamp = 0;
+    let simTimeMs = 0;
     let countdownElapsed = 0;
     let lastLitCount = 0;
     let lightsOutTriggered = false;
@@ -547,21 +632,40 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const findClosestSample = (pos: THREE.Vector3, hintIdx: number): number => {
       let bestIdx = hintIdx;
       let bestDistSq = Infinity;
-      // Tight local window keeps spline tracking locked on current branch
-      for (let offset = -12; offset <= 12; offset++) {
+      // Meter-scaled tight local window keeps spline tracking locked without cross-branch jumps
+      for (let offset = -sampleSearchRadius; offset <= sampleSearchRadius; offset++) {
         const idx = (hintIdx + offset + totalSamples) % totalSamples;
-        const d = pos.distanceToSquared(builtTrack.samples[idx]);
-        if (d < bestDistSq) {
-          bestDistSq = d;
+        const s = builtTrack.samples[idx];
+        const dx = pos.x - s.x;
+        const dz = pos.z - s.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
           bestIdx = idx;
         }
       }
       return bestIdx;
     };
 
+    const projectRacerOnSpline = (r: RacerState, hintIdx: number) => {
+      const i0 = findClosestSample(r.pos, hintIdx);
+      const s0 = builtTrack.samples[i0];
+      const tan0 = builtTrack.tangents[i0];
+      const dx = r.pos.x - s0.x;
+      const dz = r.pos.z - s0.z;
+      const proj = dx * tan0.x + dz * tan0.z;
+
+      let arcS = builtTrack.arcLengths[i0] + proj;
+      arcS = ((arcS % builtTrack.totalLength) + builtTrack.totalLength) % builtTrack.totalLength;
+      const frame = builtTrack.sampleAtArcLength(arcS);
+      return { i0, arcS, frame };
+    };
+
     const smoothCamPos = new THREE.Vector3();
     const smoothCamLook = new THREE.Vector3();
+    let smoothCamHeading = playerState.heading;
     let camInitialized = false;
+    let camSnapRequested = false;
 
     // Pre-align initial camera & compile GPU shaders before countdown starts to avoid frame-1 hitch
     {
@@ -587,10 +691,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       renderer.render(scene, camera);
     }
 
+    const FIXED_DT = 1 / 120;
+    let physicsAccumulator = 0;
     let animId = 0;
     let lastFrame = performance.now();
     let lastHudSync = 0;
     let goBannerTimeout: number | null = null;
+    const nearStartThreshold = Math.max(
+      14,
+      Math.round((80 / builtTrack.totalLength) * totalSamples)
+    );
+    const aiLookAheadSteps = Math.max(
+      10,
+      Math.round((36 / builtTrack.totalLength) * totalSamples)
+    );
+    const aiFarSteps = Math.max(24, Math.round((95 / builtTrack.totalLength) * totalSamples));
+    const renderPos = new THREE.Vector3();
+    const desiredCamPos = new THREE.Vector3();
+    const desiredLook = new THREE.Vector3();
 
     const updateStartLights = (litCount: number) => {
       builtTrack.startLights.forEach((bulb, idx) => {
@@ -609,6 +727,298 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     const readGamepad = createRacingGamepadReader();
 
+    const stepPhysics = (
+      dt: number,
+      throttle: number,
+      brake: number,
+      steerInput: number,
+      drsBoost: number,
+      padConnected: boolean
+    ) => {
+      if (!raceStarted) return;
+      simTimeMs += dt * 1000;
+
+      if (pitCooldown > 0) pitCooldown = Math.max(0, pitCooldown - dt);
+      if (crowdBoostTimer > 0) crowdBoostTimer = Math.max(0, crowdBoostTimer - dt);
+
+      // Handle active Pit Stop sequence in Real Race
+      if (isPitting && activePitStation) {
+        pitTimer += dt;
+        fuelPct = Math.min(100, (pitTimer / PIT_DURATION_SEC) * 100);
+        playerState.speed = 0;
+        if (pitTimer >= PIT_DURATION_SEC) {
+          isPitting = false;
+          fuelPct = 100;
+          tyrePct = 100;
+          activeTyre = nextPitTyreRef.current;
+          syncTyreRingColor(playerState.rig, activeTyre);
+          pitStopsDone += 1;
+          pitCooldown = 5.5;
+          crowdBoostTimer = 1.8;
+          // Release smoothly onto track right ahead of this pit station
+          const exitIdx = (activePitStation.sampleIdx + pitExitSteps) % totalSamples;
+          resetRacerToTrackSample(playerState, exitIdx, 24);
+          camSnapRequested = true;
+          activePitStation = null;
+          soundEngine.playPitComplete();
+        }
+      } else {
+        // Player Physics (scaled by Real Race tyre compound, tyre wear & fuel state)
+        const compound = TYRE_COMPOUNDS[activeTyre];
+        const tyreGripScale = isRealRace
+          ? compound.gripMult * (0.72 + (tyrePct / 100) * 0.28)
+          : 1.0;
+        const tyreAccelScale = isRealRace
+          ? compound.accelMult * (0.8 + (tyrePct / 100) * 0.2)
+          : 1.0;
+        const outOfFuel = isRealRace && fuelPct <= 0.1;
+
+        const effectiveMax = outOfFuel ? 32 : maxSpeedMs * (drsBoost ? 1.07 : 1.0);
+
+        if (throttle > 0) {
+          const speedRatio = Math.max(0, playerState.speed / effectiveMax);
+          const accelCurve = 1.05 - speedRatio * 0.62;
+          playerState.speed += accelRate * tyreAccelScale * accelCurve * throttle * dt;
+        } else if (brake > 0) {
+          if (playerState.speed > 1) {
+            playerState.speed -= brakeRate * (0.78 + tyreGripScale * 0.22) * brake * dt;
+          } else {
+            playerState.speed = Math.max(-18, playerState.speed - 14 * brake * dt);
+          }
+        } else {
+          playerState.speed *= Math.exp(-0.55 * dt);
+        }
+
+        playerState.speed = Math.min(effectiveMax, playerState.speed);
+
+        // Realistic Steering & High-Speed Corner Grip
+        const absSteer = Math.abs(steerInput);
+        const speedRatioLocal = Math.min(1, Math.abs(playerState.speed) / Math.max(1, effectiveMax));
+        const speedFactor = Math.min(1, Math.abs(playerState.speed) / 14);
+        const highSpeedStability = 1 - Math.min(0.56, speedRatioLocal * 0.56);
+        const frontEndBite =
+          brake > 0 ? 1.2 : throttle > 0.75 && speedRatioLocal > 0.62 ? 0.74 : 1.0;
+        const dirSign = playerState.speed >= -0.1 ? 1 : -1;
+        playerState.heading +=
+          steerInput *
+          steerResponsiveness *
+          tyreGripScale *
+          speedFactor *
+          highSpeedStability *
+          frontEndBite *
+          dirSign *
+          dt;
+
+        if (absSteer > 0.35 && speedRatioLocal > 0.55) {
+          playerState.speed *= Math.exp(-absSteer * speedRatioLocal * 0.16 * dt);
+        }
+
+        // Advance planar position
+        playerState.pos.x += Math.sin(playerState.heading) * playerState.speed * dt;
+        playerState.pos.z += Math.cos(playerState.heading) * playerState.speed * dt;
+
+        // Sample spline height, heading & banking at continuous arc-length position
+        const proj = projectRacerOnSpline(playerState, playerState.sampleIdx);
+        const frame = proj.frame;
+        const dx = playerState.pos.x - frame.point.x;
+        const dz = playerState.pos.z - frame.point.z;
+        const lateralSigned = dx * frame.binormal.x + dz * frame.binormal.z;
+        const distFromCenter = Math.hypot(dx, dz);
+
+        const splineTanHeading = Math.atan2(frame.tangent.x, frame.tangent.z);
+        const splineHeadingAlpha = 1 - Math.exp(-22 * dt);
+        playerState.smoothSplineHeading +=
+          wrapAngleDiff(splineTanHeading, playerState.smoothSplineHeading) * splineHeadingAlpha;
+
+        const nearestPit = isRealRace ? findNearestPitStation() : null;
+        const insidePitApron = nearestPit !== null && nearestPit.dist < 14.5;
+
+        // Off-Track Gravel / Turf Slowdown (disabled inside Pit Lane Apron)
+        const offTrack = distFromCenter > builtTrack.halfWidth + 0.85 && !insidePitApron;
+        if (offTrack) {
+          playerState.speed *= Math.exp(-2.35 * dt);
+          if (padConnected && Math.abs(playerState.speed) > 18) {
+            triggerGamepadRumble(65, 0.18, 0.24);
+          }
+        }
+
+        // Hard safety barrier wall containment with speed scrub
+        const maxLateral = builtTrack.halfWidth + 2.8;
+        if (distFromCenter > maxLateral) {
+          const pushRatio = maxLateral / distFromCenter;
+          playerState.pos.x = frame.point.x + dx * pushRatio;
+          playerState.pos.z = frame.point.z + dz * pushRatio;
+          playerState.speed *= 0.72;
+          if (padConnected) {
+            triggerGamepadRumble(130, 0.35, 0.65);
+          }
+
+          const fwdDot =
+            Math.sin(playerState.heading) * frame.tangent.x +
+            Math.cos(playerState.heading) * frame.tangent.z;
+          const targetWallHeading =
+            fwdDot >= 0
+              ? playerState.smoothSplineHeading
+              : playerState.smoothSplineHeading + Math.PI;
+          playerState.heading +=
+            wrapAngleDiff(targetWallHeading, playerState.heading) * (1 - Math.exp(-16 * dt));
+        }
+
+        // Exponentially damped road height (exact banked surface elevation)
+        const targetRoadY =
+          frame.point.y + lateralSigned * frame.binormal.y + 0.03 * frame.normal.y;
+        const heightDamp = 1 - Math.exp(-28 * dt);
+        playerState.smoothRoadY += (targetRoadY - playerState.smoothRoadY) * heightDamp;
+        playerState.pos.y = playerState.smoothRoadY;
+
+        // Smooth pitch & corner roll alignment
+        const carDirDot =
+          Math.sin(playerState.heading) * frame.tangent.x +
+          Math.cos(playerState.heading) * frame.tangent.z;
+        const targetPitch = Math.asin(THREE.MathUtils.clamp(frame.tangent.y * carDirDot, -0.35, 0.35));
+        const bodyLean =
+          -steerInput * Math.min(0.045, (Math.abs(playerState.speed) / maxSpeedMs) * 0.045);
+        const targetRoll = frame.bankAngle * carDirDot + bodyLean;
+        const rotDamp = 1 - Math.exp(-16 * dt);
+        playerState.smoothPitch += (targetPitch - playerState.smoothPitch) * rotDamp;
+        playerState.smoothBankRoll += (targetRoll - playerState.smoothBankRoll) * rotDamp;
+        playerState.pitch = playerState.smoothPitch;
+        playerState.roll = playerState.smoothBankRoll;
+
+        // Real Race fuel burn & tyre degradation
+        if (isRealRace && !playerState.finished) {
+          const speedNormLocal = Math.min(1, Math.abs(playerState.speed) / maxSpeedMs);
+          const fuelMult =
+            (0.35 + throttle * 0.85 + drsBoost * 0.35) * (0.4 + speedNormLocal * 0.6);
+          fuelPct = Math.max(0, fuelPct - baseFuelBurnPerSec * fuelMult * dt);
+
+          const cornerStress =
+            Math.abs(steerInput) * 0.65 + (offTrack ? 1.1 : 0) + brake * 0.45;
+          const tyreMult = compound.wearMult * (0.45 + speedNormLocal * 0.65 + cornerStress);
+          tyrePct = Math.max(0, tyrePct - baseTyreWearPerSec * tyreMult * dt);
+
+          // Auto-enter pit stop if driving into ANY of the 7 Pit Box Zones
+          if (pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94) && nearestPit) {
+            if (nearestPit.dist < 5.8 && Math.abs(playerState.speed) < 55) {
+              startPitStop(nearestPit.station);
+            }
+          }
+        }
+      }
+
+      // AI Physics (meter-scaled corner look-ahead + spline height interpolation)
+      racers.forEach((r) => {
+        if (r.isPlayer) return;
+
+        const targetIdx = (r.sampleIdx + aiLookAheadSteps) % totalSamples;
+        const targetBase = builtTrack.samples[targetIdx];
+        const rightVec = builtTrack.binormals[targetIdx];
+        const targetPtX = targetBase.x + rightVec.x * r.laneOffset;
+        const targetPtZ = targetBase.z + rightVec.z * r.laneOffset;
+
+        const farIdx = (r.sampleIdx + aiFarSteps) % totalSamples;
+        const curTan = builtTrack.tangents[r.sampleIdx];
+        const farTan = builtTrack.tangents[farIdx];
+        const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
+        const cornerMultiplier = Math.max(
+          isExtreme ? 0.56 : 0.46,
+          1 - cornerSharpness * (isExtreme ? 0.92 : 1.15)
+        );
+
+        const aiTopSpeed = maxSpeedMs * r.aiTargetSpeedFactor * cornerMultiplier;
+        if (r.speed < aiTopSpeed) {
+          r.speed += accelRate * (isExtreme ? 0.98 : 0.85) * dt;
+        } else {
+          r.speed -= brakeRate * 0.65 * dt;
+        }
+
+        const desiredHeading = Math.atan2(targetPtX - r.pos.x, targetPtZ - r.pos.z);
+        const angleDiff = wrapAngleDiff(desiredHeading, r.heading);
+        const turnLimit = isExtreme ? 3.8 : 3.2;
+        r.heading +=
+          THREE.MathUtils.clamp(angleDiff * (isExtreme ? 5.2 : 4.5), -turnLimit, turnLimit) * dt;
+        r.aiSteer +=
+          (THREE.MathUtils.clamp(angleDiff * 1.8, -1, 1) - r.aiSteer) * (1 - Math.exp(-10 * dt));
+
+        r.pos.x += Math.sin(r.heading) * r.speed * dt;
+        r.pos.z += Math.cos(r.heading) * r.speed * dt;
+
+        const aiProj = projectRacerOnSpline(r, r.sampleIdx);
+        const aiFrame = aiProj.frame;
+        const aiLat =
+          (r.pos.x - aiFrame.point.x) * aiFrame.binormal.x +
+          (r.pos.z - aiFrame.point.z) * aiFrame.binormal.z;
+        const targetY =
+          aiFrame.point.y + aiLat * aiFrame.binormal.y + 0.03 * aiFrame.normal.y;
+        r.smoothRoadY += (targetY - r.smoothRoadY) * (1 - Math.exp(-24 * dt));
+        r.pos.y = r.smoothRoadY;
+
+        const aiDirDot =
+          Math.sin(r.heading) * aiFrame.tangent.x + Math.cos(r.heading) * aiFrame.tangent.z;
+        const targetPitch = Math.asin(THREE.MathUtils.clamp(aiFrame.tangent.y * aiDirDot, -0.35, 0.35));
+        const rotDamp = 1 - Math.exp(-14 * dt);
+        r.smoothPitch += (targetPitch - r.smoothPitch) * rotDamp;
+        r.smoothBankRoll += (aiFrame.bankAngle * aiDirDot - r.smoothBankRoll) * rotDamp;
+        r.pitch = r.smoothPitch;
+        r.roll = r.smoothBankRoll;
+      });
+
+      // Simple Car-to-Car Separation (ramp gently off grid to avoid start twitch)
+      for (let i = 0; i < racers.length; i++) {
+        for (let j = i + 1; j < racers.length; j++) {
+          const a = racers[i];
+          const b = racers[j];
+          if (Math.abs(a.speed) < 1.5 && Math.abs(b.speed) < 1.5) continue;
+          const dx = b.pos.x - a.pos.x;
+          const dz = b.pos.z - a.pos.z;
+          const dist = Math.hypot(dx, dz);
+          const minSep = 2.45;
+          if (dist > 0.001 && dist < minSep) {
+            const overlap = (minSep - dist) * 0.5;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            a.pos.x -= nx * overlap;
+            a.pos.z -= nz * overlap;
+            b.pos.x += nx * overlap;
+            b.pos.z += nz * overlap;
+            a.speed *= 0.96;
+            b.speed *= 0.96;
+          }
+        }
+      }
+
+      // Update Arc-Length, Lap & Checkpoint Progress for All Racers (seamless across start/finish wrap)
+      racers.forEach((r) => {
+        const prevIdx = r.sampleIdx;
+        const proj = projectRacerOnSpline(r, prevIdx);
+        const nextIdx = proj.i0;
+        r.sampleIdx = nextIdx;
+        r.arcLength = proj.arcS;
+
+        const quarter = Math.floor((nextIdx / totalSamples) * 4);
+        if (quarter === 1 && r.maxCheckpoint === 0) r.maxCheckpoint = 1;
+        else if (quarter === 2 && r.maxCheckpoint === 1) r.maxCheckpoint = 2;
+        else if (quarter === 3 && r.maxCheckpoint === 2) r.maxCheckpoint = 3;
+
+        // Crossed start/finish line forward
+        if (prevIdx > totalSamples * 0.85 && nextIdx < totalSamples * 0.15 && r.maxCheckpoint >= 2) {
+          const lapTime = simTimeMs - r.lapStartMs;
+          if (r.bestLapMs === null || lapTime < r.bestLapMs) {
+            r.bestLapMs = lapTime;
+          }
+          r.lapStartMs = simTimeMs;
+          r.maxCheckpoint = 0;
+
+          if (r.lap >= raceConfig.laps && !r.finished) {
+            r.finished = true;
+            r.finishTimeMs = simTimeMs;
+          } else if (!r.finished) {
+            r.lap += 1;
+          }
+        }
+      });
+    };
+
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
       const pad = readGamepad();
@@ -622,13 +1032,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         return;
       }
 
-      const rawDt = (now - lastFrame) / 1000;
-      const dt = !raceStarted && countdownElapsed === 0 ? Math.min(0.016, rawDt) : Math.min(0.05, rawDt);
+      const rawDt = Math.max(0, (now - lastFrame) / 1000);
+      const frameDt =
+        !raceStarted && countdownElapsed === 0 ? Math.min(0.016, rawDt) : Math.min(0.05, rawDt);
       lastFrame = now;
 
       // Countdown Sequence
       if (!raceStarted) {
-        countdownElapsed += dt;
+        countdownElapsed += frameDt;
         const targetLights = Math.min(5, Math.floor(countdownElapsed / 0.65) + 1);
         if (countdownElapsed < 3.55) {
           if (targetLights !== lastLitCount) {
@@ -640,9 +1051,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         } else if (!lightsOutTriggered) {
           lightsOutTriggered = true;
           raceStarted = true;
-          raceStartTimestamp = now;
+          simTimeMs = 0;
           racers.forEach((r) => {
-            r.lapStartMs = now;
+            r.lapStartMs = 0;
           });
           updateStartLights(0);
           setCountdownLights(0);
@@ -669,11 +1080,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         nextPitTyreRef.current = pad.pitCompound;
       }
       if (pad.resetPressed && !isPitting) {
-        const sPos = builtTrack.samples[playerState.sampleIdx];
-        const sTan = builtTrack.tangents[playerState.sampleIdx];
-        playerState.pos.copy(sPos);
-        playerState.heading = Math.atan2(sTan.x, sTan.z);
-        playerState.speed = 0;
+        resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
+        camSnapRequested = true;
       }
 
       // Player Controls (Keyboard + Analog Gamepad + Multi-Touch Mobile Controls)
@@ -698,296 +1106,94 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       const steerInput = THREE.MathUtils.clamp(kbSteer + pad.steer, -1, 1);
 
-      if (raceStarted) {
-        if (pitCooldown > 0) pitCooldown = Math.max(0, pitCooldown - dt);
-        if (crowdBoostTimer > 0) crowdBoostTimer = Math.max(0, crowdBoostTimer - dt);
-
-        // Handle active Pit Stop sequence in Real Race
-        if (isPitting && activePitStation) {
-          pitTimer += dt;
-          fuelPct = Math.min(100, (pitTimer / PIT_DURATION_SEC) * 100);
-          playerState.speed = 0;
-          if (pitTimer >= PIT_DURATION_SEC) {
-            isPitting = false;
-            fuelPct = 100;
-            tyrePct = 100;
-            activeTyre = nextPitTyreRef.current;
-            pitStopsDone += 1;
-            pitCooldown = 5.5;
-            crowdBoostTimer = 1.8;
-            // Release smoothly onto track right ahead of this pit station
-            const exitIdx = (activePitStation.sampleIdx + pitExitSteps) % totalSamples;
-            const exitTan = builtTrack.tangents[exitIdx];
-            playerState.pos.copy(activePitStation.exitPos);
-            playerState.heading = Math.atan2(exitTan.x, exitTan.z);
-            playerState.sampleIdx = exitIdx;
-            playerState.speed = 24;
-            activePitStation = null;
-            soundEngine.playPitComplete();
-          }
-        } else {
-          // Player Physics (scaled by Real Race tyre compound, tyre wear & fuel state)
-          const compound = TYRE_COMPOUNDS[activeTyre];
-          const tyreGripScale = isRealRace
-            ? compound.gripMult * (0.72 + (tyrePct / 100) * 0.28)
-            : 1.0;
-          const tyreAccelScale = isRealRace
-            ? compound.accelMult * (0.8 + (tyrePct / 100) * 0.2)
-            : 1.0;
-          const outOfFuel = isRealRace && fuelPct <= 0.1;
-
-          const effectiveMax = outOfFuel
-            ? 32
-            : maxSpeedMs * (drsBoost ? 1.07 : 1.0);
-
-          if (throttle > 0) {
-            const speedRatio = Math.max(0, playerState.speed / effectiveMax);
-            const accelCurve = 1.05 - speedRatio * 0.62;
-            playerState.speed += accelRate * tyreAccelScale * accelCurve * throttle * dt;
-          } else if (brake > 0) {
-            if (playerState.speed > 1) {
-              playerState.speed -= brakeRate * (0.78 + tyreGripScale * 0.22) * brake * dt;
-            } else {
-              playerState.speed = Math.max(-18, playerState.speed - 14 * brake * dt);
-            }
-          } else {
-            playerState.speed *= Math.max(0, 1 - 0.55 * dt);
-          }
-
-          playerState.speed = Math.min(effectiveMax, playerState.speed);
-
-          // Realistic Steering & High-Speed Corner Grip (trail-braking sharpens bite; flat-out induces understeer & scrub)
-          const absSteer = Math.abs(steerInput);
-          const speedRatioLocal = Math.min(1, Math.abs(playerState.speed) / Math.max(1, effectiveMax));
-          const speedFactor = Math.min(1, Math.abs(playerState.speed) / 14);
-          const highSpeedStability = 1 - Math.min(0.56, speedRatioLocal * 0.56);
-          const frontEndBite =
-            brake > 0 ? 1.2 : throttle > 0.75 && speedRatioLocal > 0.62 ? 0.74 : 1.0;
-          const dirSign = playerState.speed >= -0.1 ? 1 : -1;
-          playerState.heading +=
-            steerInput *
-            steerResponsiveness *
-            tyreGripScale *
-            speedFactor *
-            highSpeedStability *
-            frontEndBite *
-            dirSign *
-            dt;
-
-          if (absSteer > 0.35 && speedRatioLocal > 0.55) {
-            playerState.speed *= Math.max(0, 1 - absSteer * speedRatioLocal * 0.16 * dt);
-          }
-
-          // Move player FIRST, then enforce strict barrier wall containment
-          playerState.pos.x += Math.sin(playerState.heading) * playerState.speed * dt;
-          playerState.pos.z += Math.cos(playerState.heading) * playerState.speed * dt;
-
-          const closestIdx = findClosestSample(playerState.pos, playerState.sampleIdx);
-          const trackSample = builtTrack.samples[closestIdx];
-          const nextTrackSample = builtTrack.samples[(closestIdx + 1) % totalSamples];
-          const trackTan = builtTrack.tangents[closestIdx];
-          const dx = playerState.pos.x - trackSample.x;
-          const dz = playerState.pos.z - trackSample.z;
-          const distFromCenter = Math.hypot(dx, dz);
-
-          const nearestPit = isRealRace ? findNearestPitStation() : null;
-          const insidePitApron = nearestPit !== null && nearestPit.dist < 14.5;
-
-          // Realistic Off-Track Gravel / Turf Slowdown (disabled inside Pit Lane Apron)
-          const offTrack = distFromCenter > builtTrack.halfWidth + 0.85 && !insidePitApron;
-          if (offTrack) {
-            playerState.speed *= Math.max(0, 1 - 2.35 * dt);
-            if (pad.connected && Math.abs(playerState.speed) > 18) {
-              triggerGamepadRumble(65, 0.18, 0.24);
-            }
-          }
-
-          // Hard safety barrier wall clamp with realistic speed scrub
-          const maxLateral = builtTrack.halfWidth + 2.8;
-          if (distFromCenter > maxLateral) {
-            const pushRatio = maxLateral / distFromCenter;
-            playerState.pos.x = trackSample.x + dx * pushRatio;
-            playerState.pos.z = trackSample.z + dz * pushRatio;
-            playerState.speed *= 0.72;
-            if (pad.connected) {
-              triggerGamepadRumble(130, 0.35, 0.65);
-            }
-
-            const tanHeading = Math.atan2(trackTan.x, trackTan.z);
-            const fwdDot = Math.sin(playerState.heading) * trackTan.x + Math.cos(playerState.heading) * trackTan.z;
-            const targetWallHeading = fwdDot >= 0 ? tanHeading : tanHeading + Math.PI;
-            let diff = targetWallHeading - playerState.heading;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            playerState.heading += diff * 0.4;
-          }
-
-          // Smooth longitudinal track elevation interpolation (keeps tires dead-flush with tarmac)
-          const segLen = Math.hypot(nextTrackSample.x - trackSample.x, nextTrackSample.z - trackSample.z) || 1;
-          const segProj = THREE.MathUtils.clamp((dx * trackTan.x + dz * trackTan.z) / segLen, -0.5, 1.0);
-          const prevTrackSample = builtTrack.samples[(closestIdx - 1 + totalSamples) % totalSamples];
-          const exactTrackY =
-            segProj >= 0
-              ? THREE.MathUtils.lerp(trackSample.y, nextTrackSample.y, segProj)
-              : THREE.MathUtils.lerp(trackSample.y, prevTrackSample.y, -segProj);
-          playerState.pos.y = THREE.MathUtils.lerp(playerState.pos.y, exactTrackY, Math.min(1, dt * 24));
-
-          // Real Race fuel burn & tyre degradation
-          if (isRealRace && !playerState.finished) {
-            const speedNormLocal = Math.min(1, Math.abs(playerState.speed) / maxSpeedMs);
-            const fuelMult = (0.35 + throttle * 0.85 + drsBoost * 0.35) * (0.4 + speedNormLocal * 0.6);
-            fuelPct = Math.max(0, fuelPct - baseFuelBurnPerSec * fuelMult * dt);
-
-            const cornerStress = Math.abs(steerInput) * 0.65 + (offTrack ? 1.1 : 0) + brake * 0.45;
-            const tyreMult = compound.wearMult * (0.45 + speedNormLocal * 0.65 + cornerStress);
-            tyrePct = Math.max(0, tyrePct - baseTyreWearPerSec * tyreMult * dt);
-
-            // Auto-enter pit stop if driving into ANY of the 7 Pit Box Zones
-            if (pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94) && nearestPit) {
-              if (nearestPit.dist < 5.8 && Math.abs(playerState.speed) < 55) {
-                startPitStop(nearestPit.station);
-              }
-            }
-          }
-        }
-
-        // Update front wheel steering angle visually
-        playerState.rig.frontSteerPivots.forEach((p) => {
-          p.rotation.y = THREE.MathUtils.lerp(p.rotation.y, steerInput * 0.34, dt * 12);
-        });
-
-        // Brake light intensity
-        const rearMat = playerState.rig.rearLight.material as THREE.MeshStandardMaterial;
-        rearMat.emissiveIntensity = brake > 0 ? 3.5 : 1.1;
-
-        // AI Physics (meter-scaled corner look-ahead so braking points match 3.4–6.5 km layouts)
-        const aiLookAheadSteps = Math.max(6, Math.round((36 / builtTrack.totalLength) * totalSamples));
-        const aiFarSteps = Math.max(14, Math.round((95 / builtTrack.totalLength) * totalSamples));
-        racers.forEach((r) => {
-          if (r.isPlayer) return;
-
-          const targetIdx = (r.sampleIdx + aiLookAheadSteps) % totalSamples;
-          const targetBase = builtTrack.samples[targetIdx];
-          const targetTan = builtTrack.tangents[targetIdx];
-          const rightVec = new THREE.Vector3()
-            .crossVectors(targetTan, new THREE.Vector3(0, 1, 0))
-            .normalize();
-          const targetPt = targetBase.clone().addScaledVector(rightVec, r.laneOffset);
-
-          // Corner speed moderation based on curvature ahead
-          const farIdx = (r.sampleIdx + aiFarSteps) % totalSamples;
-          const curTan = builtTrack.tangents[r.sampleIdx];
-          const farTan = builtTrack.tangents[farIdx];
-          const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan)); // 0 straight, ~1 hairpin
-          const cornerMultiplier = Math.max(
-            isExtreme ? 0.56 : 0.46,
-            1 - cornerSharpness * (isExtreme ? 0.92 : 1.15)
+      // Throttle-reactive dark-fire exhaust glow & plume flare (works on grid rev & full race)
+      const exhaustDrive = THREE.MathUtils.clamp(
+        (raceStarted ? throttle : rawThrottle * 0.85) + drsBoost * 0.45,
+        0,
+        1.45
+      );
+      if (playerState.rig.exhaustGlowMats) {
+        const targetIntensity = 1.4 + exhaustDrive * 3.8;
+        const glowDamp = 1 - Math.exp(-16 * frameDt);
+        playerState.rig.exhaustGlowMats.forEach((mat) => {
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetIntensity,
+            glowDamp
           );
-
-          const aiTopSpeed = maxSpeedMs * r.aiTargetSpeedFactor * cornerMultiplier;
-          if (r.speed < aiTopSpeed) {
-            r.speed += accelRate * (isExtreme ? 0.98 : 0.85) * dt;
-          } else {
-            r.speed -= brakeRate * 0.65 * dt;
-          }
-
-          const desiredHeading = Math.atan2(targetPt.x - r.pos.x, targetPt.z - r.pos.z);
-          let angleDiff = desiredHeading - r.heading;
-          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          const turnLimit = isExtreme ? 3.8 : 3.2;
-          r.heading += THREE.MathUtils.clamp(angleDiff * (isExtreme ? 5.2 : 4.5), -turnLimit, turnLimit) * dt;
-          r.aiSteer = THREE.MathUtils.lerp(r.aiSteer, THREE.MathUtils.clamp(angleDiff * 1.8, -1, 1), dt * 8);
-
-          r.pos.x += Math.sin(r.heading) * r.speed * dt;
-          r.pos.z += Math.cos(r.heading) * r.speed * dt;
-          r.pos.y = THREE.MathUtils.lerp(r.pos.y, builtTrack.samples[r.sampleIdx].y, Math.min(1, dt * 18));
         });
+      }
+      if (playerState.rig.exhaustPlumeMeshes) {
+        const targetScaleZ = 0.35 + exhaustDrive * 1.15;
+        const targetScaleXY = 0.78 + exhaustDrive * 0.36;
+        const plumeDamp = 1 - Math.exp(-18 * frameDt);
+        playerState.rig.exhaustPlumeMeshes.forEach((plume) => {
+          plume.scale.z = THREE.MathUtils.lerp(plume.scale.z, targetScaleZ, plumeDamp);
+          plume.scale.x = THREE.MathUtils.lerp(plume.scale.x, targetScaleXY, plumeDamp);
+          plume.scale.y = THREE.MathUtils.lerp(plume.scale.y, targetScaleXY, plumeDamp);
+        });
+      }
 
-        // Simple Car-to-Car Separation (ramp gently off grid to avoid start twitch)
-        for (let i = 0; i < racers.length; i++) {
-          for (let j = i + 1; j < racers.length; j++) {
-            const a = racers[i];
-            const b = racers[j];
-            if (Math.abs(a.speed) < 1.5 && Math.abs(b.speed) < 1.5) continue;
-            const dx = b.pos.x - a.pos.x;
-            const dz = b.pos.z - a.pos.z;
-            const dist = Math.hypot(dx, dz);
-            const minSep = 2.45;
-            if (dist > 0.001 && dist < minSep) {
-              const overlap = (minSep - dist) * 0.5;
-              const nx = dx / dist;
-              const nz = dz / dist;
-              a.pos.x -= nx * overlap;
-              a.pos.z -= nz * overlap;
-              b.pos.x += nx * overlap;
-              b.pos.z += nz * overlap;
-              a.speed *= 0.96;
-              b.speed *= 0.96;
-            }
-          }
+      if (raceStarted) {
+        physicsAccumulator += frameDt;
+        let subSteps = 0;
+        while (physicsAccumulator >= FIXED_DT && subSteps < 10) {
+          racers.forEach((r) => {
+            r.prevPos.copy(r.pos);
+            r.prevHeading = r.heading;
+            r.prevPitch = r.pitch;
+            r.prevRoll = r.roll;
+          });
+          stepPhysics(FIXED_DT, throttle, brake, steerInput, drsBoost, pad.connected);
+          physicsAccumulator -= FIXED_DT;
+          subSteps++;
         }
 
-        // Update Lap & Checkpoint Progress for All Racers
+        const alpha = THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1);
+        const visualDamp = 1 - Math.exp(-12 * frameDt);
+
         racers.forEach((r) => {
-          const prevIdx = r.sampleIdx;
-          const nextIdx = findClosestSample(r.pos, prevIdx);
-          r.sampleIdx = nextIdx;
+          renderPos.lerpVectors(r.prevPos, r.pos, alpha);
+          const renderHeading = lerpAngle(r.prevHeading, r.heading, alpha);
+          const renderPitch = THREE.MathUtils.lerp(r.prevPitch, r.pitch, alpha);
+          const renderRoll = THREE.MathUtils.lerp(r.prevRoll, r.roll, alpha);
 
-          const quarter = Math.floor((nextIdx / totalSamples) * 4);
-          if (quarter === 1 && r.maxCheckpoint === 0) r.maxCheckpoint = 1;
-          else if (quarter === 2 && r.maxCheckpoint === 1) r.maxCheckpoint = 2;
-          else if (quarter === 3 && r.maxCheckpoint === 2) r.maxCheckpoint = 3;
-
-          // Crossed start/finish line forward
-          if (prevIdx > totalSamples * 0.85 && nextIdx < totalSamples * 0.15 && r.maxCheckpoint >= 2) {
-            const lapTime = now - r.lapStartMs;
-            if (r.bestLapMs === null || lapTime < r.bestLapMs) {
-              r.bestLapMs = lapTime;
-            }
-            r.lapStartMs = now;
-            r.maxCheckpoint = 0;
-
-            if (r.lap >= raceConfig.laps && !r.finished) {
-              r.finished = true;
-              r.finishTimeMs = now - raceStartTimestamp;
-            } else if (!r.finished) {
-              r.lap += 1;
-            }
-          }
-
-          // Sync 3D Mesh, Slope Pitch & Spin Wheels
-          r.rig.group.position.copy(r.pos);
+          r.rig.group.position.copy(renderPos);
           r.rig.group.rotation.order = 'YXZ';
-          r.rig.group.rotation.y = r.heading + Math.PI;
-          const tan = builtTrack.tangents[r.sampleIdx];
-          const carDirDot = Math.sin(r.heading) * tan.x + Math.cos(r.heading) * tan.z;
-          const targetPitch = Math.asin(THREE.MathUtils.clamp(tan.y * carDirDot, -0.35, 0.35));
-          r.rig.group.rotation.x = THREE.MathUtils.lerp(r.rig.group.rotation.x, targetPitch, dt * 10);
-          if (r.isPlayer) {
-            const targetRoll = -steerInput * Math.min(0.045, (Math.abs(r.speed) / maxSpeedMs) * 0.045);
-            r.rig.group.rotation.z = THREE.MathUtils.lerp(r.rig.group.rotation.z, targetRoll, dt * 8);
-          }
+          r.rig.group.rotation.y = renderHeading + Math.PI;
+          r.rig.group.rotation.x = renderPitch;
+          r.rig.group.rotation.z = renderRoll;
 
           r.rig.wheels.forEach((wheel, wheelIndex) => {
             const tireRadius = r.rig.wheelRadii[wheelIndex] || 0.37;
-            const wheelSpin = (r.speed / tireRadius) * dt;
+            const wheelSpin = (r.speed / tireRadius) * frameDt;
             wheel.rotation.x -= wheelSpin;
           });
 
           const targetSteer = r.isPlayer ? steerInput : r.aiSteer;
           r.rig.frontSteerPivots.forEach((pivot) => {
-            pivot.rotation.y = THREE.MathUtils.lerp(pivot.rotation.y, targetSteer * 0.34, dt * 12);
+            pivot.rotation.y = THREE.MathUtils.lerp(pivot.rotation.y, targetSteer * 0.34, visualDamp);
           });
 
           r.rig.wheelPivots.forEach((pivot) => {
-            const baseY = typeof pivot.userData.baseWheelY === 'number' ? pivot.userData.baseWheelY : pivot.position.y;
+            const baseY =
+              typeof pivot.userData.baseWheelY === 'number'
+                ? pivot.userData.baseWheelY
+                : pivot.position.y;
             const suspensionTravel = r.isPlayer
-              ? THREE.MathUtils.clamp(Math.abs(r.speed) / Math.max(1, maxSpeedMs) * 0.012 + Math.abs(targetSteer) * 0.006, 0, 0.018)
-              : THREE.MathUtils.clamp(Math.abs(r.speed) / Math.max(1, maxSpeedMs) * 0.008, 0, 0.012);
-            pivot.position.y = THREE.MathUtils.lerp(pivot.position.y, baseY - suspensionTravel, dt * 10);
+              ? THREE.MathUtils.clamp(
+                  (Math.abs(r.speed) / Math.max(1, maxSpeedMs)) * 0.012 + Math.abs(targetSteer) * 0.006,
+                  0,
+                  0.018
+                )
+              : THREE.MathUtils.clamp((Math.abs(r.speed) / Math.max(1, maxSpeedMs)) * 0.008, 0, 0.012);
+            pivot.position.y = THREE.MathUtils.lerp(pivot.position.y, baseY - suspensionTravel, visualDamp);
           });
         });
+
+        // Brake light & throttle-reactive exhaust glow intensity
+        const rearMat = playerState.rig.rearLight.material as THREE.MeshStandardMaterial;
+        rearMat.emissiveIntensity = brake > 0 ? 3.5 : 1.1;
 
         // If player finished, show full race scoreboard with realistic finish times/gaps & award prize Rs
         if (playerState.finished && !resultsReported) {
@@ -1107,7 +1313,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         // Crowd roar swells near grandstands, on start, overtakes, and finish
         const nearStartGrandstand =
-          playerState.sampleIdx < 16 || playerState.sampleIdx > totalSamples - 12;
+          playerState.sampleIdx < nearStartThreshold ||
+          playerState.sampleIdx > totalSamples - nearStartThreshold;
         const cheerLevel = playerState.finished
           ? 0.95
           : !raceStarted
@@ -1123,57 +1330,70 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         soundEngine.updateCrowd(0.95);
       }
 
-      // Camera Update
-      const fwdX = Math.sin(playerState.heading);
-      const fwdZ = Math.cos(playerState.heading);
+      // Smooth Frame-Rate-Independent Camera Update (anchored to interpolated player transform)
+      const camAlpha = raceStarted ? THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1) : 1;
+      const camPlayerPos = renderPos.lerpVectors(playerState.prevPos, playerState.pos, camAlpha);
+      const camPlayerHeading = lerpAngle(playerState.prevHeading, playerState.heading, camAlpha);
       const mode = cameraModeRef.current;
 
-      const desiredCamPos = new THREE.Vector3();
-      const desiredLook = new THREE.Vector3();
-
       if (mode === 'Cockpit') {
+        const fwdX = Math.sin(camPlayerHeading);
+        const fwdZ = Math.cos(camPlayerHeading);
         desiredCamPos.set(
-          playerState.pos.x + fwdX * 0.15,
-          playerState.pos.y + 0.92,
-          playerState.pos.z + fwdZ * 0.15
+          camPlayerPos.x + fwdX * 0.15,
+          camPlayerPos.y + 0.92,
+          camPlayerPos.z + fwdZ * 0.15
         );
         desiredLook.set(
-          playerState.pos.x + fwdX * 18,
-          playerState.pos.y + 0.72,
-          playerState.pos.z + fwdZ * 18
+          camPlayerPos.x + fwdX * 18,
+          camPlayerPos.y + 0.72,
+          camPlayerPos.z + fwdZ * 18
         );
         camera.position.copy(desiredCamPos);
         camera.lookAt(desiredLook);
       } else {
+        const headRate = mode === 'TV Pod' ? 22 : mode === 'Far Chase' ? 8.5 : 10.5;
+        if (camSnapRequested || !camInitialized) {
+          smoothCamHeading = camPlayerHeading;
+        } else {
+          smoothCamHeading +=
+            wrapAngleDiff(camPlayerHeading, smoothCamHeading) *
+            (1 - Math.exp(-headRate * frameDt));
+        }
+
+        const fwdX = Math.sin(smoothCamHeading);
+        const fwdZ = Math.cos(smoothCamHeading);
         const dist = mode === 'Far Chase' ? 10.5 : mode === 'TV Pod' ? 3.1 : 6.8;
         const heightOffset = mode === 'Far Chase' ? 3.8 : mode === 'TV Pod' ? 1.55 : 2.35;
         desiredCamPos.set(
-          playerState.pos.x - fwdX * dist,
-          playerState.pos.y + heightOffset,
-          playerState.pos.z - fwdZ * dist
+          camPlayerPos.x - fwdX * dist,
+          camPlayerPos.y + heightOffset,
+          camPlayerPos.z - fwdZ * dist
         );
         desiredLook.set(
-          playerState.pos.x + fwdX * 9,
-          playerState.pos.y + 0.75,
-          playerState.pos.z + fwdZ * 9
+          camPlayerPos.x + Math.sin(camPlayerHeading) * 9,
+          camPlayerPos.y + 0.75,
+          camPlayerPos.z + Math.cos(camPlayerHeading) * 9
         );
 
-        if (!camInitialized) {
+        if (camSnapRequested || !camInitialized) {
           smoothCamPos.copy(desiredCamPos);
           smoothCamLook.copy(desiredLook);
           camInitialized = true;
+          camSnapRequested = false;
         } else {
-          const lerpSpeed = mode === 'TV Pod' ? 22 : 10;
-          smoothCamPos.lerp(desiredCamPos, Math.min(1, dt * lerpSpeed));
-          smoothCamLook.lerp(desiredLook, Math.min(1, dt * 14));
+          const posRate = mode === 'TV Pod' ? 24 : 11;
+          const lookRate = mode === 'TV Pod' ? 26 : 15;
+          smoothCamPos.lerp(desiredCamPos, 1 - Math.exp(-posRate * frameDt));
+          smoothCamLook.lerp(desiredLook, 1 - Math.exp(-lookRate * frameDt));
         }
         camera.position.copy(smoothCamPos);
         camera.lookAt(smoothCamLook);
       }
 
-      if (isHigh) {
-        sun.position.copy(playerState.pos).add(sunOffset);
-        sun.target.position.copy(playerState.pos);
+      if (sun.castShadow) {
+        sun.position.copy(camPlayerPos).add(sunOffset);
+        sun.target.position.copy(camPlayerPos);
       }
       renderer.render(scene, camera);
 
@@ -1209,7 +1429,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           totalLaps: raceConfig.laps,
           position: playerPos,
           totalRacers,
-          currentLapMs: raceStarted ? now - playerState.lapStartMs : 0,
+          currentLapMs: raceStarted ? simTimeMs - playerState.lapStartMs : 0,
           bestLapMs: playerState.bestLapMs,
           drsActive: drsBoost > 0,
           cameraMode: cameraModeRef.current,
@@ -1249,6 +1469,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
       builtTrack.dispose();
+      envRT.dispose();
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();

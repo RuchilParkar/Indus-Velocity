@@ -8,6 +8,9 @@ export interface FormulaCarRig {
   wheelPivots: THREE.Group[];
   wheelRadii: number[];
   rearLight: THREE.Mesh;
+  exhaustGlowMats?: THREE.MeshStandardMaterial[];
+  exhaustPlumeMeshes?: THREE.Mesh[];
+  tyreCompoundRingMats?: THREE.MeshStandardMaterial[];
 }
 
 interface LoftStation {
@@ -137,6 +140,9 @@ function createTubeLink(
  * coke-bottle sidepods, cambered multi-element wings, curved halo, and lathe tires.
  */
 export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarRig {
+  if (car.design.isHadesPrototype) {
+    return buildHadesCar(car, castShadow);
+  }
   if (car.design.isHyperPrototype) {
     return buildHyperPrototypeCar(car, castShadow);
   }
@@ -250,11 +256,12 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     })
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.032, -0.05);
+  contactShadow.position.set(0, 0.012, -0.05);
   group.add(contactShadow);
 
   // --- SCULPTED GROUND-EFFECT FLOOR & VENTURI DIFFUSER ---
@@ -838,6 +845,13 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   const frontSteerPivots: THREE.Group[] = [];
   const wheelPivots: THREE.Group[] = [];
   const wheelRadii: number[] = [];
+  const tyreCompoundRingMats: THREE.MeshStandardMaterial[] = [];
+  const tyreRingMat = new THREE.MeshStandardMaterial({
+    color: 0xe10600,
+    roughness: 0.35,
+    metalness: 0.15,
+  });
+  tyreCompoundRingMats.push(tyreRingMat);
 
   const frontTireGeo = createTireGeometry(0.355, 0.33, true);
   const rearTireGeo = createTireGeometry(0.37, 0.42, false);
@@ -904,7 +918,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     nut.rotation.z = Math.PI / 2;
     wheelGroup.add(nut);
 
-    const ring = new THREE.Mesh(stripeRingGeo, accentMat);
+    const ring = new THREE.Mesh(stripeRingGeo, tyreRingMat);
     ring.position.x = sideSign * (pos.isFront ? 0.155 : 0.195);
     wheelGroup.add(ring);
 
@@ -964,6 +978,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     group.add(pivot);
 
     wheels.push(wheelGroup);
+    if (pos.isFront) frontSteerPivots.push(pivot);
     wheelPivots.push(pivot);
     wheelRadii.push(pos.isFront ? 0.355 : 0.37);
   });
@@ -975,6 +990,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     wheelPivots,
     wheelRadii,
     rearLight,
+    tyreCompoundRingMats,
   };
 }
 
@@ -1129,11 +1145,12 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     })
   );
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.032, -0.05);
+  contactShadow.position.set(0, 0.012, -0.05);
   group.add(contactShadow);
 
   // --- RAZOR-EDGED GROUND-EFFECT FLOOR & CRIMSON-TRIMMED REAR DIFFUSER ---
@@ -1607,6 +1624,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     pivot.add(wheelGroup);
     group.add(pivot);
     wheels.push(wheelGroup);
+    if (pos.isFront) frontSteerPivots.push(pivot);
     wheelPivots.push(pivot);
   });
 
@@ -1617,5 +1635,774 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     wheelPivots,
     wheelRadii: [0.365, 0.365, 0.385, 0.385],
     rearLight,
+  };
+}
+
+/**
+ * Builds the bespoke Hades Underworld GT Formula chassis:
+ * obsidian-black metallic clearcoat body, molten ember-orange & deep-red emissive veins,
+ * crown-like front wing endplates, twin-pronged bident rear wing endplates, glowing flame-orange
+ * underbody skirt, throttle-reactive dark-fire exhaust glow, glowing wheel rims, and Pirelli tyre rings.
+ */
+function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
+  const group = new THREE.Group();
+  const carbonTex = createCarbonTexture();
+
+  // Obsidian-black chassis with subtle metallic clearcoat
+  const obsidianMat = new THREE.MeshPhysicalMaterial({
+    color: 0x08090d,
+    metalness: 0.62,
+    roughness: 0.24,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.14,
+  });
+
+  const satinObsidianMat = new THREE.MeshPhysicalMaterial({
+    color: 0x11131a,
+    metalness: 0.48,
+    roughness: 0.34,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.22,
+  });
+
+  const forgedCarbonMat = new THREE.MeshStandardMaterial({
+    map: carbonTex,
+    color: 0x161820,
+    metalness: 0.38,
+    roughness: 0.46,
+  });
+
+  const darkBronzeMetalMat = new THREE.MeshStandardMaterial({
+    color: 0x2c2220,
+    metalness: 0.88,
+    roughness: 0.24,
+  });
+
+  // Molten ember-orange & deep-red emissive trim materials
+  const emberOrangeMat = new THREE.MeshStandardMaterial({
+    color: 0xff6a1a,
+    emissive: new THREE.Color(0xff4d00),
+    emissiveIntensity: 2.5,
+    roughness: 0.18,
+  });
+
+  const deepRedGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xd90400,
+    emissive: new THREE.Color(0xb80000),
+    emissiveIntensity: 2.1,
+    roughness: 0.2,
+  });
+
+  const rimGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xff5e1a,
+    emissive: new THREE.Color(0xff3800),
+    emissiveIntensity: 2.2,
+    metalness: 0.55,
+    roughness: 0.18,
+  });
+
+  // Dark-fire exhaust glow materials (intensified dynamically with throttle in RaceScene)
+  const darkFireCoreMat = new THREE.MeshStandardMaterial({
+    color: 0xff4500,
+    emissive: new THREE.Color(0xff2e00),
+    emissiveIntensity: 1.8,
+    roughness: 0.14,
+  });
+
+  const darkFirePlumeMat = new THREE.MeshStandardMaterial({
+    color: 0x9b111e,
+    emissive: new THREE.Color(0xff5500),
+    emissiveIntensity: 1.4,
+    transparent: true,
+    opacity: 0.72,
+    roughness: 0.15,
+  });
+
+  const canopyGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x050609,
+    metalness: 0.9,
+    roughness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  });
+
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x14161a,
+    metalness: 0.06,
+    roughness: 0.84,
+  });
+
+  const tyreCompoundRingMat = new THREE.MeshStandardMaterial({
+    color: 0xe10600,
+    roughness: 0.35,
+    metalness: 0.15,
+  });
+
+  const enableShadows = (mesh: THREE.Object3D) => {
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = castShadow;
+  };
+
+  // Contact Shadow
+  const shadowCanvas = document.createElement('canvas');
+  shadowCanvas.width = 64;
+  shadowCanvas.height = 128;
+  const sCtx = shadowCanvas.getContext('2d');
+  if (sCtx) {
+    const grad = sCtx.createRadialGradient(32, 64, 4, 32, 64, 32);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.86)');
+    grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.46)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, 64, 128);
+  }
+  const contactShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.9, 5.8),
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(shadowCanvas),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    })
+  );
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.012, -0.05);
+  group.add(contactShadow);
+
+  // --- GROUND-EFFECT FLOOR + GLOWING FLAME-ORANGE UNDERBODY STRIPS ---
+  const floorShape = new THREE.Shape();
+  floorShape.moveTo(0, -1.22);
+  floorShape.lineTo(0.36, -1.04);
+  floorShape.lineTo(0.98, -0.58);
+  floorShape.quadraticCurveTo(1.06, 0.25, 0.96, 1.12);
+  floorShape.lineTo(0.64, 2.08);
+  floorShape.lineTo(-0.64, 2.08);
+  floorShape.lineTo(-0.96, 1.12);
+  floorShape.quadraticCurveTo(-1.06, 0.25, -0.98, -0.58);
+  floorShape.lineTo(-0.36, -1.04);
+  floorShape.closePath();
+
+  const floorGeo = new THREE.ExtrudeGeometry(floorShape, {
+    depth: 0.052,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.018,
+    bevelSegments: 2,
+  });
+  floorGeo.rotateX(Math.PI / 2);
+  const floor = new THREE.Mesh(floorGeo, forgedCarbonMat);
+  floor.position.set(0, 0.135, 0);
+  enableShadows(floor);
+  group.add(floor);
+
+  // Glowing flame-orange underbody edge tubes + glowing ventral underbody strip
+  [-1, 1].forEach((side) => {
+    const underStrip = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.12, 0.105, -1.16),
+          new THREE.Vector3(side * 0.96, 0.105, -0.56),
+          new THREE.Vector3(side * 1.0, 0.105, 0.32),
+          new THREE.Vector3(side * 0.92, 0.105, 1.12),
+          new THREE.Vector3(side * 0.62, 0.11, 2.04),
+        ]),
+        24,
+        0.018,
+        8,
+        false
+      ),
+      emberOrangeMat
+    );
+    group.add(underStrip);
+  });
+
+  // Subtle flame-orange underbody glow rail underneath spine
+  const underSpineGlow = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 0.014, 2.6),
+    emberOrangeMat
+  );
+  underSpineGlow.position.set(0, 0.088, 0.42);
+  group.add(underSpineGlow);
+
+  // Diffuser strakes trimmed in deep red
+  [-0.44, -0.26, -0.09, 0.09, 0.26, 0.44].forEach((xPos, idx) => {
+    const strake = new THREE.Mesh(
+      new THREE.BoxGeometry(0.024, 0.17, 0.56),
+      idx === 0 || idx === 5 ? deepRedGlowMat : forgedCarbonMat
+    );
+    strake.position.set(xPos, 0.2, 1.98);
+    strake.rotation.x = -0.24;
+    group.add(strake);
+  });
+
+  // --- SCULPTED OBSIDIAN-BLACK MONOCOQUE & HIGH-NOSE CONE ---
+  const hullStations: LoftStation[] = [
+    { z: -2.76, yCenter: 0.29, halfW: 0.095, halfHTop: 0.045, halfHBot: 0.035, roundness: 0.62 },
+    { z: -2.22, yCenter: 0.35, halfW: 0.2, halfHTop: 0.1, halfHBot: 0.07, roundness: 0.58 },
+    { z: -1.55, yCenter: 0.41, halfW: 0.29, halfHTop: 0.15, halfHBot: 0.12, roundness: 0.55 },
+    { z: -0.78, yCenter: 0.45, halfW: 0.36, halfHTop: 0.21, halfHBot: 0.17, roundness: 0.56 },
+    { z: 0.05, yCenter: 0.48, halfW: 0.36, halfHTop: 0.24, halfHBot: 0.19, roundness: 0.58 },
+    { z: 0.85, yCenter: 0.47, halfW: 0.31, halfHTop: 0.25, halfHBot: 0.19, roundness: 0.64 },
+    { z: 1.5, yCenter: 0.42, halfW: 0.22, halfHTop: 0.19, halfHBot: 0.16, roundness: 0.72 },
+    { z: 2.02, yCenter: 0.35, halfW: 0.13, halfHTop: 0.12, halfHBot: 0.11, roundness: 0.8 },
+  ];
+  const hull = new THREE.Mesh(createLoftedShell(hullStations, 16), obsidianMat);
+  enableShadows(hull);
+  group.add(hull);
+
+  // Twin molten ember-orange & deep-red nose lines + sculpted nose pylons
+  [-1, 1].forEach((side) => {
+    const noseEmberLine = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.055, 0.335, -2.7),
+          new THREE.Vector3(side * 0.13, 0.43, -2.05),
+          new THREE.Vector3(side * 0.21, 0.54, -1.25),
+          new THREE.Vector3(side * 0.25, 0.59, -0.58),
+        ]),
+        16,
+        0.013,
+        6,
+        false
+      ),
+      emberOrangeMat
+    );
+    group.add(noseEmberLine);
+
+    const noseRedAccent = new THREE.Mesh(
+      new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.09, 0.28, -2.62),
+          new THREE.Vector3(side * 0.2, 0.36, -1.85),
+          new THREE.Vector3(side * 0.29, 0.42, -1.1),
+        ]),
+        14,
+        0.011,
+        6,
+        false
+      ),
+      deepRedGlowMat
+    );
+    group.add(noseRedAccent);
+
+    const nosePylon = createTubeLink(
+      new THREE.Vector3(side * 0.11, 0.32, -2.42),
+      new THREE.Vector3(side * 0.13, 0.15, -2.46),
+      0.025,
+      forgedCarbonMat
+    );
+    group.add(nosePylon);
+  });
+
+  // --- COCKPIT, CROWN HALO ARCH & OBSIDIAN AIRBOX ---
+  const cockpitWell = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.22, 0.16, 12),
+    forgedCarbonMat
+  );
+  cockpitWell.scale.set(0.95, 1, 1.85);
+  cockpitWell.position.set(0, 0.56, -0.06);
+  group.add(cockpitWell);
+
+  const helmet = new THREE.Mesh(
+    new THREE.SphereGeometry(0.155, 16, 12),
+    obsidianMat
+  );
+  helmet.scale.set(0.95, 1.0, 1.12);
+  helmet.position.set(0, 0.65, 0.02);
+  enableShadows(helmet);
+  group.add(helmet);
+
+  const helmetCrownVisor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.159, 0.159, 0.065, 14, 1, false, -0.85, 1.7),
+    emberOrangeMat
+  );
+  helmetCrownVisor.rotation.y = Math.PI;
+  helmetCrownVisor.position.set(0, 0.66, 0.0);
+  group.add(helmetCrownVisor);
+
+  // Dark mirrored canopy shield + halo arch trimmed in deep-red & ember crown
+  const canopyGeo = new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  canopyGeo.scale(0.98, 0.82, 2.25);
+  const canopy = new THREE.Mesh(canopyGeo, canopyGlassMat);
+  canopy.position.set(0, 0.58, -0.08);
+  group.add(canopy);
+
+  const haloCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.24, 0.63, 0.14),
+    new THREE.Vector3(-0.23, 0.78, -0.12),
+    new THREE.Vector3(0, 0.8, -0.35),
+    new THREE.Vector3(0.23, 0.78, -0.12),
+    new THREE.Vector3(0.24, 0.63, 0.14),
+  ]);
+  const haloArch = new THREE.Mesh(
+    new THREE.TubeGeometry(haloCurve, 20, 0.025, 8, false),
+    obsidianMat
+  );
+  enableShadows(haloArch);
+  group.add(haloArch);
+
+  const haloEmberVein = new THREE.Mesh(
+    new THREE.TubeGeometry(haloCurve, 20, 0.009, 6, false),
+    emberOrangeMat
+  );
+  haloEmberVein.position.y = 0.022;
+  group.add(haloEmberVein);
+
+  const haloPillar = createTubeLink(
+    new THREE.Vector3(0, 0.8, -0.35),
+    new THREE.Vector3(0, 0.6, -0.54),
+    0.023,
+    forgedCarbonMat
+  );
+  group.add(haloPillar);
+
+  // Engine cover airbox cowl & twin bident V-tail dorsal crest
+  const airbox = new THREE.Mesh(
+    createLoftedShell(
+      [
+        { z: 0.16, yCenter: 0.76, halfW: 0.13, halfHTop: 0.13, halfHBot: 0.08, roundness: 0.6 },
+        { z: 0.52, yCenter: 0.79, halfW: 0.14, halfHTop: 0.14, halfHBot: 0.1, roundness: 0.62 },
+        { z: 1.05, yCenter: 0.72, halfW: 0.1, halfHTop: 0.1, halfHBot: 0.1, roundness: 0.7 },
+        { z: 1.65, yCenter: 0.54, halfW: 0.05, halfHTop: 0.06, halfHBot: 0.07, roundness: 0.82 },
+      ],
+      12
+    ),
+    obsidianMat
+  );
+  enableShadows(airbox);
+  group.add(airbox);
+
+  const dorsalEmberSpine = new THREE.Mesh(
+    new THREE.BoxGeometry(0.028, 0.026, 1.35),
+    emberOrangeMat
+  );
+  dorsalEmberSpine.position.set(0, 0.78, 1.05);
+  dorsalEmberSpine.rotation.x = 0.16;
+  group.add(dorsalEmberSpine);
+
+  // --- WIDE SIDEPODS WITH MOLTEN EMBER-ORANGE & DEEP-RED GLOWING LINES ---
+  [-1, 1].forEach((side) => {
+    const podStations: LoftStation[] = [
+      { z: -0.7, yCenter: 0.4, halfW: 0.24, halfHTop: 0.14, halfHBot: 0.09, roundness: 0.55 },
+      { z: -0.22, yCenter: 0.39, halfW: 0.35, halfHTop: 0.18, halfHBot: 0.15, roundness: 0.56 },
+      { z: 0.45, yCenter: 0.36, halfW: 0.32, halfHTop: 0.16, halfHBot: 0.14, roundness: 0.62 },
+      { z: 1.15, yCenter: 0.31, halfW: 0.22, halfHTop: 0.12, halfHBot: 0.11, roundness: 0.72 },
+      { z: 1.72, yCenter: 0.27, halfW: 0.1, halfHTop: 0.08, halfHBot: 0.07, roundness: 0.85 },
+    ];
+    const pod = new THREE.Mesh(createLoftedShell(podStations, 12), satinObsidianMat);
+    pod.position.x = side * 0.58;
+    enableShadows(pod);
+    group.add(pod);
+
+    // Molten glowing intake frame
+    const intakeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.13, 0.08), deepRedGlowMat);
+    intakeGlow.position.set(side * 0.58, 0.4, -0.68);
+    group.add(intakeGlow);
+
+    // Upper molten ember-orange accent line sweeping across sidepod shoulder
+    const podEmberCurve = new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.76, 0.49, -0.58),
+        new THREE.Vector3(side * 0.88, 0.47, 0.05),
+        new THREE.Vector3(side * 0.78, 0.4, 0.88),
+        new THREE.Vector3(side * 0.61, 0.31, 1.56),
+      ]),
+      18,
+      0.014,
+      6,
+      false
+    );
+    group.add(new THREE.Mesh(podEmberCurve, emberOrangeMat));
+
+    // Lower deep-red glowing accent line along sidepod undercut
+    const podRedCurve = new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.72, 0.31, -0.62),
+        new THREE.Vector3(side * 0.87, 0.29, 0.02),
+        new THREE.Vector3(side * 0.75, 0.25, 0.92),
+        new THREE.Vector3(side * 0.58, 0.21, 1.56),
+      ]),
+      16,
+      0.012,
+      6,
+      false
+    );
+    group.add(new THREE.Mesh(podRedCurve, deepRedGlowMat));
+
+    // Wing mirrors on stalks
+    const stalk = createTubeLink(
+      new THREE.Vector3(side * 0.33, 0.58, -0.45),
+      new THREE.Vector3(side * 0.5, 0.64, -0.48),
+      0.012,
+      forgedCarbonMat
+    );
+    const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.095), obsidianMat);
+    mirrorHousing.position.set(side * 0.54, 0.65, -0.48);
+    mirrorHousing.rotation.y = side * 0.25;
+    group.add(stalk, mirrorHousing);
+  });
+
+  // --- FRONT WING WITH CROWN-LIKE SCULPTED ENDPLATES ---
+  const halfFW = 1.08;
+  const fwShape = new THREE.Shape();
+  fwShape.moveTo(-halfFW, 0.18);
+  fwShape.lineTo(0, -0.04);
+  fwShape.lineTo(halfFW, 0.18);
+  fwShape.lineTo(halfFW, 0.52);
+  fwShape.quadraticCurveTo(halfFW * 0.48, 0.36, 0, 0.42);
+  fwShape.quadraticCurveTo(-halfFW * 0.48, 0.36, -halfFW, 0.52);
+  fwShape.closePath();
+
+  const fwGeo = new THREE.ExtrudeGeometry(fwShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelSize: 0.01,
+    bevelThickness: 0.01,
+    bevelSegments: 2,
+  });
+  fwGeo.rotateX(Math.PI / 2);
+  const frontWingMain = new THREE.Mesh(fwGeo, obsidianMat);
+  frontWingMain.position.set(0, 0.16, -2.82);
+  enableShadows(frontWingMain);
+  group.add(frontWingMain);
+
+  // Leading-edge ember trim across front wing nose
+  [-1, 1].forEach((side) => {
+    const cascadeLower = new THREE.Mesh(
+      new THREE.BoxGeometry(halfFW - 0.14, 0.026, 0.16),
+      deepRedGlowMat
+    );
+    cascadeLower.position.set(side * (halfFW * 0.52), 0.205, -2.42);
+    cascadeLower.rotation.x = 0.25;
+    cascadeLower.rotation.y = side * -0.16;
+    group.add(cascadeLower);
+
+    const cascadeUpper = new THREE.Mesh(
+      new THREE.BoxGeometry(halfFW - 0.24, 0.022, 0.12),
+      satinObsidianMat
+    );
+    cascadeUpper.position.set(side * (halfFW * 0.55), 0.255, -2.28);
+    cascadeUpper.rotation.x = 0.34;
+    cascadeUpper.rotation.y = side * -0.18;
+    group.add(cascadeUpper);
+
+    // Crown-like sculpted 3-spire front wing endplate silhouette
+    const crownShape = new THREE.Shape();
+    crownShape.moveTo(0, 0);
+    crownShape.lineTo(0.56, 0);
+    crownShape.lineTo(0.52, 0.32); // Rear crown spire
+    crownShape.lineTo(0.41, 0.2);
+    crownShape.lineTo(0.28, 0.4); // Tall central crown peak
+    crownShape.lineTo(0.15, 0.2);
+    crownShape.lineTo(0.05, 0.3); // Forward crown spire
+    crownShape.closePath();
+    const crownGeo = new THREE.ExtrudeGeometry(crownShape, {
+      depth: 0.034,
+      bevelEnabled: true,
+      bevelSize: 0.005,
+      bevelThickness: 0.005,
+      bevelSegments: 1,
+    });
+    crownGeo.rotateY(-Math.PI / 2);
+    const crownEndplate = new THREE.Mesh(crownGeo, obsidianMat);
+    crownEndplate.position.set(side * halfFW, 0.14, -2.62);
+    crownEndplate.rotation.z = side * 0.1;
+    enableShadows(crownEndplate);
+    group.add(crownEndplate);
+
+    // Glowing molten ember crown edge tracing the three peaks + base strip
+    const crownRimCurve = new THREE.TubeGeometry(
+      new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * (halfFW + 0.01), 0.44, -2.57),
+        new THREE.Vector3(side * (halfFW + 0.01), 0.34, -2.47),
+        new THREE.Vector3(side * (halfFW + 0.01), 0.54, -2.34),
+        new THREE.Vector3(side * (halfFW + 0.01), 0.34, -2.21),
+        new THREE.Vector3(side * (halfFW + 0.01), 0.46, -2.1),
+      ]),
+      16,
+      0.01,
+      6,
+      false
+    );
+    group.add(new THREE.Mesh(crownRimCurve, emberOrangeMat));
+
+    const crownFootStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.025, 0.54),
+      deepRedGlowMat
+    );
+    crownFootStrip.position.set(side * (halfFW + 0.018), 0.155, -2.34);
+    group.add(crownFootStrip);
+  });
+
+  // --- REAR WING WITH TWIN-PRONGED BIDENT-STYLE ENDPLATES ---
+  const rwSpan = 1.34;
+  const rwHeight = 1.02;
+
+  [-1, 1].forEach((side) => {
+    const pylon = createTubeLink(
+      new THREE.Vector3(side * 0.19, 0.46, 1.76),
+      new THREE.Vector3(side * 0.22, rwHeight + 0.02, 2.08),
+      0.028,
+      forgedCarbonMat
+    );
+    group.add(pylon);
+  });
+
+  const rwMain = new THREE.Mesh(new THREE.BoxGeometry(rwSpan, 0.044, 0.34), obsidianMat);
+  rwMain.position.set(0, rwHeight, 2.08);
+  rwMain.rotation.x = 0.16;
+  enableShadows(rwMain);
+  group.add(rwMain);
+
+  const rwDrsFlap = new THREE.Mesh(
+    new THREE.BoxGeometry(rwSpan - 0.06, 0.036, 0.2),
+    satinObsidianMat
+  );
+  rwDrsFlap.position.set(0, rwHeight + 0.13, 2.22);
+  rwDrsFlap.rotation.x = 0.34;
+  enableShadows(rwDrsFlap);
+  group.add(rwDrsFlap);
+
+  const rwEmberEdge = new THREE.Mesh(
+    new THREE.BoxGeometry(rwSpan - 0.08, 0.02, 0.036),
+    emberOrangeMat
+  );
+  rwEmberEdge.position.set(0, rwHeight + 0.18, 2.31);
+  group.add(rwEmberEdge);
+
+  const beamWing = new THREE.Mesh(new THREE.BoxGeometry(rwSpan - 0.18, 0.032, 0.2), deepRedGlowMat);
+  beamWing.position.set(0, 0.56, 2.02);
+  beamWing.rotation.x = 0.18;
+  group.add(beamWing);
+
+  // Sculpted Twin-Pronged Bident Endplates (forked twin tines extending upward/aft on each side)
+  const bidentShape = new THREE.Shape();
+  bidentShape.moveTo(0, 0);
+  bidentShape.lineTo(0.42, 0.14);
+  bidentShape.lineTo(0.64, 0.64);
+  bidentShape.lineTo(0.76, 1.08); // Aft/upper sharp bident prong tip
+  bidentShape.lineTo(0.5, 0.8);
+  bidentShape.lineTo(0.4, 0.7); // Deep U-notch between the two bident tines
+  bidentShape.lineTo(0.28, 0.8);
+  bidentShape.lineTo(0.12, 1.14); // Forward sharp bident prong tip
+  bidentShape.lineTo(0.05, 0.66);
+  bidentShape.lineTo(-0.02, 0.32);
+  bidentShape.closePath();
+
+  const bidentGeo = new THREE.ExtrudeGeometry(bidentShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelSize: 0.006,
+    bevelThickness: 0.006,
+    bevelSegments: 1,
+  });
+  bidentGeo.rotateY(-Math.PI / 2);
+
+  [-1, 1].forEach((side) => {
+    const bidentPlate = new THREE.Mesh(bidentGeo, obsidianMat);
+    bidentPlate.position.set(side * (rwSpan / 2), 0.38, 1.84);
+    bidentPlate.rotation.z = side * -0.05;
+    enableShadows(bidentPlate);
+    group.add(bidentPlate);
+
+    // Molten ember-orange glowing outline along both bident tines
+    const tineFrontGlow = createTubeLink(
+      new THREE.Vector3(side * (rwSpan / 2 + 0.015), 1.04, 1.89),
+      new THREE.Vector3(side * (rwSpan / 2 + 0.022), 1.52, 1.96),
+      0.012,
+      emberOrangeMat
+    );
+    const tineRearGlow = createTubeLink(
+      new THREE.Vector3(side * (rwSpan / 2 + 0.015), 1.02, 2.48),
+      new THREE.Vector3(side * (rwSpan / 2 + 0.022), 1.46, 2.6),
+      0.012,
+      emberOrangeMat
+    );
+    const tineNotchBridge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.022, 0.2),
+      deepRedGlowMat
+    );
+    tineNotchBridge.position.set(side * (rwSpan / 2), 1.08, 2.24);
+    group.add(tineFrontGlow, tineRearGlow, tineNotchBridge);
+  });
+
+  // --- DARK-FIRE THROTTLE-REACTIVE EXHAUSTS & TAIL LIGHT ---
+  const exhaustGlowMats: THREE.MeshStandardMaterial[] = [darkFireCoreMat, darkFirePlumeMat];
+  const exhaustPlumeMeshes: THREE.Mesh[] = [];
+
+  [-0.13, -0.045, 0.045, 0.13].forEach((ex, idx) => {
+    const ey = idx === 1 || idx === 2 ? 0.42 : 0.36;
+    const pipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.048, 0.34, 10),
+      darkBronzeMetalMat
+    );
+    pipe.rotation.x = Math.PI / 2 - 0.12;
+    pipe.position.set(ex, ey, 2.08);
+
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.028, 0.032, 0.06, 10),
+      darkFireCoreMat
+    );
+    core.rotation.x = Math.PI / 2 - 0.12;
+    core.position.set(ex, ey + 0.015, 2.24);
+
+    // Conical dark-fire exhaust flare that stretches & brightens with throttle
+    const plumeGeo = new THREE.ConeGeometry(0.028, 0.24, 10);
+    plumeGeo.rotateX(Math.PI / 2);
+    plumeGeo.translate(0, 0, 0.12);
+    const plume = new THREE.Mesh(plumeGeo, darkFirePlumeMat);
+    plume.position.set(ex, ey + 0.018, 2.25);
+    plume.scale.set(0.85, 0.85, 0.45);
+    exhaustPlumeMeshes.push(plume);
+
+    group.add(pipe, core, plume);
+  });
+
+  const rearLight = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.055), deepRedGlowMat);
+  rearLight.position.set(0, 0.27, 2.23);
+  group.add(rearLight);
+
+  // --- GLOWING WHEEL RIMS, MOLTEN WHEEL ARCHES & TYRE COMPOUND STRIPES ---
+  const wheels: THREE.Group[] = [];
+  const frontSteerPivots: THREE.Group[] = [];
+  const wheelPivots: THREE.Group[] = [];
+
+  const frontTireGeo = createTireGeometry(0.36, 0.34, true);
+  const rearTireGeo = createTireGeometry(0.38, 0.44, false);
+
+  const rimGlowGeoFront = new THREE.TorusGeometry(0.215, 0.014, 8, 24);
+  rimGlowGeoFront.rotateY(Math.PI / 2);
+  const rimGlowGeoRear = new THREE.TorusGeometry(0.22, 0.014, 8, 24);
+  rimGlowGeoRear.rotateY(Math.PI / 2);
+
+  const compoundRingGeo = new THREE.TorusGeometry(0.268, 0.016, 6, 24);
+  compoundRingGeo.rotateY(Math.PI / 2);
+
+  const wheelPositions: Array<{ x: number; y: number; z: number; isFront: boolean }> = [
+    { x: -0.96, y: 0.36, z: -1.62, isFront: true },
+    { x: 0.96, y: 0.36, z: -1.62, isFront: true },
+    { x: -1.0, y: 0.38, z: 1.48, isFront: false },
+    { x: 1.0, y: 0.38, z: 1.48, isFront: false },
+  ];
+
+  wheelPositions.forEach((pos) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(pos.x, pos.y, pos.z);
+    pivot.userData.baseWheelY = pos.y;
+
+    const sideSign = Math.sign(pos.x);
+
+    const wheelGroup = new THREE.Group();
+    const tire = new THREE.Mesh(pos.isFront ? frontTireGeo : rearTireGeo, tireMat);
+    enableShadows(tire);
+    wheelGroup.add(tire);
+
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, pos.isFront ? 0.3 : 0.38, 18),
+      forgedCarbonMat
+    );
+    barrel.rotation.z = Math.PI / 2;
+    wheelGroup.add(barrel);
+
+    // 5 turbine alloy spokes + glowing ember rim ring + glowing deep-red center nut
+    for (let sp = 0; sp < 5; sp++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.39, 0.036), rimGlowMat);
+      spoke.rotation.x = (sp * Math.PI) / 5;
+      spoke.position.x = sideSign * (pos.isFront ? 0.145 : 0.185);
+      wheelGroup.add(spoke);
+    }
+
+    const innerRimGlow = new THREE.Mesh(
+      pos.isFront ? rimGlowGeoFront : rimGlowGeoRear,
+      rimGlowMat
+    );
+    innerRimGlow.position.x = sideSign * (pos.isFront ? 0.155 : 0.195);
+    wheelGroup.add(innerRimGlow);
+
+    // Classic Pirelli Tyre Compound Colour Sidewall Ring (kept distinct from glowing rim)
+    const compoundRing = new THREE.Mesh(compoundRingGeo, tyreCompoundRingMat);
+    compoundRing.position.x = sideSign * (pos.isFront ? 0.16 : 0.205);
+    wheelGroup.add(compoundRing);
+
+    const centerNut = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.048, 0.048, pos.isFront ? 0.35 : 0.45, 10),
+      deepRedGlowMat
+    );
+    centerNut.rotation.z = Math.PI / 2;
+    wheelGroup.add(centerNut);
+
+    // Sculpted Obsidian Wheel Arch / Fender + Glowing Ember & Deep-Red Wheel Arch Lines
+    const archRadius = pos.isFront ? 0.425 : 0.445;
+    const archWidth = pos.isFront ? 0.39 : 0.49;
+    const arch = new THREE.Mesh(
+      new THREE.CylinderGeometry(archRadius, archRadius, archWidth, 16, 1, false, -0.95, 2.05),
+      obsidianMat
+    );
+    arch.rotation.z = Math.PI / 2;
+    enableShadows(arch);
+    pivot.add(arch);
+
+    const archOuterGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        archRadius + 0.008,
+        archRadius + 0.008,
+        0.028,
+        16,
+        1,
+        false,
+        -0.95,
+        2.05
+      ),
+      emberOrangeMat
+    );
+    archOuterGlow.rotation.z = Math.PI / 2;
+    archOuterGlow.position.x = sideSign * (archWidth * 0.44);
+    pivot.add(archOuterGlow);
+
+    const archInnerGlow = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        archRadius + 0.008,
+        archRadius + 0.008,
+        0.022,
+        16,
+        1,
+        false,
+        -0.9,
+        1.95
+      ),
+      deepRedGlowMat
+    );
+    archInnerGlow.rotation.z = Math.PI / 2;
+    archInnerGlow.position.x = -sideSign * (archWidth * 0.42);
+    pivot.add(archInnerGlow);
+
+    // Tubular A-arm suspension links
+    const hubInner = new THREE.Vector3(-sideSign * 0.16, 0, 0);
+    pivot.add(
+      createTubeLink(hubInner, new THREE.Vector3(-sideSign * 0.66, 0.09, -0.24), 0.018, forgedCarbonMat),
+      createTubeLink(hubInner, new THREE.Vector3(-sideSign * 0.66, 0.08, 0.24), 0.018, forgedCarbonMat),
+      createTubeLink(hubInner, new THREE.Vector3(-sideSign * 0.68, -0.1, -0.22), 0.019, forgedCarbonMat),
+      createTubeLink(hubInner, new THREE.Vector3(-sideSign * 0.68, -0.1, 0.22), 0.019, forgedCarbonMat)
+    );
+
+    pivot.add(wheelGroup);
+    group.add(pivot);
+    wheels.push(wheelGroup);
+    if (pos.isFront) frontSteerPivots.push(pivot);
+    wheelPivots.push(pivot);
+  });
+
+  return {
+    group,
+    wheels,
+    frontSteerPivots,
+    wheelPivots,
+    wheelRadii: [0.36, 0.36, 0.38, 0.38],
+    rearLight,
+    exhaustGlowMats,
+    exhaustPlumeMeshes,
+    tyreCompoundRingMats: [tyreCompoundRingMat],
   };
 }

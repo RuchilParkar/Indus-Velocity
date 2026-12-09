@@ -372,6 +372,49 @@ export const FORMULA_CARS: FormulaCar[] = [
       isHyperPrototype: true,
     },
   },
+  {
+    id: 'hades-underworld-gt',
+    name: 'Hades Underworld GT',
+    chassis: 'HD-01 STYX',
+    team: 'Chthonic Works Motorsport',
+    number: 13,
+    priceCredits: 1350000,
+    upgradeCosts: [0, 35000, 75000, 140000],
+    tagline:
+      'God of the Underworld — Sovereign of the Deep forge-cast obsidian monocoque with molten ember veins, crowned splitter plates, twin bident rear planes, and dark-fire propulsion.',
+    soundProfile: 'hyper-v12',
+    specs: {
+      topSpeed: 100,
+      acceleration: 99,
+      handling: 99,
+      braking: 99,
+      downforce: 100,
+      maxSpeedKmh: 388,
+      zeroToHundredSec: 1.78,
+      powerUnit: '4.0L Chthonic V12 Twin-MGU',
+      horsepower: 1290,
+      weightKg: 742,
+    },
+    livery: {
+      primary: '#08090C',
+      secondary: '#121318',
+      accent: '#FF5A1F',
+      wing: '#0A0B0F',
+      helmet: '#14151B',
+    },
+    design: {
+      noseStyle: 'high-nose',
+      sidepodStyle: 'wide-aero',
+      rearWingStyle: 'biplane-high',
+      finStyle: 'v-tail',
+      wheelStyle: 'turbine',
+      hasFrontFenders: true,
+      hasFloorWinglets: true,
+      hasTwinExhaust: true,
+      hasNoseCanards: true,
+      isHadesPrototype: true,
+    },
+  },
 ];
 
 export const DEFAULT_UPGRADES: CarUpgrades = {
@@ -419,6 +462,10 @@ export function getCarById(id: string): FormulaCar {
   return FORMULA_CARS.find((c) => c.id === id) ?? FORMULA_CARS[0];
 }
 
+export function getCarUpgradeCosts(carId: string): number[] {
+  return getCarById(carId).upgradeCosts ?? UPGRADE_COSTS;
+}
+
 export function getUpgradedCarSpecs(base: CarSpecs, upgrades: CarUpgrades): CarSpecs {
   const clamp = (v: number) => Math.min(100, Math.round(v));
   const eng = upgrades.engine;
@@ -434,8 +481,8 @@ export function getUpgradedCarSpecs(base: CarSpecs, upgrades: CarUpgrades): CarS
     braking: clamp(base.braking + brk * 2.6 + aero * 0.6),
     downforce: clamp(base.downforce + aero * 2.8),
     maxSpeedKmh: Math.round(base.maxSpeedKmh + eng * 6 + aero * 1.5),
-    zeroToHundredSec: Number(Math.max(1.75, base.zeroToHundredSec - eng * 0.06 - chas * 0.03).toFixed(2)),
+    zeroToHundredSec: Number(Math.max(1.58, base.zeroToHundredSec - eng * 0.06 - chas * 0.03).toFixed(2)),
     horsepower: base.horsepower + eng * 28,
-    weightKg: Math.max(720, base.weightKg - chas * 5),
+    weightKg: Math.max(710, base.weightKg - chas * 5),
   };
 }

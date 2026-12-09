@@ -60,6 +60,7 @@ export interface CarDesign {
   hasTwinExhaust?: boolean;
   hasNoseCanards?: boolean;
   isHyperPrototype?: boolean;
+  isHadesPrototype?: boolean;
 }
 
 export interface FormulaCar {
@@ -70,6 +71,7 @@ export interface FormulaCar {
   number: number;
   tagline: string;
   priceCredits?: number;
+  upgradeCosts?: [number, number, number, number];
   soundProfile: EngineSoundProfile;
   specs: CarSpecs;
   livery: CarLivery;

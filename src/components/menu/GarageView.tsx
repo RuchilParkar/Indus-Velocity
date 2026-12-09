@@ -12,7 +12,7 @@ import {
 import {
   FORMULA_CARS,
   UPGRADE_CATALOG,
-  UPGRADE_COSTS,
+  getCarUpgradeCosts,
   getUpgradedCarSpecs,
 } from '../../data/cars';
 import { CarUpgrades, FormulaCar, UpgradeCategory } from '../../types/game';
@@ -130,9 +130,11 @@ export const GarageView: React.FC<GarageViewProps> = ({
                       <span
                         className="w-1 h-7 rounded-sm shrink-0"
                         style={{
-                          backgroundColor: car.design.isHyperPrototype
-                            ? '#D90400'
-                            : car.livery.primary,
+                          backgroundColor: car.design.isHadesPrototype
+                            ? '#FF5A1F'
+                            : car.design.isHyperPrototype
+                              ? '#D90400'
+                              : car.livery.primary,
                         }}
                       />
                       <div className="min-w-0">
@@ -313,7 +315,8 @@ export const GarageView: React.FC<GarageViewProps> = ({
                 {UPGRADE_CATALOG.map((item) => {
                   const level = currentUpgrades[item.key];
                   const isMax = level >= 3;
-                  const nextCost = isMax ? 0 : UPGRADE_COSTS[level + 1];
+                  const carCosts = getCarUpgradeCosts(activePreview.id);
+                  const nextCost = isMax ? 0 : carCosts[level + 1];
                   const canAfford = !isMax && credits >= nextCost;
 
                   return (

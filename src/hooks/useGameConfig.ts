@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_UPGRADES, FORMULA_CARS, UPGRADE_COSTS, getCarById } from '../data/cars';
+import { DEFAULT_UPGRADES, FORMULA_CARS, getCarById, getCarUpgradeCosts } from '../data/cars';
 import { STORY_CHAPTERS, getStoryChapterById } from '../data/story';
 import { CIRCUIT_TRACKS } from '../data/tracks';
 import {
@@ -161,6 +161,11 @@ export function useGameConfig() {
     };
   });
 
+  const garageProgressRef = useRef(garageProgress);
+  useEffect(() => {
+    garageProgressRef.current = garageProgress;
+  }, [garageProgress]);
+
   const storyProgressRef = useRef(storyProgress);
   useEffect(() => {
     storyProgressRef.current = storyProgress;
@@ -251,15 +256,21 @@ export function useGameConfig() {
   );
 
   const purchaseUpgrade = useCallback((carId: string, category: UpgradeCategory): boolean => {
-    let success = false;
+    const snap = garageProgressRef.current;
+    const snapCurrent = snap.upgradesByCar[carId] ?? DEFAULT_UPGRADES;
+    const snapLevel = snapCurrent[category];
+    if (snapLevel >= 3) return false;
+    const costs = getCarUpgradeCosts(carId);
+    const snapCost = costs[snapLevel + 1];
+    if (snap.credits < snapCost) return false;
+
     setGarageProgress((prev) => {
       const current = prev.upgradesByCar[carId] ?? { ...DEFAULT_UPGRADES };
       const level = current[category];
       if (level >= 3) return prev;
-      const cost = UPGRADE_COSTS[level + 1];
+      const cost = getCarUpgradeCosts(carId)[level + 1];
       if (prev.credits < cost) return prev;
 
-      success = true;
       return {
         ...prev,
         credits: prev.credits - cost,
@@ -272,7 +283,7 @@ export function useGameConfig() {
         },
       };
     });
-    return success;
+    return true;
   }, []);
 
   const refundCarUpgrades = useCallback((carId: string) => {
@@ -280,9 +291,10 @@ export function useGameConfig() {
       const current = prev.upgradesByCar[carId];
       if (!current) return prev;
       let refunded = 0;
+      const costs = getCarUpgradeCosts(carId);
       (['engine', 'aero', 'chassis', 'brakes'] as UpgradeCategory[]).forEach((cat) => {
         for (let lvl = 1; lvl <= current[cat]; lvl++) {
-          refunded += UPGRADE_COSTS[lvl];
+          refunded += costs[lvl];
         }
       });
       if (refunded === 0) return prev;
@@ -316,21 +328,20 @@ export function useGameConfig() {
   const unlockCar = useCallback((carId: string): boolean => {
     const car = getCarById(carId);
     const price = car.priceCredits ?? 0;
-    let unlocked = false;
+    const snap = garageProgressRef.current;
+    if (snap.unlockedCarIds.includes(carId)) return true;
+    if (snap.credits < price) return false;
+
     setGarageProgress((prev) => {
-      if (prev.unlockedCarIds.includes(carId)) {
-        unlocked = true;
-        return prev;
-      }
+      if (prev.unlockedCarIds.includes(carId)) return prev;
       if (prev.credits < price) return prev;
-      unlocked = true;
       return {
         ...prev,
         credits: prev.credits - price,
         unlockedCarIds: [...prev.unlockedCarIds, carId],
       };
     });
-    return unlocked;
+    return true;
   }, []);
 
   const resetSettings = useCallback(() => {

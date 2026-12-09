@@ -15,8 +15,8 @@ export const TrackPreviewSvg: React.FC<TrackPreviewSvgProps> = ({
 }) => {
   const { pathD, startPt, sectorPt } = useMemo(() => {
     const pts = track.waypoints.map((w) => new THREE.Vector3(w.x, 0, w.z));
-    const curve = new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.5);
-    const sampled = curve.getPoints(160);
+    const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
+    const sampled = curve.getSpacedPoints(180);
 
     const xs = sampled.map((p) => p.x);
     const zs = sampled.map((p) => p.z);
