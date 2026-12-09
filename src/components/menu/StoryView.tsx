@@ -1,27 +1,30 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, Lock, Play, Radio, Trophy } from 'lucide-react';
+import { BookOpen, Check, Film, Lock, Play, Radio, Trophy } from 'lucide-react';
 import { STORY_CHAPTERS } from '../../data/story';
 import { getTrackById } from '../../data/tracks';
 import { FormulaCar, StoryChapter } from '../../types/game';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
+import { StoryPortrait } from '../story/StoryPortrait';
 import { soundEngine } from '../../audio/soundEngine';
 
 interface StoryViewProps {
-  driverName: string;
   selectedCar: FormulaCar;
   completedChapterIds: string[];
   bestFinishByChapter: Record<string, number>;
+  seenCutsceneKeys: string[];
   isChapterUnlocked: (chapterId: string) => boolean;
   onStartChapter: (chapter: StoryChapter) => void;
+  onReplayCutscene: (chapter: StoryChapter, mode: 'intro' | 'win' | 'epilogue') => void;
 }
 
 export const StoryView: React.FC<StoryViewProps> = ({
-  driverName,
   selectedCar,
   completedChapterIds,
   bestFinishByChapter,
+  seenCutsceneKeys,
   isChapterUnlocked,
   onStartChapter,
+  onReplayCutscene,
 }) => {
   const firstUnfinished =
     STORY_CHAPTERS.find(
@@ -36,18 +39,22 @@ export const StoryView: React.FC<StoryViewProps> = ({
   const completed = completedChapterIds.includes(activeChapter.id);
   const bestFinish = bestFinishByChapter[activeChapter.id];
 
+  const introSeen = seenCutsceneKeys.includes(`ch-${activeChapter.chapterNumber}-intro`);
+  const winSeen = seenCutsceneKeys.includes(`ch-${activeChapter.chapterNumber}-win`);
+  const canReplayIntro = unlocked || introSeen;
+
   return (
     <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-6 md:px-8 py-6">
       <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: 5-Chapter Story Progression */}
+        {/* Left: 6-Chapter NR vs HADES Progression */}
         <div className="lg:col-span-5 space-y-3">
           <div className="paddock-panel p-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <BookOpen className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
+              <BookOpen className="w-4 h-4 text-[#14B8A6]" strokeWidth={1.5} />
               <div>
                 <div className="text-xs font-medium text-[#A1A7B3]">World Championship Campaign</div>
                 <div className="text-sm font-semibold text-[#F4F5F7]">
-                  {driverName}&apos;s career story
+                  Nr vs Hades — Season Story
                 </div>
               </div>
             </div>
@@ -110,7 +117,7 @@ export const StoryView: React.FC<StoryViewProps> = ({
           </div>
         </div>
 
-        {/* Right: Active Chapter Briefing */}
+        {/* Right: Active Chapter Briefing & Characters */}
         <div className="lg:col-span-7 paddock-panel p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/[0.07]">
             <div>
@@ -128,6 +135,11 @@ export const StoryView: React.FC<StoryViewProps> = ({
               <div className="font-mono-tech text-sm font-semibold text-emerald-400 mt-0.5">
                 {completed ? 'Bonus claimed' : `+Rs ${activeChapter.bonusRs.toLocaleString()}`}
               </div>
+              {activeChapter.unlocksCarId && (
+                <div className="text-[11px] text-[#FB923C] mt-0.5 font-medium">
+                  Unlocks Hades Underworld GT
+                </div>
+              )}
             </div>
           </div>
 
@@ -137,15 +149,25 @@ export const StoryView: React.FC<StoryViewProps> = ({
             </div>
 
             <div className="sm:col-span-7 space-y-3">
+              <div className="flex items-center gap-3">
+                <StoryPortrait speaker="NR" size="sm" />
+                <div className="text-xs font-mono-tech text-[#8E95A3]">VS</div>
+                <StoryPortrait speaker="HADES" size="sm" />
+                <div className="text-xs text-[#A1A7B3] leading-snug">
+                  <span className="text-[#2DD4BF] font-semibold">Nr</span> takes on reigning champion{' '}
+                  <span className="text-[#FB923C] font-semibold">Hades</span>
+                </div>
+              </div>
+
               <p className="text-sm text-[#D1D5DB] leading-relaxed">{activeChapter.briefing}</p>
 
-              <div className="p-3 rounded-md bg-[#14171E] border border-white/[0.07] border-l-2 border-l-[#E10600]">
+              <div className="p-3 rounded-md bg-[#14171E] border border-white/[0.07] border-l-2 border-l-[#14B8A6]">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#A1A7B3]">
-                  <Radio className="w-3.5 h-3.5 text-[#E10600]" strokeWidth={1.5} />
-                  <span>Race Engineer to {driverName}</span>
+                  <Radio className="w-3.5 h-3.5 text-[#14B8A6]" strokeWidth={1.5} />
+                  <span>Pit Wall to Nr</span>
                 </div>
                 <p className="text-xs text-[#F4F5F7] mt-1 italic">
-                  &ldquo;{activeChapter.radioQuote}&rdquo;
+                  &ldquo;{activeChapter.radioLines.start}&rdquo;
                 </p>
               </div>
             </div>
@@ -180,8 +202,8 @@ export const StoryView: React.FC<StoryViewProps> = ({
             </div>
           </div>
 
-          {/* Footer Action */}
-          <div className="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-4">
+          {/* Footer Actions */}
+          <div className="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-[#8E95A3]">
               Active car: <span className="text-[#F4F5F7] font-medium">{selectedCar.name}</span>
               {typeof bestFinish === 'number' && (
@@ -189,28 +211,63 @@ export const StoryView: React.FC<StoryViewProps> = ({
               )}
             </div>
 
-            {unlocked ? (
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  onStartChapter(activeChapter);
-                }}
-                className="flex items-center gap-2 h-10 px-6 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current" strokeWidth={1.5} />
-                <span>{completed ? 'Replay chapter' : 'Launch chapter'}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled
-                className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#181B22] border border-white/[0.08] text-[#8E95A3] text-sm font-medium cursor-not-allowed"
-              >
-                <Lock className="w-4 h-4" strokeWidth={1.5} />
-                <span>Clear Chapter 0{activeChapter.chapterNumber - 1} first</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {canReplayIntro && (
+                <button
+                  type="button"
+                  data-testid="replay-cutscene-btn"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onReplayCutscene(activeChapter, 'intro');
+                  }}
+                  className="flex items-center gap-1.5 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.1] text-[#D1D5DB] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Film className="w-3.5 h-3.5 text-[#14B8A6]" strokeWidth={1.6} />
+                  <span>Replay cutscene</span>
+                </button>
+              )}
+
+              {(completed || winSeen) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onReplayCutscene(
+                      activeChapter,
+                      activeChapter.chapterNumber === 6 ? 'epilogue' : 'win'
+                    );
+                  }}
+                  className="flex items-center gap-1.5 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.1] text-[#D1D5DB] text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-[#F97316]" strokeWidth={1.6} />
+                  <span>{activeChapter.chapterNumber === 6 ? 'Epilogue' : 'Win scene'}</span>
+                </button>
+              )}
+
+              {unlocked ? (
+                <button
+                  type="button"
+                  data-testid="launch-chapter-btn"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onStartChapter(activeChapter);
+                  }}
+                  className="flex items-center gap-2 h-10 px-6 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" strokeWidth={1.5} />
+                  <span>{completed ? 'Replay chapter' : 'Launch chapter'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#181B22] border border-white/[0.08] text-[#8E95A3] text-sm font-medium cursor-not-allowed"
+                >
+                  <Lock className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Clear Chapter 0{activeChapter.chapterNumber - 1} first</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

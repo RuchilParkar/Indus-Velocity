@@ -283,6 +283,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <span>Show racing line guide</span>
               </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings.skipStoryDialogue)}
+                  onChange={(e) => onUpdateSettings({ skipStoryDialogue: e.target.checked })}
+                  className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                />
+                <span>Skip story dialogue</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.showHadesGhost !== false}
+                  onChange={(e) => onUpdateSettings({ showHadesGhost: e.target.checked })}
+                  className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                />
+                <span>Show Hades ghost</span>
+              </label>
             </div>
 
             <div className="pt-3 border-t border-white/[0.06] space-y-4">

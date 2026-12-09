@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCarById } from './data/cars';
-import { STORY_CHAPTERS, getStoryChapterById } from './data/story';
+import { getHelmetColors, NR_CHARACTER_PROFILE } from './data/characters';
+import { STORY_CHAPTERS, STORY_EPILOGUE, getStoryChapterById } from './data/story';
 import { getTrackById } from './data/tracks';
 import { useGameConfig } from './hooks/useGameConfig';
 import { soundEngine } from './audio/soundEngine';
 import { useMenuGamepadNavigation } from './input/gamepad';
-import { CameraMode, GraphicsQuality, MenuScreen, RaceConfig, StoryChapter } from './types/game';
+import {
+  CameraMode,
+  GraphicsQuality,
+  MenuScreen,
+  RaceConfig,
+  StoryChapter,
+  StoryDialogueLine,
+} from './types/game';
 import { ShowroomScene } from './components/three/ShowroomScene';
 import { RaceScene } from './components/three/RaceScene';
 import { TopBar } from './components/menu/TopBar';
@@ -16,17 +24,21 @@ import { GarageView } from './components/menu/GarageView';
 import { TrackSelectionView } from './components/menu/TrackSelectionView';
 import { SettingsView } from './components/menu/SettingsView';
 import { DriverNameModal } from './components/menu/DriverNameModal';
+import { StoryCutsceneModal } from './components/story/StoryCutsceneModal';
 
 export function App() {
   const {
     settings,
+    helmetConfig,
     raceConfig,
     credits,
     driverName,
     hasCompletedOnboarding,
     storyProgress,
     setDriverName,
+    updateHelmetConfig,
     isStoryChapterUnlocked,
+    markCutsceneSeen,
     recordStoryAttempt,
     isCarUnlocked,
     unlockCar,
@@ -49,6 +61,13 @@ export function App() {
   const [activeScreen, setActiveScreen] = useState<MenuScreen>('home');
   const [isRacing, setIsRacing] = useState(false);
   const [activeStoryChapter, setActiveStoryChapter] = useState<StoryChapter | null>(null);
+  const [pendingIntroChapter, setPendingIntroChapter] = useState<StoryChapter | null>(null);
+  const [replayCutscene, setReplayCutscene] = useState<{
+    title: string;
+    subtitle: string;
+    lines: StoryDialogueLine[];
+    variant: 'intro' | 'win' | 'epilogue';
+  } | null>(null);
   const [garagePreviewCarId, setGaragePreviewCarId] = useState<string>(raceConfig.carId);
 
   const selectedCar = getCarById(raceConfig.carId);
@@ -127,8 +146,15 @@ export function App() {
   );
 
   const handleLaunchStoryChapter = (chapter: StoryChapter) => {
-    setActiveStoryChapter(chapter);
-    setIsRacing(true);
+    setReplayCutscene(null);
+    if (settings.skipStoryDialogue) {
+      markCutsceneSeen(`ch-${chapter.chapterNumber}-intro`);
+      setPendingIntroChapter(null);
+      setActiveStoryChapter(chapter);
+      setIsRacing(true);
+      return;
+    }
+    setPendingIntroChapter(chapter);
   };
 
   if (isRacing) {
@@ -139,15 +165,30 @@ export function App() {
         settings={settings}
         driverName={driverName}
         storyChapter={activeStoryChapter}
+        helmetConfig={helmetConfig}
         onUpdateCameraMode={handleUpdateCameraMode}
         onAutoDowngradeQuality={handleUpdateQuality}
         onRaceComplete={awardCredits}
         onStoryComplete={recordStoryAttempt}
+        onMarkCutsceneSeen={markCutsceneSeen}
         onLaunchStoryChapter={(nextId) => {
           const nextChapter = getStoryChapterById(nextId);
           if (nextChapter) {
-            setActiveStoryChapter(nextChapter);
+            if (settings.skipStoryDialogue) {
+              setActiveStoryChapter(nextChapter);
+            } else {
+              setIsRacing(false);
+              setActiveStoryChapter(null);
+              setPendingIntroChapter(nextChapter);
+            }
           }
+        }}
+        onOpenGarageCar={(carId) => {
+          selectCar(carId);
+          setGaragePreviewCarId(carId);
+          setIsRacing(false);
+          setActiveStoryChapter(null);
+          setActiveScreen('garage');
         }}
         onExitToMenu={() => {
           setIsRacing(false);
@@ -173,6 +214,7 @@ export function App() {
         carId={showroomCarId}
         activeScreen={activeScreen}
         graphicsQuality={settings.graphicsQuality}
+        helmetColor={getHelmetColors(helmetConfig).shell}
       />
 
       <div
@@ -215,12 +257,36 @@ export function App() {
 
       {activeScreen === 'story' && (
         <StoryView
-          driverName={driverName}
           selectedCar={selectedCar}
           completedChapterIds={storyProgress.completedChapterIds}
           bestFinishByChapter={storyProgress.bestFinishByChapter}
+          seenCutsceneKeys={storyProgress.seenCutsceneKeys}
           isChapterUnlocked={isStoryChapterUnlocked}
           onStartChapter={handleLaunchStoryChapter}
+          onReplayCutscene={(chapter, mode) => {
+            if (mode === 'epilogue') {
+              setReplayCutscene({
+                title: 'Victory Epilogue',
+                subtitle: 'NR · World Champion · Abu Dhabi',
+                lines: STORY_EPILOGUE,
+                variant: 'epilogue',
+              });
+            } else if (mode === 'win') {
+              setReplayCutscene({
+                title: `Chapter 0${chapter.chapterNumber} · ${chapter.title}`,
+                subtitle: chapter.subtitle,
+                lines: chapter.winDialogue,
+                variant: 'win',
+              });
+            } else {
+              setReplayCutscene({
+                title: `Chapter 0${chapter.chapterNumber} · ${chapter.title}`,
+                subtitle: chapter.subtitle,
+                lines: chapter.introDialogue,
+                variant: 'intro',
+              });
+            }
+          }}
         />
       )}
 
@@ -249,6 +315,7 @@ export function App() {
           selectedCarId={raceConfig.carId}
           previewCarId={garagePreviewCarId}
           credits={credits}
+          helmetConfig={helmetConfig}
           isCarUnlocked={isCarUnlocked}
           getCarUpgrades={getCarUpgrades}
           onPreviewCar={setGaragePreviewCarId}
@@ -259,6 +326,7 @@ export function App() {
           onUnlockCar={unlockCar}
           onPurchaseUpgrade={purchaseUpgrade}
           onRefundUpgrades={refundCarUpgrades}
+          onUpdateHelmet={updateHelmetConfig}
         />
       )}
 
@@ -281,6 +349,46 @@ export function App() {
 
       {!hasCompletedOnboarding && (
         <DriverNameModal initialName={driverName} onSaveName={setDriverName} />
+      )}
+
+      {pendingIntroChapter && (
+        <StoryCutsceneModal
+          title={`Chapter 0${pendingIntroChapter.chapterNumber} · ${pendingIntroChapter.title}`}
+          subtitle={pendingIntroChapter.subtitle}
+          lines={pendingIntroChapter.introDialogue}
+          variant="intro"
+          helmetConfig={helmetConfig}
+          confirmLabel="Start race"
+          onComplete={() => {
+            const ch = pendingIntroChapter;
+            markCutsceneSeen(`ch-${ch.chapterNumber}-intro`);
+            setPendingIntroChapter(null);
+            setActiveStoryChapter(ch);
+            setIsRacing(true);
+          }}
+          onSkip={() => {
+            const ch = pendingIntroChapter;
+            markCutsceneSeen(`ch-${ch.chapterNumber}-intro`);
+            setPendingIntroChapter(null);
+            setActiveStoryChapter(ch);
+            setIsRacing(true);
+          }}
+        />
+      )}
+
+      {replayCutscene && (
+        <StoryCutsceneModal
+          title={replayCutscene.title}
+          subtitle={replayCutscene.subtitle}
+          lines={replayCutscene.lines}
+          variant={replayCutscene.variant}
+          helmetConfig={
+            replayCutscene.variant === 'epilogue' ? NR_CHARACTER_PROFILE.helmet : helmetConfig
+          }
+          confirmLabel="Close"
+          onComplete={() => setReplayCutscene(null)}
+          onSkip={() => setReplayCutscene(null)}
+        />
       )}
     </div>
   );

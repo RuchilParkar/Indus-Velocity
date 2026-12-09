@@ -18,6 +18,8 @@ export interface TrackFrameSample {
   arcLength: number;
 }
 
+export const ROAD_SURFACE_OFFSET = 0.03;
+
 export interface BuiltTrack {
   group: THREE.Group;
   curve: THREE.CatmullRomCurve3;
@@ -29,6 +31,7 @@ export interface BuiltTrack {
   arcLengths: number[];
   totalLength: number;
   halfWidth: number;
+  surfaceOffset: number;
   startLights: THREE.Mesh[];
   pitStations: PitStation[];
   skyTexture: THREE.CanvasTexture;
@@ -1260,8 +1263,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     -halfWidth,
     halfWidth,
-    0.03,
-    0.03,
+    ROAD_SURFACE_OFFSET,
+    ROAD_SURFACE_OFFSET,
     asphaltRepeatV,
     undefined,
     asphaltRepeatU,
@@ -1291,8 +1294,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     -halfWidth - 1.15,
     -halfWidth,
-    0.085,
-    0.03,
+    ROAD_SURFACE_OFFSET + 0.055,
+    ROAD_SURFACE_OFFSET,
     kerbRepeat
   );
   const rightKerbGeo = createRibbonGeometry(
@@ -1303,8 +1306,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     halfWidth,
     halfWidth + 1.15,
-    0.03,
-    0.085,
+    ROAD_SURFACE_OFFSET,
+    ROAD_SURFACE_OFFSET + 0.055,
     kerbRepeat
   );
   const leftKerbMesh = new THREE.Mesh(leftKerbGeo, kerbMat);
@@ -1335,8 +1338,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     -halfWidth + 0.06,
     -halfWidth + 0.3,
-    0.035,
-    0.035,
+    ROAD_SURFACE_OFFSET + 0.003,
+    ROAD_SURFACE_OFFSET + 0.003,
     edgeRepeat
   );
   const rightEdgeGeo = createRibbonGeometry(
@@ -1347,8 +1350,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     halfWidth - 0.3,
     halfWidth - 0.06,
-    0.035,
-    0.035,
+    ROAD_SURFACE_OFFSET + 0.003,
+    ROAD_SURFACE_OFFSET + 0.003,
     edgeRepeat
   );
   group.add(new THREE.Mesh(leftEdgeGeo, edgeLineMat), new THREE.Mesh(rightEdgeGeo, edgeLineMat));
@@ -1406,8 +1409,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
       totalLength,
       -0.16,
       0.16,
-      0.04,
-      0.04,
+      ROAD_SURFACE_OFFSET + 0.005,
+      ROAD_SURFACE_OFFSET + 0.005,
       0
     );
     group.add(new THREE.Mesh(lineGeo, lineMat));
@@ -1436,7 +1439,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     const gNormal = normals[backIdx];
     const gRight = binormals[backIdx];
     const lane = (g % 2 === 0 ? -1 : 1) * 3.0;
-    const center = gp.clone().addScaledVector(gRight, lane).addScaledVector(gNormal, 0.045);
+    const center = gp.clone().addScaledVector(gRight, lane).addScaledVector(gNormal, ROAD_SURFACE_OFFSET + 0.004);
 
     const slotGroup = new THREE.Group();
     slotGroup.position.copy(center);
@@ -1933,7 +1936,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
         })
       );
       apron.rotation.x = -Math.PI / 2;
-      apron.position.y = 0.025;
+      apron.position.y = ROAD_SURFACE_OFFSET;
       // Flip apron UVs if mounted on left side so dashed line stays facing track
       if (side < 0) apron.scale.x = -1;
       pitGroup.add(apron);
@@ -2198,7 +2201,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     })
   );
   finishLine.rotation.x = -Math.PI / 2;
-  finishLine.position.y = 0.044;
+  finishLine.position.y = ROAD_SURFACE_OFFSET + 0.004;
   gantryGroup.add(finishLine);
 
   // 5 FIA Starting Lights
@@ -2259,6 +2262,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     arcLengths,
     totalLength,
     halfWidth,
+    surfaceOffset: ROAD_SURFACE_OFFSET,
     startLights,
     pitStations,
     skyTexture: skyTex,

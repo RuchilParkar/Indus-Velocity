@@ -10,15 +10,23 @@ import {
   Minimize2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Trophy,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import { TYRE_COMPOUNDS } from '../../data/cars';
+import { GHOST_EXTRA_WIN_LINE, STORY_EPILOGUE } from '../../data/story';
+import { NR_CHARACTER_PROFILE } from '../../data/characters';
+import { HelmetBadgeSvg } from '../story/HelmetBadgeSvg';
+import { StoryCutsceneModal } from '../story/StoryCutsceneModal';
+import { StoryPortrait } from '../story/StoryPortrait';
 import {
   CameraMode,
+  HelmetConfig,
   RaceResultEntry,
+  StoryChapter,
   StoryResultSummary,
   TouchControlSize,
   TouchSteeringMode,
@@ -41,6 +49,8 @@ export interface RaceTelemetry {
   currentLapMs: number;
   bestLapMs: number | null;
   gapAheadMs: number | null;
+  ghostGapSec: number | null;
+  ghostActive: boolean;
   drsAvailable: boolean;
   drsActive: boolean;
   cameraMode: CameraMode;
@@ -70,10 +80,16 @@ interface RaceHUDProps {
   touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
   goBanner: boolean;
+  radioToast?: { text: string; key: number } | null;
   isPaused: boolean;
   results: RaceResultEntry[] | null;
   earnedCredits: number;
+  storyChapter?: StoryChapter | null;
   storyResult?: StoryResultSummary | null;
+  helmetConfig?: HelmetConfig;
+  skipStoryDialogue?: boolean;
+  onMarkCutsceneSeen?: (key: string) => void;
+  onOpenGarageCar?: (carId: string) => void;
   driverName: string;
   trackName: string;
   raceMeta: string;
@@ -100,10 +116,16 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   touchStateRef,
   countdownLights,
   goBanner,
+  radioToast = null,
   isPaused,
   results,
   earnedCredits,
+  storyChapter = null,
   storyResult = null,
+  helmetConfig,
+  skipStoryDialogue = false,
+  onMarkCutsceneSeen,
+  onOpenGarageCar,
   driverName,
   trackName,
   raceMeta,
@@ -129,6 +151,15 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
       return false;
     }
   });
+  const [postRaceStage, setPostRaceStage] = useState<'scoreboard' | 'result-cutscene' | 'epilogue'>(
+    'scoreboard'
+  );
+  const [postCutsceneDone, setPostCutsceneDone] = useState(false);
+
+  useEffect(() => {
+    setPostRaceStage('scoreboard');
+    setPostCutsceneDone(false);
+  }, [results]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -273,24 +304,55 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   </div>
                 </div>
               )}
+
+              {telemetry.ghostActive && telemetry.ghostGapSec !== null && (
+                <div
+                  data-testid="hades-ghost-gap-pill"
+                  className="bg-[#101218]/65 backdrop-blur-md border border-[#F97316]/40 rounded-lg px-2 py-0.5 flex items-center gap-1.5 text-[10px] font-mono-tech font-semibold"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" />
+                  <span className="text-[#FDBA74]">Hades</span>
+                  <span className={telemetry.ghostGapSec <= 0 ? 'text-[#2DD4BF]' : 'text-[#F4F5F7]'}>
+                    {telemetry.ghostGapSec > 0
+                      ? `+${telemetry.ghostGapSec.toFixed(1)}s`
+                      : `${telemetry.ghostGapSec.toFixed(1)}s`}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Top-Centre: Compact Timing + Gap to rival */}
-            <div
-              data-testid="mobile-hud-timing"
-              className="bg-[#101218]/55 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1 text-center shrink-0"
-            >
-              <div className="font-mono-tech text-xs font-semibold text-[#F4F5F7] leading-tight">
-                {formatRaceTime(telemetry.currentLapMs)}
+            {/* Top-Centre: Compact Timing + Gap to rival & 1-line Pit Wall Radio Toast */}
+            <div className="flex flex-col items-center gap-1 min-w-0 max-w-[54vw] shrink-0">
+              <div
+                data-testid="mobile-hud-timing"
+                className="bg-[#101218]/55 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1 text-center shrink-0"
+              >
+                <div className="font-mono-tech text-xs font-semibold text-[#F4F5F7] leading-tight">
+                  {formatRaceTime(telemetry.currentLapMs)}
+                </div>
+                <div className="font-mono-tech text-[10px] text-[#8E95A3] leading-tight">
+                  Best {formatRaceTime(telemetry.bestLapMs)}
+                  {telemetry.gapAheadMs !== null && telemetry.gapAheadMs > 0 && (
+                    <span className="ml-1.5 text-amber-300">
+                      +{(telemetry.gapAheadMs / 1000).toFixed(2)}s
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="font-mono-tech text-[10px] text-[#8E95A3] leading-tight">
-                Best {formatRaceTime(telemetry.bestLapMs)}
-                {telemetry.gapAheadMs !== null && telemetry.gapAheadMs > 0 && (
-                  <span className="ml-1.5 text-amber-300">
-                    +{(telemetry.gapAheadMs / 1000).toFixed(2)}s
+
+              {radioToast && !results && !isPaused && (
+                <div
+                  key={radioToast.key}
+                  data-testid="race-radio-toast"
+                  className="bg-[#101218]/85 backdrop-blur-md border border-white/15 border-l-2 border-l-[#14B8A6] rounded-full px-2.5 py-0.5 flex items-center gap-1.5 max-w-full shadow-lg"
+                >
+                  <Radio className="w-3 h-3 text-[#2DD4BF] shrink-0" strokeWidth={2} />
+                  <span className="font-mono-tech text-[9px] font-bold uppercase text-[#5EEAD4] shrink-0">
+                    Pit Wall
                   </span>
-                )}
-              </div>
+                  <span className="text-[11px] text-[#F4F5F7] truncate">{radioToast.text}</span>
+                </div>
+              )}
             </div>
 
             {/* Top-Right: Strictly 3 small round icon buttons (Camera, Pause, Menu) + compact Minimap below */}
@@ -370,7 +432,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           </div>
 
           {/* Center: Floating Starting Lights / Lights Out & First-Race Tutorial Hint (does not push bottom controls) */}
-          <div className="pointer-events-none fixed inset-x-0 top-[15%] z-10 flex flex-col items-center justify-center gap-2 px-4">
+          <div className="pointer-events-none fixed inset-x-0 top-[22%] z-10 flex flex-col items-center justify-center gap-2 px-4">
             {countdownLights > 0 && (
               <div className="paddock-panel px-5 py-3 flex flex-col items-center gap-2">
                 <div className="text-[11px] font-medium text-[#A1A7B3]">Formation grid</div>
@@ -545,6 +607,24 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
               </div>
 
+              {telemetry.ghostActive && telemetry.ghostGapSec !== null && (
+                <div
+                  data-testid="hades-ghost-gap-pill"
+                  className="paddock-panel px-3 py-1.5 border-l-2 border-l-[#F97316]"
+                >
+                  <div className="text-[10px] text-[#FDBA74]">Hades ghost</div>
+                  <div
+                    className={`font-mono-tech text-sm font-semibold leading-tight ${
+                      telemetry.ghostGapSec <= 0 ? 'text-[#2DD4BF]' : 'text-[#F4F5F7]'
+                    }`}
+                  >
+                    {telemetry.ghostGapSec > 0
+                      ? `+${telemetry.ghostGapSec.toFixed(1)}s`
+                      : `${telemetry.ghostGapSec.toFixed(1)}s`}
+                  </div>
+                </div>
+              )}
+
               {telemetry.isRealRace && (
                 <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-[132px] sm:min-w-[180px]">
                   <div className="flex items-center justify-between text-[11px] mb-1">
@@ -595,8 +675,22 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               )}
             </div>
 
-            {/* Top-Center: Pit Notices & Active Pit Stop Service Bar */}
-            <div className="hidden md:flex flex-col items-center gap-2 max-w-md">
+            {/* Top-Center: Pit Notices, Radio Toast & Active Pit Stop Service Bar */}
+            <div className="flex flex-col items-center gap-2 max-w-md">
+              {radioToast && !results && !isPaused && (
+                <div
+                  key={radioToast.key}
+                  data-testid="race-radio-toast"
+                  className="paddock-panel border-l-2 border-l-[#14B8A6] px-3.5 py-1.5 flex items-center gap-2 max-w-md shadow-lg"
+                >
+                  <Radio className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" strokeWidth={1.8} />
+                  <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#5EEAD4] shrink-0">
+                    Pit Wall
+                  </span>
+                  <span className="text-xs text-[#F4F5F7] truncate">{radioToast.text}</span>
+                </div>
+              )}
+
               {telemetry.isPitting && (
                 <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-80">
                   <div className="flex items-center justify-between text-xs">
@@ -908,235 +1002,353 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         </div>
       )}
 
-      {/* Race Scoreboard */}
-      {results && (() => {
-        const playerEntry = results.find((r) => r.isPlayer);
-        const winnerEntry = results[0];
-        const totalBonus = storyResult?.bonusRsAwarded ?? 0;
-        const totalRsEarned = earnedCredits + totalBonus;
-        const pos = playerEntry?.position ?? results.length;
-        const isWinner = pos === 1;
-        const isPodium = pos <= 3;
+      {/* Race Scoreboard + Post-Race Story Result Cutscene & Ch6 Epilogue */}
+      {results &&
+        (() => {
+          const playerEntry = results.find((r) => r.isPlayer);
+          const winnerEntry = results[0];
+          const totalBonus = storyResult?.bonusRsAwarded ?? 0;
+          const totalRsEarned = earnedCredits + totalBonus;
+          const pos = playerEntry?.position ?? results.length;
+          const isWinner = pos === 1;
+          const isPodium = pos <= 3;
 
-        return (
-          <div className="pointer-events-auto fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
-            <div className="paddock-panel w-full max-w-3xl p-6 border-t-2 border-t-[#E10600] max-h-[92vh] flex flex-col">
-              {/* Congratulation / Podium Celebration Banner */}
-              <div
-                className={`mb-4 px-4 py-3.5 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
-                  isWinner
-                    ? 'bg-[#211A0E] border-[#FACC15]/45'
-                    : isPodium
-                      ? 'bg-[#17211A] border-emerald-500/35'
-                      : 'bg-[#14171E] border-white/[0.08]'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 ${
-                      isWinner
-                        ? 'bg-[#FACC15] text-[#0A0B0E]'
-                        : isPodium
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-[#1C2029] text-[#A1A7B3]'
-                    }`}
-                  >
-                    <Trophy className="w-5 h-5" strokeWidth={1.75} />
-                  </div>
-                  <div>
-                    <div className="font-display text-lg md:text-xl font-semibold text-[#F4F5F7]">
-                      {isWinner
-                        ? `Congratulations, ${driverName}! Grand Prix Victory`
-                        : isPodium
-                          ? `Congratulations, ${driverName}! Podium Finish (P${pos})`
-                          : `Chequered Flag, ${driverName} — Finished P${pos}`}
-                    </div>
-                    <div className="text-xs text-[#A1A7B3]">
-                      {isWinner
-                        ? 'Top step of the podium · Fastest overall race run'
-                        : isPodium
-                          ? 'Strong race pace to secure championship podium silverware'
-                          : 'Official race classification recorded'}
-                    </div>
-                  </div>
-                </div>
+          const hasResultDialogue = Boolean(
+            storyChapter && storyResult && !skipStoryDialogue
+          );
+          const isCh6Win = Boolean(
+            storyChapter && storyResult?.passed && storyChapter.chapterNumber === 6
+          );
 
-                {totalRsEarned > 0 && (
-                  <div className="px-3.5 py-2 rounded-md bg-[#12141A] border border-emerald-500/30 text-right shrink-0">
-                    <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
-                      Total payout
-                    </div>
-                    <div className="font-mono-tech text-sm font-semibold text-emerald-400">
-                      +Rs {totalRsEarned.toLocaleString()}
-                    </div>
-                  </div>
-                )}
-              </div>
+          if (postRaceStage === 'result-cutscene' && storyChapter && storyResult) {
+            const seenKey = `ch-${storyChapter.chapterNumber}-${storyResult.passed ? 'win' : 'fail'}`;
+            const winLines =
+              storyResult.passed && storyResult.beatGhost && storyChapter.chapterNumber < 6
+                ? [...storyChapter.winDialogue, GHOST_EXTRA_WIN_LINE]
+                : storyChapter.winDialogue;
+            const finishCutscene = () => {
+              onMarkCutsceneSeen?.(seenKey);
+              if (storyResult.passed && storyChapter.chapterNumber === 6) {
+                setPostRaceStage('epilogue');
+              } else {
+                setPostCutsceneDone(true);
+                setPostRaceStage('scoreboard');
+              }
+            };
+            return (
+              <StoryCutsceneModal
+                title={`Chapter 0${storyChapter.chapterNumber} · ${storyChapter.title}`}
+                subtitle={storyResult.passed ? 'Race objective cleared' : 'Race objective missed'}
+                lines={storyResult.passed ? winLines : storyChapter.failDialogue}
+                variant={storyResult.passed ? 'win' : 'fail'}
+                helmetConfig={helmetConfig}
+                unlockBanner={
+                  storyResult.unlockedCarName
+                    ? `Unlocked: ${storyResult.unlockedCarName}`
+                    : undefined
+                }
+                confirmLabel={isCh6Win ? 'Epilogue' : 'Continue'}
+                onComplete={finishCutscene}
+                onSkip={() => {
+                  onMarkCutsceneSeen?.(seenKey);
+                  setPostCutsceneDone(true);
+                  setPostRaceStage('scoreboard');
+                }}
+              />
+            );
+          }
 
-              {/* Header */}
-              <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-white/[0.08] shrink-0">
-                <div>
-                  <h2 className="font-display text-xl md:text-2xl font-semibold text-[#F4F5F7]">
-                    {trackName} — Official Scoreboard
-                  </h2>
-                  <div className="font-mono-tech text-xs text-[#8E95A3] mt-0.5">
-                    {raceMeta}
-                    {telemetry.isRealRace && ` · ${telemetry.pitStopsDone} pit stops`}
-                  </div>
-                </div>
+          if (postRaceStage === 'epilogue' && storyChapter) {
+            const finishEpilogue = () => {
+              onMarkCutsceneSeen?.('ch-6-epilogue');
+              setPostCutsceneDone(true);
+              setPostRaceStage('scoreboard');
+            };
+            return (
+              <StoryCutsceneModal
+                title="Victory Epilogue"
+                subtitle="NR · World Champion · Abu Dhabi"
+                lines={STORY_EPILOGUE}
+                variant="epilogue"
+                helmetConfig={NR_CHARACTER_PROFILE.helmet}
+                unlockBanner="Hades Underworld GT unlocked in your Garage"
+                confirmLabel="Finish"
+                onComplete={finishEpilogue}
+                onSkip={finishEpilogue}
+              />
+            );
+          }
 
-                <div className="flex items-center gap-2">
-                  <div className="px-3 py-1.5 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
-                    <div className="text-[10px] uppercase tracking-wider text-[#8E95A3]">Result</div>
-                    <div className="font-mono-tech text-base font-semibold text-[#F4F5F7]">
-                      P{pos}/{results.length}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Story Objective Status (if Story Mode) */}
-              {storyResult && (
+          return (
+            <div className="pointer-events-auto fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
+              <div className="paddock-panel w-full max-w-3xl p-6 border-t-2 border-t-[#E10600] max-h-[92vh] flex flex-col">
+                {/* Congratulation / Podium Celebration Banner */}
                 <div
-                  className={`mt-4 px-4 py-3 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
-                    storyResult.passed
-                      ? 'bg-[#17211A] border-emerald-500/35'
-                      : 'bg-[#221214] border-[#E10600]/40'
+                  className={`mb-4 px-4 py-3.5 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                    isWinner
+                      ? 'bg-[#211A0E] border-[#FACC15]/45'
+                      : isPodium
+                        ? 'bg-[#17211A] border-emerald-500/35'
+                        : 'bg-[#14171E] border-white/[0.08]'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5">
-                    {storyResult.passed ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.5} />
+                  <div className="flex items-center gap-3">
+                    {storyChapter ? (
+                      <StoryPortrait
+                        speaker="NR"
+                        expression={isWinner || storyResult?.passed ? 'smiling' : 'determined'}
+                        helmetConfig={NR_CHARACTER_PROFILE.helmet}
+                        size="sm"
+                      />
                     ) : (
-                      <XCircle className="w-4 h-4 text-[#E10600] shrink-0" strokeWidth={1.5} />
+                      <div
+                        className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 ${
+                          isWinner
+                            ? 'bg-[#FACC15] text-[#0A0B0E]'
+                            : isPodium
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'bg-[#1C2029] text-[#A1A7B3]'
+                        }`}
+                      >
+                        <Trophy className="w-5 h-5" strokeWidth={1.75} />
+                      </div>
                     )}
                     <div>
-                      <div className="text-xs font-semibold text-[#F4F5F7]">
-                        Chapter {storyResult.chapterNumber}: {storyResult.chapterTitle} —{' '}
-                        {storyResult.passed ? 'Objective cleared' : 'Objective missed'}
+                      <div className="font-display text-lg md:text-xl font-semibold text-[#F4F5F7] flex items-center gap-2">
+                        <span>
+                          {isWinner
+                            ? `Congratulations, ${driverName}! Grand Prix Victory`
+                            : isPodium
+                              ? `Congratulations, ${driverName}! Podium Finish (P${pos})`
+                              : `Chequered Flag, ${driverName} — Finished P${pos}`}
+                        </span>
+                        <HelmetBadgeSvg
+                          helmet={
+                            storyChapter
+                              ? NR_CHARACTER_PROFILE.helmet
+                              : helmetConfig ?? NR_CHARACTER_PROFILE.helmet
+                          }
+                          className="w-6 h-6 shrink-0"
+                        />
                       </div>
-                      <div className="text-[11px] text-[#A1A7B3]">
-                        Target: Finish P{storyResult.targetPosition} or better
+                      <div className="text-xs text-[#A1A7B3]">
+                        {isWinner
+                          ? 'Top step of the podium · Fastest overall race run'
+                          : isPodium
+                            ? 'Strong race pace to secure championship podium silverware'
+                            : 'Official race classification recorded'}
                       </div>
                     </div>
                   </div>
-                  {storyResult.bonusRsAwarded > 0 && (
-                    <span className="font-mono-tech text-xs font-semibold text-emerald-400">
-                      +Rs {storyResult.bonusRsAwarded.toLocaleString()} story bonus
-                    </span>
+
+                  {totalRsEarned > 0 && (
+                    <div className="px-3.5 py-2 rounded-md bg-[#12141A] border border-emerald-500/30 text-right shrink-0">
+                      <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                        Total payout
+                      </div>
+                      <div className="font-mono-tech text-sm font-semibold text-emerald-400">
+                        +Rs {totalRsEarned.toLocaleString()}
+                      </div>
+                    </div>
                   )}
                 </div>
-              )}
 
-              {/* Race Winner & Scoreboard Table Header */}
-              <div className="mt-4 flex items-center justify-between text-[11px] font-mono-tech text-[#8E95A3] px-3 pb-2 border-b border-white/[0.06] shrink-0">
-                <span>
-                  Winner: <strong className="text-[#F4F5F7] font-medium">{winnerEntry?.name}</strong>
-                </span>
-                <span>{results.length} classified finishers</span>
-              </div>
+                {/* Header */}
+                <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-white/[0.08] shrink-0">
+                  <div>
+                    <h2 className="font-display text-xl md:text-2xl font-semibold text-[#F4F5F7]">
+                      {trackName} — Official Scoreboard
+                    </h2>
+                    <div className="font-mono-tech text-xs text-[#8E95A3] mt-0.5">
+                      {raceMeta}
+                      {telemetry.isRealRace && ` · ${telemetry.pitStopsDone} pit stops`}
+                    </div>
+                  </div>
 
-              {/* Tabular Classification */}
-              <div className="flex-1 overflow-y-auto custom-scroll mt-1 pr-1">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="text-[10px] font-mono-tech uppercase tracking-wider text-[#6E7685] border-b border-white/[0.06]">
-                      <th className="py-2 px-3 w-14">Pos</th>
-                      <th className="py-2 px-2">Driver</th>
-                      <th className="py-2 px-2 hidden sm:table-cell">Chassis</th>
-                      <th className="py-2 px-2 text-right">Best lap</th>
-                      <th className="py-2 px-3 text-right">Time / Gap</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.05] text-xs">
-                    {results.map((entry) => (
-                      <tr
-                        key={entry.id}
-                        className={
-                          entry.isPlayer
-                            ? 'bg-[#E10600]/15 text-[#F4F5F7]'
-                            : 'bg-transparent text-[#D1D5DB]'
-                        }
-                      >
-                        <td className="py-2.5 px-3 font-mono-tech font-semibold">
-                          <span
-                            className={
-                              entry.position === 1
-                                ? 'text-[#E10600]'
-                                : entry.position <= 3
-                                  ? 'text-[#FACC15]'
-                                  : 'text-[#A1A7B3]'
-                            }
-                          >
-                            P{entry.position}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-2">
-                          <div className="flex items-center gap-2 font-medium text-[#F4F5F7]">
-                            <span>{entry.name}</span>
-                            {entry.isPlayer && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#E10600] text-[10px] font-semibold text-white">
-                                YOU
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#8E95A3] sm:hidden">{entry.carName}</div>
-                        </td>
-                        <td className="py-2.5 px-2 text-[#8E95A3] hidden sm:table-cell">
-                          {entry.carName}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono-tech text-[#A1A7B3]">
-                          {formatRaceTime(entry.bestLapMs)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono-tech">
-                          <div className="font-medium text-[#F4F5F7]">
-                            {entry.position === 1
-                              ? formatRaceTime(entry.totalTimeMs)
-                              : `+${(entry.gapMs / 1000).toFixed(3)}s`}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  <div className="flex items-center gap-2">
+                    <div className="px-3 py-1.5 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
+                      <div className="text-[10px] uppercase tracking-wider text-[#8E95A3]">Result</div>
+                      <div className="font-mono-tech text-base font-semibold text-[#F4F5F7]">
+                        P{pos}/{results.length}
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-              {/* Footer Actions */}
-              <div className="mt-5 pt-4 border-t border-white/[0.07] flex flex-wrap gap-3 justify-end shrink-0">
-                <button
-                  type="button"
-                  onClick={onRestart}
-                  className="flex items-center gap-2 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
-                  <span>{storyResult ? 'Retry chapter' : 'Race again'}</span>
-                </button>
-
-                {storyResult?.passed && onNextStoryChapter && (
-                  <button
-                    type="button"
-                    onClick={onNextStoryChapter}
-                    className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#F4F5F7] hover:bg-white text-[#0A0B0E] text-sm font-semibold transition-colors cursor-pointer"
+                {/* Story Objective Status (if Story Mode) */}
+                {storyResult && (
+                  <div
+                    className={`mt-4 px-4 py-3 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                      storyResult.passed
+                        ? 'bg-[#17211A] border-emerald-500/35'
+                        : 'bg-[#221214] border-[#E10600]/40'
+                    }`}
                   >
-                    <span>Next chapter</span>
-                    <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
-                  </button>
+                    <div className="flex items-center gap-2.5">
+                      {storyResult.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.5} />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-[#E10600] shrink-0" strokeWidth={1.5} />
+                      )}
+                      <div>
+                        <div className="text-xs font-semibold text-[#F4F5F7]">
+                          Chapter {storyResult.chapterNumber}: {storyResult.chapterTitle} —{' '}
+                          {storyResult.passed ? 'Objective cleared' : 'Objective missed'}
+                        </div>
+                        <div className="text-[11px] text-[#A1A7B3]">
+                          Target: Finish P{storyResult.targetPosition} or better
+                          {storyResult.unlockedCarName && (
+                            <span className="ml-2 text-[#FDBA74] font-semibold">
+                              · Unlocked {storyResult.unlockedCarName}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {storyResult.bonusRsAwarded > 0 && (
+                      <span className="font-mono-tech text-xs font-semibold text-emerald-400">
+                        +Rs {storyResult.bonusRsAwarded.toLocaleString()} story bonus
+                      </span>
+                    )}
+                  </div>
                 )}
 
-                <button
-                  type="button"
-                  data-gamepad-back="true"
-                  onClick={onExitToMenu}
-                  className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
-                >
-                  <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
-                  <span>{storyResult ? 'Back to paddock' : 'Main menu'}</span>
-                </button>
+                {/* Race Winner & Scoreboard Table Header */}
+                <div className="mt-4 flex items-center justify-between text-[11px] font-mono-tech text-[#8E95A3] px-3 pb-2 border-b border-white/[0.06] shrink-0">
+                  <span>
+                    Winner: <strong className="text-[#F4F5F7] font-medium">{winnerEntry?.name}</strong>
+                  </span>
+                  <span>{results.length} classified finishers</span>
+                </div>
+
+                {/* Tabular Classification */}
+                <div className="flex-1 overflow-y-auto custom-scroll mt-1 pr-1">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="text-[10px] font-mono-tech uppercase tracking-wider text-[#6E7685] border-b border-white/[0.06]">
+                        <th className="py-2 px-3 w-14">Pos</th>
+                        <th className="py-2 px-2">Driver</th>
+                        <th className="py-2 px-2 hidden sm:table-cell">Chassis</th>
+                        <th className="py-2 px-2 text-right">Best lap</th>
+                        <th className="py-2 px-3 text-right">Time / Gap</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.05] text-xs">
+                      {results.map((entry) => (
+                        <tr
+                          key={entry.id}
+                          className={
+                            entry.isPlayer
+                              ? 'bg-[#E10600]/15 text-[#F4F5F7]'
+                              : 'bg-transparent text-[#D1D5DB]'
+                          }
+                        >
+                          <td className="py-2.5 px-3 font-mono-tech font-semibold">
+                            <span
+                              className={
+                                entry.position === 1
+                                  ? 'text-[#E10600]'
+                                  : entry.position <= 3
+                                    ? 'text-[#FACC15]'
+                                    : 'text-[#A1A7B3]'
+                              }
+                            >
+                              P{entry.position}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-2">
+                            <div className="flex items-center gap-2 font-medium text-[#F4F5F7]">
+                              <span>{entry.name}</span>
+                              {entry.isPlayer && (
+                                <span className="px-1.5 py-0.5 rounded bg-[#E10600] text-[10px] font-semibold text-white">
+                                  YOU
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#8E95A3] sm:hidden">{entry.carName}</div>
+                          </td>
+                          <td className="py-2.5 px-2 text-[#8E95A3] hidden sm:table-cell">
+                            {entry.carName}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono-tech text-[#A1A7B3]">
+                            {formatRaceTime(entry.bestLapMs)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-tech">
+                            <div className="font-medium text-[#F4F5F7]">
+                              {entry.position === 1
+                                ? formatRaceTime(entry.totalTimeMs)
+                                : `+${(entry.gapMs / 1000).toFixed(3)}s`}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Footer Actions */}
+                <div className="mt-5 pt-4 border-t border-white/[0.07] flex flex-wrap gap-3 justify-end shrink-0">
+                  <button
+                    type="button"
+                    onClick={onRestart}
+                    className="flex items-center gap-2 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+                    <span>{storyResult ? 'Retry chapter' : 'Race again'}</span>
+                  </button>
+
+                  {hasResultDialogue && !postCutsceneDone && (
+                    <button
+                      type="button"
+                      data-testid="story-continue-cutscene"
+                      onClick={() => setPostRaceStage('result-cutscene')}
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>Continue story</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  )}
+
+                  {storyResult?.unlockedCarId && onOpenGarageCar && (!hasResultDialogue || postCutsceneDone) && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenGarageCar(storyResult.unlockedCarId!)}
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#F97316] hover:bg-[#EA580C] text-[#0A0B0E] text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>Inspect {storyResult.unlockedCarName}</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  )}
+
+                  {storyResult?.passed && onNextStoryChapter && (!hasResultDialogue || postCutsceneDone) && (
+                    <button
+                      type="button"
+                      onClick={onNextStoryChapter}
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#F4F5F7] hover:bg-white text-[#0A0B0E] text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      <span>Next chapter</span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-gamepad-back="true"
+                    onClick={onExitToMenu}
+                    className={`flex items-center gap-2 h-10 px-5 rounded-md text-sm font-semibold transition-colors cursor-pointer ${
+                      hasResultDialogue && !postCutsceneDone
+                        ? 'bg-transparent hover:bg-white/[0.05] border border-white/[0.08] text-[#A1A7B3]'
+                        : 'bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7]'
+                    }`}
+                  >
+                    <ArrowLeft className="w-4 h-4" strokeWidth={1.5} />
+                    <span>{storyResult ? 'Back to paddock' : 'Main menu'}</span>
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        );
-      })()}
+          );
+        })()}
     </div>
   );
 };

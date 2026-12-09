@@ -15,13 +15,16 @@ import {
   getCarUpgradeCosts,
   getUpgradedCarSpecs,
 } from '../../data/cars';
-import { CarUpgrades, FormulaCar, UpgradeCategory } from '../../types/game';
+import { HELMET_PRESETS, HELMET_STRIPE_STYLES } from '../../data/characters';
+import { CarUpgrades, FormulaCar, HelmetConfig, UpgradeCategory } from '../../types/game';
+import { HelmetBadgeSvg } from '../story/HelmetBadgeSvg';
 import { soundEngine } from '../../audio/soundEngine';
 
 interface GarageViewProps {
   selectedCarId: string;
   previewCarId: string;
   credits: number;
+  helmetConfig: HelmetConfig;
   isCarUnlocked: (carId: string) => boolean;
   getCarUpgrades: (carId: string) => CarUpgrades;
   onPreviewCar: (carId: string) => void;
@@ -29,6 +32,7 @@ interface GarageViewProps {
   onUnlockCar: (carId: string) => boolean;
   onPurchaseUpgrade: (carId: string, category: UpgradeCategory) => boolean;
   onRefundUpgrades: (carId: string) => void;
+  onUpdateHelmet: (patch: Partial<HelmetConfig>) => void;
 }
 
 interface StatBarProps {
@@ -69,6 +73,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
   selectedCarId,
   previewCarId,
   credits,
+  helmetConfig,
   isCarUnlocked,
   getCarUpgrades,
   onPreviewCar,
@@ -76,6 +81,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
   onUnlockCar,
   onPurchaseUpgrade,
   onRefundUpgrades,
+  onUpdateHelmet,
 }) => {
   const [rightTab, setRightTab] = useState<'specs' | 'upgrades'>('specs');
 
@@ -307,6 +313,66 @@ export const GarageView: React.FC<GarageViewProps> = ({
                       <Zap className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
                       <span>{activePreview.specs.powerUnit}</span>
                     </div>
+                  </div>
+                </div>
+
+                {/* Compact Driver Helmet Customisation */}
+                <div
+                  data-testid="garage-helmet-section"
+                  className="mt-4 pt-3.5 border-t border-white/[0.07] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#F4F5F7]">Driver helmet</span>
+                    <HelmetBadgeSvg helmet={helmetConfig} className="w-7 h-7" />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {HELMET_PRESETS.map((preset) => {
+                      const active = helmetConfig.presetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`helmet-preset-${preset.id}`}
+                          aria-label={`Helmet colour ${preset.label}`}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateHelmet({ presetId: preset.id });
+                          }}
+                          style={{ backgroundColor: preset.shell }}
+                          className={`w-7 h-7 rounded-full border-2 transition-transform cursor-pointer ${
+                            active
+                              ? 'border-white scale-110 ring-2 ring-[#E10600]'
+                              : 'border-white/25 hover:scale-105'
+                          }`}
+                          title={preset.label}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {HELMET_STRIPE_STYLES.map((st) => {
+                      const active = helmetConfig.stripeStyle === st.id;
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          data-testid={`helmet-stripe-${st.id}`}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateHelmet({ stripeStyle: st.id });
+                          }}
+                          className={`h-7 rounded border text-[11px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                              : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:text-[#F4F5F7]'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </>

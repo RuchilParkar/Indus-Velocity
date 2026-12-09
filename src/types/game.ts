@@ -139,6 +139,8 @@ export interface GameSettings {
   touchControlOpacity: number; // 25 - 80 (%)
   touchLeftHanded: boolean;
   touchHaptics: boolean;
+  skipStoryDialogue: boolean;
+  showHadesGhost: boolean;
 }
 
 export interface RaceConfig {
@@ -164,6 +166,31 @@ export interface RaceResultEntry {
   finished: boolean;
 }
 
+export type StorySpeaker = 'NR' | 'HADES' | 'PIT WALL';
+
+export type StoryExpression =
+  | 'neutral'
+  | 'determined'
+  | 'smiling'
+  | 'cold'
+  | 'calm'
+  | 'half-smile';
+
+export type HelmetStripeStyle = 'center' | 'twin' | 'chevron' | 'wing';
+
+export interface HelmetConfig {
+  presetId: string;
+  stripeStyle: HelmetStripeStyle;
+}
+
+export type StoryRadioTrigger = 'start' | 'rivalClose' | 'finalLap';
+
+export interface StoryDialogueLine {
+  speaker: StorySpeaker;
+  text: string;
+  expression?: StoryExpression;
+}
+
 export interface StoryChapter {
   id: string;
   chapterNumber: number;
@@ -181,13 +208,23 @@ export interface StoryChapter {
   startingTyre: TyreCompound;
   targetPosition: number;
   bonusRs: number;
+  ghostPaceFactor: number;
+  unlocksCarId?: string;
+  introDialogue: StoryDialogueLine[];
+  winDialogue: StoryDialogueLine[];
+  failDialogue: StoryDialogueLine[];
+  radioLines: Record<StoryRadioTrigger, string>;
 }
 
 export interface StoryResultSummary {
+  chapterId: string;
   chapterNumber: number;
   chapterTitle: string;
   targetPosition: number;
   passed: boolean;
   bonusRsAwarded: number;
   nextChapterId: string | null;
+  unlockedCarId?: string;
+  unlockedCarName?: string;
+  beatGhost?: boolean;
 }

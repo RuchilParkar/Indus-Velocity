@@ -8,16 +8,19 @@ interface ShowroomSceneProps {
   carId: string;
   activeScreen: MenuScreen;
   graphicsQuality: GraphicsQuality;
+  helmetColor?: string;
 }
 
 export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
   carId,
   activeScreen,
   graphicsQuality,
+  helmetColor,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<MenuScreen>(activeScreen);
   const carIdRef = useRef<string>(carId);
+  const helmetColorRef = useRef<string | undefined>(helmetColor);
   const rebuildCarRef = useRef<((nextCarId: string) => void) | null>(null);
 
   useEffect(() => {
@@ -26,8 +29,9 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
 
   useEffect(() => {
     carIdRef.current = carId;
+    helmetColorRef.current = helmetColor;
     rebuildCarRef.current?.(carId);
-  }, [carId]);
+  }, [carId, helmetColor]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -151,16 +155,44 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     scene.add(grid);
 
     const turntableGroup = new THREE.Group();
-    const discGeo = new THREE.CylinderGeometry(3.15, 3.3, 0.08, 48);
+    const discTopY = 0.08;
+    const discGeo = new THREE.CylinderGeometry(3.15, 3.3, discTopY, 48);
     const discMat = new THREE.MeshStandardMaterial({
       color: darkDisc.clone(),
-      metalness: 0.45,
-      roughness: 0.35,
+      metalness: 0.22,
+      roughness: 0.62,
     });
     const disc = new THREE.Mesh(discGeo, discMat);
-    disc.position.y = 0.04;
+    disc.position.y = discTopY * 0.5;
     disc.receiveShadow = enableShadows;
     turntableGroup.add(disc);
+
+    // Soft Showroom Floor Contact Shadow Catcher under the car & tyres
+    const catcherCanvas = document.createElement('canvas');
+    catcherCanvas.width = 128;
+    catcherCanvas.height = 256;
+    const cCtx = catcherCanvas.getContext('2d');
+    if (cCtx) {
+      const grad = cCtx.createRadialGradient(64, 128, 12, 64, 128, 62);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
+      grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.24)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      cCtx.fillStyle = grad;
+      cCtx.fillRect(0, 0, 128, 256);
+    }
+    const catcherTex = new THREE.CanvasTexture(catcherCanvas);
+    const catcherMat = new THREE.MeshBasicMaterial({
+      map: catcherTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 6.0), catcherMat);
+    shadowCatcher.rotation.x = -Math.PI / 2;
+    shadowCatcher.position.set(0, discTopY + 0.001, -0.05);
+    turntableGroup.add(shadowCatcher);
 
     const redRingGeo = new THREE.RingGeometry(3.18, 3.25, 64);
     redRingGeo.rotateX(-Math.PI / 2);
@@ -205,8 +237,11 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         disposeObject(carRig.group);
       }
       const car = getCarById(id);
-      carRig = buildFormulaCar(car, enableShadows);
-      carRig.group.position.y = 0.08;
+      carRig = buildFormulaCar(car, {
+        castShadow: enableShadows,
+        helmetColorOverride: helmetColorRef.current,
+      });
+      carRig.group.position.y = discTopY + carRig.groundOffset;
       turntableGroup.add(carRig.group);
     };
     mountCar(carIdRef.current);
@@ -342,6 +377,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
       envRT?.dispose();
+      catcherTex.dispose();
       renderer.dispose();
       if (dom.parentNode === container) {
         container.removeChild(dom);

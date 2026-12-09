@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_UPGRADES, FORMULA_CARS, getCarById, getCarUpgradeCosts } from '../data/cars';
+import { DEFAULT_HELMET_CONFIG, HELMET_PRESETS, HELMET_STRIPE_STYLES } from '../data/characters';
 import { STORY_CHAPTERS, getStoryChapterById } from '../data/story';
 import { CIRCUIT_TRACKS } from '../data/tracks';
 import {
   CarUpgrades,
   Difficulty,
   GameSettings,
+  HelmetConfig,
   RaceCategory,
   RaceConfig,
   StoryResultSummary,
@@ -20,6 +22,7 @@ const RACE_CONFIG_STORAGE_KEY = 'indus_velocity_race_config_v1';
 const GARAGE_PROGRESS_KEY = 'indus_velocity_garage_v2';
 const DRIVER_PROFILE_KEY = 'indus_velocity_driver_v1';
 const STORY_PROGRESS_KEY = 'indus_velocity_story_v1';
+const HELMET_STORAGE_KEY = 'indus_velocity_helmet_v1';
 
 interface DriverProfile {
   name: string;
@@ -29,6 +32,7 @@ interface DriverProfile {
 interface StoryProgress {
   completedChapterIds: string[];
   bestFinishByChapter: Record<string, number>;
+  seenCutsceneKeys: string[];
 }
 
 const DEFAULT_DRIVER_PROFILE: DriverProfile = {
@@ -39,6 +43,7 @@ const DEFAULT_DRIVER_PROFILE: DriverProfile = {
 const DEFAULT_STORY_PROGRESS: StoryProgress = {
   completedChapterIds: [],
   bestFinishByChapter: {},
+  seenCutsceneKeys: [],
 };
 
 function detectIsTouchDevice(): boolean {
@@ -62,6 +67,8 @@ function getDefaultSettings(): GameSettings {
     touchControlOpacity: 45,
     touchLeftHanded: false,
     touchHaptics: true,
+    skipStoryDialogue: false,
+    showHadesGhost: true,
   };
 }
 
@@ -110,6 +117,8 @@ export function useGameConfig() {
       ...defaults,
       ...loaded,
       touchControlOpacity: Math.min(80, Math.max(25, Number(loaded.touchControlOpacity) || 45)),
+      skipStoryDialogue: Boolean(loaded.skipStoryDialogue),
+      showHadesGhost: loaded.showHadesGhost !== false,
     };
   });
 
@@ -175,11 +184,38 @@ export function useGameConfig() {
       !Array.isArray(loaded.bestFinishByChapter)
         ? loaded.bestFinishByChapter
         : {};
+    const seenCutscenes = Array.isArray(loaded.seenCutsceneKeys)
+      ? loaded.seenCutsceneKeys.filter((k): k is string => typeof k === 'string')
+      : [];
     return {
       completedChapterIds: completed,
       bestFinishByChapter: bestMap,
+      seenCutsceneKeys: seenCutscenes,
     };
   });
+
+  const [helmetConfig, setHelmetConfig] = useState<HelmetConfig>(() => {
+    const loaded = loadFromStorage(HELMET_STORAGE_KEY, DEFAULT_HELMET_CONFIG);
+    const validPreset = HELMET_PRESETS.some((p) => p.id === loaded.presetId)
+      ? loaded.presetId
+      : DEFAULT_HELMET_CONFIG.presetId;
+    const validStripe = HELMET_STRIPE_STYLES.some((s) => s.id === loaded.stripeStyle)
+      ? loaded.stripeStyle
+      : DEFAULT_HELMET_CONFIG.stripeStyle;
+    return { presetId: validPreset, stripeStyle: validStripe };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HELMET_STORAGE_KEY, JSON.stringify(helmetConfig));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [helmetConfig]);
+
+  const updateHelmetConfig = useCallback((patch: Partial<HelmetConfig>) => {
+    setHelmetConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   const garageProgressRef = useRef(garageProgress);
   useEffect(() => {
@@ -394,8 +430,34 @@ export function useGameConfig() {
     [storyProgress.completedChapterIds]
   );
 
+  const grantCarUnlock = useCallback((carId: string) => {
+    setGarageProgress((prev) => {
+      if (prev.unlockedCarIds.includes(carId)) return prev;
+      return {
+        ...prev,
+        unlockedCarIds: [...prev.unlockedCarIds, carId],
+      };
+    });
+  }, []);
+
+  const markCutsceneSeen = useCallback((key: string) => {
+    if (!key) return;
+    setStoryProgress((prev) => {
+      if (prev.seenCutsceneKeys.includes(key)) return prev;
+      return {
+        ...prev,
+        seenCutsceneKeys: [...prev.seenCutsceneKeys, key],
+      };
+    });
+  }, []);
+
+  const hasSeenCutscene = useCallback(
+    (key: string): boolean => storyProgress.seenCutsceneKeys.includes(key),
+    [storyProgress.seenCutsceneKeys]
+  );
+
   const recordStoryAttempt = useCallback(
-    (chapterId: string, finishPosition: number): StoryResultSummary | null => {
+    (chapterId: string, finishPosition: number, beatGhost = false): StoryResultSummary | null => {
       const chapter = getStoryChapterById(chapterId);
       if (!chapter) return null;
 
@@ -414,6 +476,7 @@ export function useGameConfig() {
             : prev.completedChapterIds;
 
         return {
+          ...prev,
           completedChapterIds: nextCompleted,
           bestFinishByChapter: {
             ...prev.bestFinishByChapter,
@@ -426,34 +489,51 @@ export function useGameConfig() {
         awardCredits(bonusRsAwarded);
       }
 
+      let unlockedCarId: string | undefined;
+      let unlockedCarName: string | undefined;
+      if (passed && chapter.unlocksCarId) {
+        grantCarUnlock(chapter.unlocksCarId);
+        unlockedCarId = chapter.unlocksCarId;
+        unlockedCarName = getCarById(chapter.unlocksCarId).name;
+      }
+
       const idx = STORY_CHAPTERS.findIndex((c) => c.id === chapterId);
       const nextChapter = idx >= 0 && idx + 1 < STORY_CHAPTERS.length ? STORY_CHAPTERS[idx + 1] : null;
 
       return {
+        chapterId: chapter.id,
         chapterNumber: chapter.chapterNumber,
         chapterTitle: chapter.title,
         targetPosition: chapter.targetPosition,
         passed,
         bonusRsAwarded,
         nextChapterId: nextChapter ? nextChapter.id : null,
+        unlockedCarId,
+        unlockedCarName,
+        beatGhost,
       };
     },
-    [awardCredits]
+    [awardCredits, grantCarUnlock]
   );
 
   return {
     settings,
+    helmetConfig,
     raceConfig,
     credits: garageProgress.credits,
     driverName: driverProfile.name,
     hasCompletedOnboarding: driverProfile.onboarded,
     storyProgress,
     setDriverName,
+    updateHelmetConfig,
     isStoryChapterUnlocked,
     isStoryChapterCompleted,
+    markCutsceneSeen,
+    hasSeenCutscene,
     recordStoryAttempt,
     isCarUnlocked,
     unlockCar,
+    grantCarUnlock,
     getCarUpgrades,
     purchaseUpgrade,
     refundCarUpgrades,

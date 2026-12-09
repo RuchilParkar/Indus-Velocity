@@ -1,12 +1,22 @@
 import * as THREE from 'three';
-import { FormulaCar } from '../types/game';
+import { CarLivery, FormulaCar } from '../types/game';
+
+export interface CarBuildOptions {
+  castShadow?: boolean;
+  ghost?: boolean;
+  ghostTrail?: boolean;
+  liveryOverride?: CarLivery;
+  helmetColorOverride?: string;
+}
 
 export interface FormulaCarRig {
   group: THREE.Group;
+  bodyPivot: THREE.Group;
   wheels: THREE.Group[];
   frontSteerPivots: THREE.Group[];
   wheelPivots: THREE.Group[];
   wheelRadii: number[];
+  groundOffset: number;
   rearLight: THREE.Mesh;
   exhaustGlowMats?: THREE.MeshStandardMaterial[];
   exhaustPlumeMeshes?: THREE.Mesh[];
@@ -112,9 +122,115 @@ function createTireGeometry(radius: number, width: number, isFront: boolean): TH
     new THREE.Vector2(radius * 0.78, hw),
     new THREE.Vector2(rimR, hw * 0.88),
   ];
-  const geo = new THREE.LatheGeometry(pts, 22);
+  const geo = new THREE.LatheGeometry(pts, 24);
   geo.rotateZ(Math.PI / 2);
   return geo;
+}
+
+/**
+ * Creates a grounded contact shadow plane with soft chassis occlusion and 4 per-tyre dark contact patches.
+ */
+function createCarContactShadow(
+  planeW: number,
+  planeL: number,
+  wheelPositions: Array<{ x: number; z: number; isFront: boolean }>,
+  underbodyAlpha = 0.78
+): THREE.Mesh {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Soft chassis underbody occlusion
+    const bodyGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, 8, w * 0.5, h * 0.5, w * 0.44);
+    bodyGrad.addColorStop(0, `rgba(0, 0, 0, ${underbodyAlpha})`);
+    bodyGrad.addColorStop(0.58, `rgba(0, 0, 0, ${(underbodyAlpha * 0.45).toFixed(2)})`);
+    bodyGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = bodyGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 4 localized tyre-to-ground ambient occlusion contact patches
+    const zOffset = -0.05;
+    wheelPositions.forEach((wp) => {
+      const cx = (wp.x / planeW + 0.5) * w;
+      const cy = ((wp.z - zOffset) / planeL + 0.5) * h;
+      const rx = wp.isFront ? 14 : 17;
+      const ry = 22;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      const tGrad = ctx.createRadialGradient(0, 0, 1.5, 0, 0, rx);
+      tGrad.addColorStop(0, 'rgba(0, 0, 0, 0.94)');
+      tGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.58)');
+      tGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = tGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(planeW, planeL),
+    new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    })
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(0, 0.002, -0.05);
+  return mesh;
+}
+
+/**
+ * Separates sprung chassis parts into `bodyPivot` (pivoted at ground y = 0) and
+ * measures + normalises all 4 wheel tyres so their lowest vertex sits strictly at local y = 0.
+ */
+function finalizeCarGroundContact(
+  group: THREE.Group,
+  contactShadow: THREE.Mesh,
+  wheelPivots: THREE.Group[],
+  tireMeshes: THREE.Mesh[]
+): { bodyPivot: THREE.Group; groundOffset: number } {
+  const bodyPivot = new THREE.Group();
+  const excluded = new Set<THREE.Object3D>([contactShadow, ...wheelPivots]);
+  const childrenSnapshot = [...group.children];
+  childrenSnapshot.forEach((child) => {
+    if (!excluded.has(child)) {
+      bodyPivot.add(child);
+    }
+  });
+  group.add(bodyPivot);
+
+  group.updateMatrixWorld(true);
+  const tireBox = new THREE.Box3();
+  const tireMinYs = tireMeshes.map((tm) => {
+    tireBox.setFromObject(tm);
+    return tireBox.min.y;
+  });
+  const minCarTireY = tireMinYs.length > 0 ? Math.min(...tireMinYs) : 0;
+
+  if (Math.abs(minCarTireY) > 1e-5) {
+    bodyPivot.position.y -= minCarTireY;
+  }
+  wheelPivots.forEach((pivot, i) => {
+    const dy = tireMinYs[i] ?? minCarTireY;
+    if (Math.abs(dy) > 1e-5) {
+      pivot.position.y -= dy;
+    }
+    pivot.userData.baseWheelY = pivot.position.y;
+  });
+  group.updateMatrixWorld(true);
+
+  return { bodyPivot, groundOffset: 0 };
 }
 
 /**
@@ -139,14 +255,24 @@ function createTubeLink(
  * Builds a sleek, sculpted 3D Formula 1 racing car with lofted monocoque,
  * coke-bottle sidepods, cambered multi-element wings, curved halo, and lathe tires.
  */
-export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarRig {
+export function buildFormulaCar(
+  car: FormulaCar,
+  castShadowOrOptions: boolean | CarBuildOptions = true
+): FormulaCarRig {
+  const opts: CarBuildOptions =
+    typeof castShadowOrOptions === 'boolean'
+      ? { castShadow: castShadowOrOptions }
+      : castShadowOrOptions;
+  const castShadow = opts.ghost ? false : opts.castShadow ?? true;
   if (car.design.isHadesPrototype) {
-    return buildHadesCar(car, castShadow);
+    return buildHadesCar(car, opts);
   }
   if (car.design.isHyperPrototype) {
-    return buildHyperPrototypeCar(car, castShadow);
+    return buildHyperPrototypeCar(car, opts);
   }
-  const { livery, design } = car;
+  const livery = opts.liveryOverride ?? car.livery;
+  const { design } = car;
+  const helmetColor = opts.helmetColorOverride ?? livery.helmet;
   const group = new THREE.Group();
 
   const carbonTex = createCarbonTexture();
@@ -209,7 +335,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   });
 
   const helmetMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(livery.helmet),
+    color: new THREE.Color(helmetColor),
     metalness: 0.45,
     roughness: 0.16,
     clearcoat: 1.0,
@@ -236,32 +362,13 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   };
 
   // --- SOFT GROUNDED CONTACT SHADOW ---
-  const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 64;
-  shadowCanvas.height = 128;
-  const sCtx = shadowCanvas.getContext('2d');
-  if (sCtx) {
-    const grad = sCtx.createRadialGradient(32, 64, 4, 32, 64, 32);
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0.74)');
-    grad.addColorStop(0.62, 'rgba(0, 0, 0, 0.36)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    sCtx.fillStyle = grad;
-    sCtx.fillRect(0, 0, 64, 128);
-  }
-  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
-  const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.6, 5.5),
-    new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.012, -0.05);
+  const wheelCoords = [
+    { x: -0.92, z: -1.62, isFront: true },
+    { x: 0.92, z: -1.62, isFront: true },
+    { x: -0.96, z: 1.48, isFront: false },
+    { x: 0.96, z: 1.48, isFront: false },
+  ];
+  const contactShadow = createCarContactShadow(2.8, 5.5, wheelCoords, 0.74);
   group.add(contactShadow);
 
   // --- SCULPTED GROUND-EFFECT FLOOR & VENTURI DIFFUSER ---
@@ -845,6 +952,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
   const frontSteerPivots: THREE.Group[] = [];
   const wheelPivots: THREE.Group[] = [];
   const wheelRadii: number[] = [];
+  const tireMeshes: THREE.Mesh[] = [];
   const tyreCompoundRingMats: THREE.MeshStandardMaterial[] = [];
   const tyreRingMat = new THREE.MeshStandardMaterial({
     color: 0xe10600,
@@ -881,6 +989,7 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     const wheelGroup = new THREE.Group();
     const tire = new THREE.Mesh(pos.isFront ? frontTireGeo : rearTireGeo, tireMat);
     enableShadows(tire);
+    tireMeshes.push(tire);
     wheelGroup.add(tire);
 
     if (design.wheelStyle === 'aero-disc') {
@@ -983,12 +1092,21 @@ export function buildFormulaCar(car: FormulaCar, castShadow = true): FormulaCarR
     wheelRadii.push(pos.isFront ? 0.355 : 0.37);
   });
 
+  const { bodyPivot, groundOffset } = finalizeCarGroundContact(
+    group,
+    contactShadow,
+    wheelPivots,
+    tireMeshes
+  );
+
   return {
     group,
+    bodyPivot,
     wheels,
     frontSteerPivots,
     wheelPivots,
     wheelRadii,
+    groundOffset,
     rearLight,
     tyreCompoundRingMats,
   };
@@ -1051,12 +1169,14 @@ function createTaperedCurveMesh(
  * with swept devil horns, twin nose tusks, angry crimson eyes, jagged spine, clawed cowls,
  * and dihedral bat-wing aero.
  */
-function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
+function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCarRig {
+  const castShadow = opts.castShadow ?? true;
+  const liveryOv = opts.liveryOverride;
   const group = new THREE.Group();
   const carbonTex = createCarbonTexture();
 
   const stealthBlackMat = new THREE.MeshPhysicalMaterial({
-    color: 0x050507,
+    color: liveryOv ? new THREE.Color(liveryOv.primary) : new THREE.Color(0x050507),
     metalness: 0.44,
     roughness: 0.38,
     clearcoat: 0.45,
@@ -1064,7 +1184,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   });
 
   const glossObsidianMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0c0d12,
+    color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x0c0d12),
     metalness: 0.56,
     roughness: 0.22,
     clearcoat: 0.92,
@@ -1126,31 +1246,13 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   };
 
   // Heavy Contact Shadow
-  const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 64;
-  shadowCanvas.height = 128;
-  const sCtx = shadowCanvas.getContext('2d');
-  if (sCtx) {
-    const grad = sCtx.createRadialGradient(32, 64, 4, 32, 64, 32);
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0.86)');
-    grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.48)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    sCtx.fillStyle = grad;
-    sCtx.fillRect(0, 0, 64, 128);
-  }
-  const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.0, 5.9),
-    new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(shadowCanvas),
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.012, -0.05);
+  const x99WheelCoords = [
+    { x: -0.98, z: -1.62, isFront: true },
+    { x: 0.98, z: -1.62, isFront: true },
+    { x: -1.02, z: 1.48, isFront: false },
+    { x: 1.02, z: 1.48, isFront: false },
+  ];
+  const contactShadow = createCarContactShadow(3.0, 5.9, x99WheelCoords, 0.84);
   group.add(contactShadow);
 
   // --- RAZOR-EDGED GROUND-EFFECT FLOOR & CRIMSON-TRIMMED REAR DIFFUSER ---
@@ -1534,6 +1636,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
   const wheels: THREE.Group[] = [];
   const frontSteerPivots: THREE.Group[] = [];
   const wheelPivots: THREE.Group[] = [];
+  const tireMeshes: THREE.Mesh[] = [];
 
   const frontTireGeo = createTireGeometry(0.365, 0.35, true);
   const rearTireGeo = createTireGeometry(0.385, 0.46, false);
@@ -1558,6 +1661,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     const wheelGroup = new THREE.Group();
     const tire = new THREE.Mesh(pos.isFront ? frontTireGeo : rearTireGeo, tireMat);
     enableShadows(tire);
+    tireMeshes.push(tire);
     wheelGroup.add(tire);
 
     const dish = new THREE.Mesh(
@@ -1595,8 +1699,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
         16,
         1,
         false,
-        -1.05,
-        2.3
+        -0.95,
+        1.98
       ),
       glossObsidianMat
     );
@@ -1628,12 +1732,21 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
     wheelPivots.push(pivot);
   });
 
+  const { bodyPivot, groundOffset } = finalizeCarGroundContact(
+    group,
+    contactShadow,
+    wheelPivots,
+    tireMeshes
+  );
+
   return {
     group,
+    bodyPivot,
     wheels,
     frontSteerPivots,
     wheelPivots,
     wheelRadii: [0.365, 0.365, 0.385, 0.385],
+    groundOffset,
     rearLight,
   };
 }
@@ -1644,13 +1757,16 @@ function buildHyperPrototypeCar(_car: FormulaCar, castShadow = true): FormulaCar
  * crown-like front wing endplates, twin-pronged bident rear wing endplates, glowing flame-orange
  * underbody skirt, throttle-reactive dark-fire exhaust glow, glowing wheel rims, and Pirelli tyre rings.
  */
-function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
+function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCarRig {
+  const castShadow = opts.ghost ? false : opts.castShadow ?? true;
+  const isGhost = Boolean(opts.ghost);
+  const liveryOv = opts.liveryOverride;
   const group = new THREE.Group();
   const carbonTex = createCarbonTexture();
 
-  // Obsidian-black chassis with subtle metallic clearcoat
+  // Obsidian-black chassis with subtle metallic clearcoat (or Nr teal-and-white override in Story mode)
   const obsidianMat = new THREE.MeshPhysicalMaterial({
-    color: 0x08090d,
+    color: liveryOv ? new THREE.Color(liveryOv.primary) : new THREE.Color(0x08090d),
     metalness: 0.62,
     roughness: 0.24,
     clearcoat: 0.82,
@@ -1658,7 +1774,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
   });
 
   const satinObsidianMat = new THREE.MeshPhysicalMaterial({
-    color: 0x11131a,
+    color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x11131a),
     metalness: 0.48,
     roughness: 0.34,
     clearcoat: 0.5,
@@ -1744,31 +1860,13 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
   };
 
   // Contact Shadow
-  const shadowCanvas = document.createElement('canvas');
-  shadowCanvas.width = 64;
-  shadowCanvas.height = 128;
-  const sCtx = shadowCanvas.getContext('2d');
-  if (sCtx) {
-    const grad = sCtx.createRadialGradient(32, 64, 4, 32, 64, 32);
-    grad.addColorStop(0, 'rgba(0, 0, 0, 0.86)');
-    grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.46)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    sCtx.fillStyle = grad;
-    sCtx.fillRect(0, 0, 64, 128);
-  }
-  const contactShadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.9, 5.8),
-    new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(shadowCanvas),
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.012, -0.05);
+  const hadesWheelCoords = [
+    { x: -0.96, z: -1.62, isFront: true },
+    { x: 0.96, z: -1.62, isFront: true },
+    { x: -1.0, z: 1.48, isFront: false },
+    { x: 1.0, z: 1.48, isFront: false },
+  ];
+  const contactShadow = createCarContactShadow(2.9, 5.8, hadesWheelCoords, 0.84);
   group.add(contactShadow);
 
   // --- GROUND-EFFECT FLOOR + GLOWING FLAME-ORANGE UNDERBODY STRIPS ---
@@ -1905,9 +2003,19 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
   cockpitWell.position.set(0, 0.56, -0.06);
   group.add(cockpitWell);
 
+  const helmetMat = new THREE.MeshPhysicalMaterial({
+    color: opts.helmetColorOverride
+      ? new THREE.Color(opts.helmetColorOverride)
+      : liveryOv
+        ? new THREE.Color(liveryOv.helmet)
+        : new THREE.Color(0x08090d),
+    metalness: 0.5,
+    roughness: 0.2,
+    clearcoat: 0.9,
+  });
   const helmet = new THREE.Mesh(
     new THREE.SphereGeometry(0.155, 16, 12),
-    obsidianMat
+    helmetMat
   );
   helmet.scale.set(0.95, 1.0, 1.12);
   helmet.position.set(0, 0.65, 0.02);
@@ -2268,6 +2376,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
   const wheels: THREE.Group[] = [];
   const frontSteerPivots: THREE.Group[] = [];
   const wheelPivots: THREE.Group[] = [];
+  const tireMeshes: THREE.Mesh[] = [];
 
   const frontTireGeo = createTireGeometry(0.36, 0.34, true);
   const rearTireGeo = createTireGeometry(0.38, 0.44, false);
@@ -2297,6 +2406,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
     const wheelGroup = new THREE.Group();
     const tire = new THREE.Mesh(pos.isFront ? frontTireGeo : rearTireGeo, tireMat);
     enableShadows(tire);
+    tireMeshes.push(tire);
     wheelGroup.add(tire);
 
     const barrel = new THREE.Mesh(
@@ -2337,7 +2447,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
     const archRadius = pos.isFront ? 0.425 : 0.445;
     const archWidth = pos.isFront ? 0.39 : 0.49;
     const arch = new THREE.Mesh(
-      new THREE.CylinderGeometry(archRadius, archRadius, archWidth, 16, 1, false, -0.95, 2.05),
+      new THREE.CylinderGeometry(archRadius, archRadius, archWidth, 16, 1, false, -0.95, 1.98),
       obsidianMat
     );
     arch.rotation.z = Math.PI / 2;
@@ -2353,7 +2463,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
         1,
         false,
         -0.95,
-        2.05
+        1.98
       ),
       emberOrangeMat
     );
@@ -2370,7 +2480,7 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
         1,
         false,
         -0.9,
-        1.95
+        1.9
       ),
       deepRedGlowMat
     );
@@ -2394,15 +2504,76 @@ function buildHadesCar(_car: FormulaCar, castShadow = true): FormulaCarRig {
     wheelPivots.push(pivot);
   });
 
+  const { bodyPivot, groundOffset } = finalizeCarGroundContact(
+    group,
+    contactShadow,
+    wheelPivots,
+    tireMeshes
+  );
+
+  if (isGhost) {
+    contactShadow.visible = false;
+    const ghostBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x161922,
+      emissive: new THREE.Color(0xff5a1f),
+      emissiveIntensity: 0.42,
+      metalness: 0.18,
+      roughness: 0.45,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+    });
+    const ghostEmberMat = new THREE.MeshBasicMaterial({
+      color: 0xff6a1a,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    const glowMatSet = new Set<THREE.Material>([
+      emberOrangeMat,
+      deepRedGlowMat,
+      rimGlowMat,
+      darkFireCoreMat,
+      darkFirePlumeMat,
+    ]);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj !== contactShadow) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+        const curMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        obj.material = glowMatSet.has(curMat) ? ghostEmberMat : ghostBodyMat;
+      }
+    });
+
+    if (opts.ghostTrail) {
+      const trailMat = new THREE.MeshBasicMaterial({
+        color: 0xff5a1f,
+        transparent: true,
+        opacity: 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      [-0.52, 0.52].forEach((tx) => {
+        const trailGeo = new THREE.PlaneGeometry(0.18, 2.2);
+        trailGeo.rotateX(-Math.PI / 2);
+        const trail = new THREE.Mesh(trailGeo, trailMat);
+        trail.position.set(tx, 0.72, 3.25);
+        bodyPivot.add(trail);
+      });
+    }
+  }
+
   return {
     group,
+    bodyPivot,
     wheels,
     frontSteerPivots,
     wheelPivots,
     wheelRadii: [0.36, 0.36, 0.38, 0.38],
+    groundOffset,
     rearLight,
-    exhaustGlowMats,
-    exhaustPlumeMeshes,
-    tyreCompoundRingMats: [tyreCompoundRingMat],
+    exhaustGlowMats: isGhost ? [] : exhaustGlowMats,
+    exhaustPlumeMeshes: isGhost ? [] : exhaustPlumeMeshes,
+    tyreCompoundRingMats: isGhost ? [] : [tyreCompoundRingMat],
   };
 }
