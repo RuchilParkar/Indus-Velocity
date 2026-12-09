@@ -54,59 +54,64 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
 
     const isHigh = graphicsQuality === 'High';
     const isLow = graphicsQuality === 'Low';
-    const isMobileScreen = width < 768 || navigator.maxTouchPoints > 0;
+    const isMobileScreen =
+      width < 768 || navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+    const enableShadows = !isLow && !isMobileScreen;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isLow ? 1 : isMobileScreen ? (isHigh ? 1.5 : 1.15) : isHigh ? 2 : 1.35;
+    const maxDpr = isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 2 : 1.35;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.96;
-    if (!isLow) {
+    if (enableShadows) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
 
     container.appendChild(renderer.domElement);
 
-    // Subtle Studio Sky Environment Map for realistic clearcoat reflections
-    const envCanvas = document.createElement('canvas');
-    envCanvas.width = 64;
-    envCanvas.height = 64;
-    const eCtx = envCanvas.getContext('2d');
-    if (eCtx) {
-      const grad = eCtx.createLinearGradient(0, 0, 0, 64);
-      grad.addColorStop(0, '#eef3fb');
-      grad.addColorStop(0.5, '#b8c3d4');
-      grad.addColorStop(1, '#2a2e38');
-      eCtx.fillStyle = grad;
-      eCtx.fillRect(0, 0, 64, 64);
+    // Subtle Studio Sky Environment Map (desktop; mobile uses HemisphereLight directly for speed)
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    if (!isMobileScreen) {
+      const envCanvas = document.createElement('canvas');
+      envCanvas.width = 64;
+      envCanvas.height = 64;
+      const eCtx = envCanvas.getContext('2d');
+      if (eCtx) {
+        const grad = eCtx.createLinearGradient(0, 0, 0, 64);
+        grad.addColorStop(0, '#eef3fb');
+        grad.addColorStop(0.5, '#b8c3d4');
+        grad.addColorStop(1, '#2a2e38');
+        eCtx.fillStyle = grad;
+        eCtx.fillRect(0, 0, 64, 64);
+      }
+      const studioEnvSource = new THREE.CanvasTexture(envCanvas);
+      studioEnvSource.colorSpace = THREE.SRGBColorSpace;
+      studioEnvSource.mapping = THREE.EquirectangularReflectionMapping;
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+      envRT = pmrem.fromEquirectangular(studioEnvSource);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.24;
+      pmrem.dispose();
+      studioEnvSource.dispose();
     }
-    const studioEnvSource = new THREE.CanvasTexture(envCanvas);
-    studioEnvSource.colorSpace = THREE.SRGBColorSpace;
-    studioEnvSource.mapping = THREE.EquirectangularReflectionMapping;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
-    const envRT = pmrem.fromEquirectangular(studioEnvSource);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.24;
-    pmrem.dispose();
-    studioEnvSource.dispose();
 
     // Studio Lighting Rig (reduced ambient, balanced hemisphere + warm key directional shadows)
     const ambient = new THREE.AmbientLight(0xffffff, 0.14);
     scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xf1f5fc, 0x1e222b, 0.32);
+    const hemi = new THREE.HemisphereLight(0xf1f5fc, 0x1e222b, isMobileScreen ? 0.55 : 0.32);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xfff5e8, 2.2);
     keyLight.position.set(6, 9, 5);
-    if (!isLow) {
+    if (enableShadows) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.width = isHigh ? 1024 : 512;
       keyLight.shadow.mapSize.height = isHigh ? 1024 : 512;
@@ -138,7 +143,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       metalness: 0.25,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.receiveShadow = !isLow;
+    floor.receiveShadow = enableShadows;
     scene.add(floor);
 
     const grid = new THREE.GridHelper(48, 36, 0x262b36, 0x14171f);
@@ -154,7 +159,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     });
     const disc = new THREE.Mesh(discGeo, discMat);
     disc.position.y = 0.04;
-    disc.receiveShadow = !isLow;
+    disc.receiveShadow = enableShadows;
     turntableGroup.add(disc);
 
     const redRingGeo = new THREE.RingGeometry(3.18, 3.25, 64);
@@ -200,7 +205,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         disposeObject(carRig.group);
       }
       const car = getCarById(id);
-      carRig = buildFormulaCar(car, !isLow);
+      carRig = buildFormulaCar(car, enableShadows);
       carRig.group.position.y = 0.08;
       turntableGroup.add(carRig.group);
     };
@@ -282,7 +287,11 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       grid.visible = studioMix < 0.5;
 
       ambient.intensity = THREE.MathUtils.lerp(0.14, 0.38, studioMix);
-      hemi.intensity = THREE.MathUtils.lerp(0.32, 0.72, studioMix);
+      hemi.intensity = THREE.MathUtils.lerp(
+        isMobileScreen ? 0.5 : 0.32,
+        isMobileScreen ? 0.95 : 0.72,
+        studioMix
+      );
       keyLight.intensity = THREE.MathUtils.lerp(2.1, 2.45, studioMix);
       rimLight.color.copy(redRimColor).lerp(whiteRimColor, studioMix);
       rimLight.intensity = THREE.MathUtils.lerp(14, 22, studioMix);
@@ -332,7 +341,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
-      envRT.dispose();
+      envRT?.dispose();
       renderer.dispose();
       if (dom.parentNode === container) {
         container.removeChild(dom);

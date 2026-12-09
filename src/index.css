@@ -51,13 +51,24 @@
 
   .race-hud,
   .race-hud *,
-  .touch-control {
+  .touch-control,
+  .race-canvas-root {
+    touch-action: none;
     -webkit-user-select: none;
     user-select: none;
   }
 
+  .race-hud-touch {
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
+  }
+
   .race-touch-bottom {
-    padding-bottom: max(2px, env(safe-area-inset-bottom));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    padding-left: max(12px, env(safe-area-inset-left));
   }
 
   .rotate-device-overlay {

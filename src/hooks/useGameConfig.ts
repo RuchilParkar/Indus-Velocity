@@ -41,15 +41,29 @@ const DEFAULT_STORY_PROGRESS: StoryProgress = {
   bestFinishByChapter: {},
 };
 
-const DEFAULT_SETTINGS: GameSettings = {
-  graphicsQuality: 'Medium',
-  soundVolume: 75,
-  musicVolume: 45,
-  cameraMode: 'Chase',
-  showMinimap: true,
-  showRacingLine: true,
-  touchControls: 'Auto',
-};
+function detectIsTouchDevice(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    ('ontouchstart' in window || navigator.maxTouchPoints > 0)
+  );
+}
+
+function getDefaultSettings(): GameSettings {
+  return {
+    graphicsQuality: detectIsTouchDevice() ? 'Low' : 'Medium',
+    soundVolume: 75,
+    musicVolume: 45,
+    cameraMode: 'Chase',
+    showMinimap: true,
+    showRacingLine: true,
+    touchControls: 'Auto',
+    touchSteeringMode: 'Buttons',
+    touchControlSize: 'M',
+    touchControlOpacity: 45,
+    touchLeftHanded: false,
+    touchHaptics: true,
+  };
+}
 
 const DEFAULT_RACE_CONFIG: RaceConfig = {
   carId: FORMULA_CARS[0].id,
@@ -89,9 +103,15 @@ function loadFromStorage<T extends object>(key: string, fallback: T): T {
 const VALID_DIFFICULTIES: Difficulty[] = ['Rookie', 'Pro', 'Ace', 'Extreme'];
 
 export function useGameConfig() {
-  const [settings, setSettings] = useState<GameSettings>(() =>
-    loadFromStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS)
-  );
+  const [settings, setSettings] = useState<GameSettings>(() => {
+    const defaults = getDefaultSettings();
+    const loaded = loadFromStorage(SETTINGS_STORAGE_KEY, defaults);
+    return {
+      ...defaults,
+      ...loaded,
+      touchControlOpacity: Math.min(80, Math.max(25, Number(loaded.touchControlOpacity) || 45)),
+    };
+  });
 
   const [garageProgress, setGarageProgress] = useState<GarageProgress>(() => {
     const loaded = loadFromStorage(GARAGE_PROGRESS_KEY, DEFAULT_GARAGE_PROGRESS);
@@ -345,7 +365,7 @@ export function useGameConfig() {
   }, []);
 
   const resetSettings = useCallback(() => {
-    setSettings(DEFAULT_SETTINGS);
+    setSettings(getDefaultSettings());
   }, []);
 
   const setDriverName = useCallback((rawName: string) => {

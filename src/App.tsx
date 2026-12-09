@@ -5,7 +5,7 @@ import { getTrackById } from './data/tracks';
 import { useGameConfig } from './hooks/useGameConfig';
 import { soundEngine } from './audio/soundEngine';
 import { useMenuGamepadNavigation } from './input/gamepad';
-import { CameraMode, MenuScreen, RaceConfig, StoryChapter } from './types/game';
+import { CameraMode, GraphicsQuality, MenuScreen, RaceConfig, StoryChapter } from './types/game';
 import { ShowroomScene } from './components/three/ShowroomScene';
 import { RaceScene } from './components/three/RaceScene';
 import { TopBar } from './components/menu/TopBar';
@@ -119,6 +119,13 @@ export function App() {
     [updateSettings]
   );
 
+  const handleUpdateQuality = useCallback(
+    (quality: GraphicsQuality) => {
+      updateSettings({ graphicsQuality: quality });
+    },
+    [updateSettings]
+  );
+
   const handleLaunchStoryChapter = (chapter: StoryChapter) => {
     setActiveStoryChapter(chapter);
     setIsRacing(true);
@@ -133,6 +140,7 @@ export function App() {
         driverName={driverName}
         storyChapter={activeStoryChapter}
         onUpdateCameraMode={handleUpdateCameraMode}
+        onAutoDowngradeQuality={handleUpdateQuality}
         onRaceComplete={awardCredits}
         onStoryComplete={recordStoryAttempt}
         onLaunchStoryChapter={(nextId) => {

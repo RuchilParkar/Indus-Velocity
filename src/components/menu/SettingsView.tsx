@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import { Camera, Check, Gamepad2, Keyboard, Monitor, Music, RotateCcw, Smartphone, User, Volume2 } from 'lucide-react';
-import { CameraMode, GameSettings, GraphicsQuality, TouchControlsMode } from '../../types/game';
+import { Camera, Check, Compass, Gamepad2, Keyboard, Monitor, Music, RotateCcw, Smartphone, User, Volume2 } from 'lucide-react';
+import {
+  CameraMode,
+  GameSettings,
+  GraphicsQuality,
+  TouchControlSize,
+  TouchControlsMode,
+  TouchSteeringMode,
+} from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { useConnectedGamepad } from '../../input/gamepad';
 
@@ -48,12 +55,12 @@ const GAMEPAD_CONTROLS = [
 ];
 
 const TOUCH_CONTROLS = [
-  { action: 'Throttle', keys: 'Hold GAS (Bottom Right)' },
-  { action: 'Brake and reverse', keys: 'Hold BRAKE (Bottom Right)' },
-  { action: 'Steer left / right', keys: 'Hold ◀ / ▶ (Bottom Left)' },
-  { action: 'DRS boost', keys: 'Hold DRS (Above Gas)' },
-  { action: 'Enter pit box (Real Race)', keys: 'Tap PIT NOW button' },
-  { action: 'Switch camera / Reset / Pause', keys: 'Top-Right HUD Icons' },
+  { action: 'Throttle', keys: 'Hold GAS pedal (Bottom Right)' },
+  { action: 'Brake and reverse', keys: 'Hold BRAKE pedal beside Gas' },
+  { action: 'Steer (Buttons / Slide / Tilt)', keys: 'Left thumb zone or device tilt' },
+  { action: 'DRS boost', keys: 'Hold round DRS above pedals' },
+  { action: 'Enter pit box (Real Race)', keys: 'Tap pulsing PIT button above DRS' },
+  { action: 'Reset car / Fullscreen', keys: 'Inside Pause menu (top-right)' },
   { action: 'Garage 3D orbit', keys: 'Swipe car showcase' },
 ];
 
@@ -62,6 +69,14 @@ const TOUCH_MODES: Array<{ id: TouchControlsMode; label: string }> = [
   { id: 'On', label: 'Always On' },
   { id: 'Off', label: 'Off' },
 ];
+
+const STEERING_MODES: Array<{ id: TouchSteeringMode; label: string }> = [
+  { id: 'Buttons', label: 'Buttons' },
+  { id: 'Slide', label: 'Slide' },
+  { id: 'Tilt', label: 'Tilt' },
+];
+
+const CONTROL_SIZES: TouchControlSize[] = ['S', 'M', 'L'];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   driverName,
@@ -270,32 +285,141 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </label>
             </div>
 
-            <div className="pt-3 border-t border-white/[0.06]">
-              <div className="text-xs font-medium text-[#A1A7B3] mb-2 flex items-center gap-2">
-                <Smartphone className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
-                <span>Mobile touch controls</span>
+            <div className="pt-3 border-t border-white/[0.06] space-y-4">
+              <div>
+                <div className="text-xs font-medium text-[#A1A7B3] mb-2 flex items-center gap-2">
+                  <Smartphone className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
+                  <span>Mobile touch controls</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {TOUCH_MODES.map((tm) => {
+                    const active = (settings.touchControls ?? 'Auto') === tm.id;
+                    return (
+                      <button
+                        key={tm.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onUpdateSettings({ touchControls: tm.id });
+                        }}
+                        className={`h-9 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                            : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                        }`}
+                      >
+                        {tm.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {TOUCH_MODES.map((tm) => {
-                  const active = (settings.touchControls ?? 'Auto') === tm.id;
-                  return (
-                    <button
-                      key={tm.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClick();
-                        onUpdateSettings({ touchControls: tm.id });
-                      }}
-                      className={`h-9 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
-                          : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
-                      }`}
-                    >
-                      {tm.label}
-                    </button>
-                  );
-                })}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs font-medium text-[#A1A7B3] mb-2">Steering mode</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {STEERING_MODES.map((sm) => {
+                      const active = (settings.touchSteeringMode ?? 'Buttons') === sm.id;
+                      return (
+                        <button
+                          key={sm.id}
+                          type="button"
+                          onClick={async () => {
+                            soundEngine.playClick();
+                            if (sm.id === 'Tilt') {
+                              try {
+                                const devOri = window.DeviceOrientationEvent as unknown as {
+                                  requestPermission?: () => Promise<'granted' | 'denied'>;
+                                };
+                                if (typeof devOri?.requestPermission === 'function') {
+                                  await devOri.requestPermission();
+                                }
+                              } catch {
+                                // Ignore if unsupported
+                              }
+                            }
+                            onUpdateSettings({ touchSteeringMode: sm.id });
+                          }}
+                          className={`h-8 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                            active
+                              ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                              : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                          }`}
+                        >
+                          {sm.id === 'Tilt' && <Compass className="w-3 h-3" strokeWidth={1.6} />}
+                          <span>{sm.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-medium text-[#A1A7B3] mb-2">Control size</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {CONTROL_SIZES.map((sz) => {
+                      const active = (settings.touchControlSize ?? 'M') === sz;
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ touchControlSize: sz });
+                          }}
+                          className={`h-8 rounded-md border text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                              : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                          }`}
+                        >
+                          {sz}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-2">
+                  <span className="text-[#A1A7B3]">Touch control opacity</span>
+                  <span className="font-mono-tech font-medium text-[#F4F5F7]">
+                    {settings.touchControlOpacity ?? 45}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={25}
+                  max={80}
+                  value={settings.touchControlOpacity ?? 45}
+                  onChange={(e) => onUpdateSettings({ touchControlOpacity: Number(e.target.value) })}
+                  className="racing-slider w-full"
+                  aria-label="Touch control opacity"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-6 pt-1">
+                <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.touchLeftHanded)}
+                    onChange={(e) => onUpdateSettings({ touchLeftHanded: e.target.checked })}
+                    className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                  />
+                  <span>Left-handed layout (mirror controls)</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.touchHaptics ?? true}
+                    onChange={(e) => onUpdateSettings({ touchHaptics: e.target.checked })}
+                    className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                  />
+                  <span>Touch haptics (brake &amp; DRS vibration)</span>
+                </label>
               </div>
             </div>
           </div>

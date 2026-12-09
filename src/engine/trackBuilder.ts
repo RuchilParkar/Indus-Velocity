@@ -95,8 +95,8 @@ interface AsphaltMaps {
   roughnessMap: THREE.CanvasTexture;
 }
 
-function createAsphaltMaps(anisotropy: number): AsphaltMaps {
-  const SIZE = 1024;
+function createAsphaltMaps(anisotropy: number, size = 1024): AsphaltMaps {
+  const SIZE = size;
   const MASK = SIZE - 1;
 
   const mapCanvas = document.createElement('canvas');
@@ -140,9 +140,9 @@ function createAsphaltMaps(anisotropy: number): AsphaltMaps {
       }
     }
 
-    // Stamp 155,000 tiny 1-3 px aggregate stones & bitumen micro-pores wrapped cleanly mod 1024
+    // Stamp tiny 1-3 px aggregate stones & bitumen micro-pores scaled proportionally to texture resolution
     const grainTint = new Float32Array(SIZE * SIZE);
-    const STONE_COUNT = 155000;
+    const STONE_COUNT = Math.round(155000 * ((SIZE * SIZE) / (1024 * 1024)));
     for (let i = 0; i < STONE_COUNT; i++) {
       const sx = (hash2i(i, i * 3, 0x7fffffff, 73) * SIZE) | 0;
       const sy = (hash2i(i * 5, i, 0x7fffffff, 139) * SIZE) | 0;
@@ -174,7 +174,7 @@ function createAsphaltMaps(anisotropy: number): AsphaltMaps {
     const mData = mapImg.data;
     const nData = normImg.data;
     const rData = roughImg.data;
-    const normalSlopeStrength = 2.6;
+    const normalSlopeStrength = SIZE <= 512 ? 1.9 : 2.6;
 
     for (let y = 0; y < SIZE; y++) {
       const yPrev = (y - 1) & MASK;
@@ -846,15 +846,23 @@ function createBarrierWallGeometry(
   return geo;
 }
 
+export interface TrackBuildOptions {
+  isMobile?: boolean;
+}
+
 export function buildCircuitTrack(
   track: CircuitTrack,
   showRacingLine: boolean,
   maxAnisotropy = 16,
   timeOfDay: TimeOfDay = 'Evening',
-  showPitBox = false
+  showPitBox = false,
+  options?: TrackBuildOptions
 ): BuiltTrack {
   const group = new THREE.Group();
-  const anisotropy = Math.min(16, Math.max(8, maxAnisotropy));
+  const isMobile = Boolean(options?.isMobile);
+  const anisotropy = isMobile
+    ? Math.min(Math.max(1, maxAnisotropy), 4)
+    : Math.min(16, Math.max(8, maxAnisotropy));
 
   // Scale raw 2D closed centripetal Catmull-Rom spline strictly to real-world length (lengthKm * 1000 m)
   const rawPts = track.waypoints.map((wp) => new THREE.Vector3(wp.x, 0, wp.z));
@@ -1195,8 +1203,8 @@ export function buildCircuitTrack(
   rightRunoffMesh.receiveShadow = true;
   group.add(leftRunoffMesh, rightRunoffMesh);
 
-  // Layer 1: Matte Worn Asphalt Road Surface (1024x1024 stone grain + 50m macro wear, racing line & marbles)
-  const asphaltMaps = createAsphaltMaps(anisotropy);
+  // Layer 1: Matte Worn Asphalt Road Surface (1024x1024 desktop / 512x512 mobile + 50m macro wear)
+  const asphaltMaps = createAsphaltMaps(anisotropy, isMobile ? 512 : 1024);
   const asphaltMacroTex = createAsphaltMacroTexture(anisotropy);
   const asphaltRepeatV = Math.max(1, Math.round(totalLength / 4.0));
   const asphaltRepeatU = track.trackWidth / 4.0;
@@ -1445,8 +1453,10 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     group.add(slotGroup);
   }
 
-  // Trackside Floodlight Towers (outside the safety barrier)
-  const poleCount = Math.max(48, Math.round(totalLength / 68));
+  // Trackside Floodlight Towers (outside the safety barrier, lighter density on mobile)
+  const poleCount = isMobile
+    ? Math.max(24, Math.round(totalLength / 135))
+    : Math.max(48, Math.round(totalLength / 68));
   const poleGeo = new THREE.BoxGeometry(0.36, 7.2, 0.36);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.7 });
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, poleCount * 2);
@@ -1669,8 +1679,8 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
       tier.position.set(stepDir * (t * 2.0), h / 2, 0);
       stand.add(tier);
 
-      // Dense seated spectators along each rising tier facing the track
-      const stepZ = 1.35;
+      // Dense seated spectators along each rising tier facing the track (lighter on mobile)
+      const stepZ = isMobile ? 2.6 : 1.35;
       for (let z = -length / 2 + 1.2; z <= length / 2 - 1.2; z += stepZ) {
         if (Math.abs(z % 16) < 0.9) continue;
         const localX = stepDir * (t * 2.0) + (Math.random() - 0.5) * 0.3;
@@ -1705,7 +1715,9 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   addGrandstand(straightCenter, straightTan, -1, 68, 4, true);
 
   // Full Start-to-End Continuous Perimeter Bleacher Stands & Crowds all around the circuit
-  const bleacherStep = Math.max(12, Math.round((105 / totalLength) * sampleCount));
+  const bleacherStep = isMobile
+    ? Math.max(18, Math.round((210 / totalLength) * sampleCount))
+    : Math.max(12, Math.round((105 / totalLength) * sampleCount));
   const majorCornerStep = bleacherStep * 3;
   for (let sIdx = bleacherStep; sIdx < sampleCount - Math.floor(bleacherStep * 0.7); sIdx += bleacherStep) {
     const p = samples[sIdx];
@@ -2011,10 +2023,12 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   }
 
   // Biome-Specific Realistic Scenery (Trees with clearance check, Mountains, Desert Buttes, Skyline)
+  const sceneryMult = isMobile ? 0.5 : 1;
   const addTreeRing = (count: number, minRadius: number, foliageColor: number) => {
+    const targetCount = Math.max(12, Math.round(count * sceneryMult));
     const validPositions: Array<{ x: number; z: number; s: number; rot: number }> = [];
-    for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2;
+    for (let i = 0; i < targetCount; i++) {
+      const angle = (i / targetCount) * Math.PI * 2;
       const r = minRadius + (i % 5) * 95;
       const x = Math.cos(angle) * r + trackCenterX;
       const z = Math.sin(angle) * r + trackCenterZ;
@@ -2056,7 +2070,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   };
 
   if (track.biome === 'alpine') {
-    const peakCount = 28;
+    const peakCount = isMobile ? 14 : 28;
     const peakGeo = new THREE.ConeGeometry(210, 320, 6);
     const peakMat = new THREE.MeshStandardMaterial({ color: 0x26313f, roughness: 0.9, flatShading: true });
     const peaks = new THREE.InstancedMesh(peakGeo, peakMat, peakCount);
@@ -2078,7 +2092,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     group.add(peaks);
     addTreeRing(96, maxRadius + 120, 0x25422c);
   } else if (track.biome === 'night-marina') {
-    const towerCount = 30;
+    const towerCount = isMobile ? 16 : 30;
     const towerGeo = new THREE.BoxGeometry(52, 190, 52);
     const towerMat = new THREE.MeshStandardMaterial({
       color: 0x182032,
@@ -2104,7 +2118,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     towers.instanceMatrix.needsUpdate = true;
     group.add(towers);
   } else if (track.biome === 'desert') {
-    const butteCount = 24;
+    const butteCount = isMobile ? 12 : 24;
     const butteGeo = new THREE.CylinderGeometry(72, 135, 110, 7);
     const butteMat = new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95, flatShading: true });
     const buttes = new THREE.InstancedMesh(butteGeo, butteMat, butteCount);

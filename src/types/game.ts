@@ -22,6 +22,10 @@ export type CameraMode = 'Chase' | 'Cockpit' | 'TV Pod' | 'Far Chase';
 
 export type TouchControlsMode = 'Auto' | 'On' | 'Off';
 
+export type TouchSteeringMode = 'Buttons' | 'Slide' | 'Tilt';
+
+export type TouchControlSize = 'S' | 'M' | 'L';
+
 export interface CarSpecs {
   topSpeed: number; // 0-100 rating
   acceleration: number; // 0-100 rating
@@ -130,6 +134,11 @@ export interface GameSettings {
   showMinimap: boolean;
   showRacingLine: boolean;
   touchControls: TouchControlsMode;
+  touchSteeringMode: TouchSteeringMode;
+  touchControlSize: TouchControlSize;
+  touchControlOpacity: number; // 25 - 80 (%)
+  touchLeftHanded: boolean;
+  touchHaptics: boolean;
 }
 
 export interface RaceConfig {

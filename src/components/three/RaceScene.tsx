@@ -15,6 +15,7 @@ import {
   CarUpgrades,
   EngineSoundProfile,
   GameSettings,
+  GraphicsQuality,
   RaceConfig,
   RaceResultEntry,
   StoryChapter,
@@ -31,6 +32,7 @@ interface RaceSceneProps {
   driverName: string;
   storyChapter?: StoryChapter | null;
   onUpdateCameraMode: (mode: CameraMode) => void;
+  onAutoDowngradeQuality?: (quality: GraphicsQuality) => void;
   onRaceComplete: (creditsEarned: number) => void;
   onStoryComplete?: (chapterId: string, finishPosition: number) => StoryResultSummary | null;
   onLaunchStoryChapter?: (chapterId: string) => void;
@@ -90,6 +92,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   driverName,
   storyChapter = null,
   onUpdateCameraMode,
+  onAutoDowngradeQuality,
   onRaceComplete,
   onStoryComplete,
   onLaunchStoryChapter,
@@ -108,6 +111,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const storyChapterRef = useRef(storyChapter);
   const onStoryCompleteRef = useRef(onStoryComplete);
   const onUpdateCameraModeRef = useRef(onUpdateCameraMode);
+  const onAutoDowngradeQualityRef = useRef(onAutoDowngradeQuality);
   const onRaceCompleteRef = useRef(onRaceComplete);
 
   useEffect(() => {
@@ -127,6 +131,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   }, [onUpdateCameraMode]);
 
   useEffect(() => {
+    onAutoDowngradeQualityRef.current = onAutoDowngradeQuality;
+  }, [onAutoDowngradeQuality]);
+
+  useEffect(() => {
     onRaceCompleteRef.current = onRaceComplete;
   }, [onRaceComplete]);
 
@@ -142,6 +150,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     totalRacers: 1 + raceConfig.aiCount,
     currentLapMs: 0,
     bestLapMs: null,
+    gapAheadMs: null,
+    drsAvailable: false,
     drsActive: false,
     cameraMode: settings.cameraMode,
     minimapPoints: [],
@@ -167,6 +177,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     brake: false,
     steerLeft: false,
     steerRight: false,
+    steerAnalog: 0,
     drs: false,
   });
   const quickPitTriggerRef = useRef<(() => void) | null>(null);
@@ -218,19 +229,22 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     const isLow = settingsRef.current.graphicsQuality === 'Low';
     const isHigh = settingsRef.current.graphicsQuality === 'High';
-    const isMobileScreen = width < 768 || navigator.maxTouchPoints > 0;
+    const isMobileScreen =
+      width < 768 ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) ||
+      (typeof window !== 'undefined' && 'ontouchstart' in window);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isLow ? 1 : isMobileScreen ? (isHigh ? 1.5 : 1.15) : isHigh ? 1.85 : 1.3;
+    const maxDpr = isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 1.85 : 1.3;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = timeOfDay === 'Evening' ? 0.96 : 0.94;
-    if (!isLow) {
+    if (!isLow && !isMobileScreen) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
@@ -245,10 +259,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           ? 0xd4e6fa
           : 0xe8f3ff;
     const hemiGround = timeOfDay === 'Evening' ? 0x1e1b1a : 0x242322;
+    const baseHemiIntensity = timeOfDay === 'Evening' ? 0.36 : timeOfDay === 'Morning' ? 0.42 : 0.45;
     const hemi = new THREE.HemisphereLight(
       hemiSky,
       hemiGround,
-      timeOfDay === 'Evening' ? 0.36 : timeOfDay === 'Morning' ? 0.42 : 0.45
+      isMobileScreen ? baseHemiIntensity + 0.2 : baseHemiIntensity
     );
     scene.add(hemi);
 
@@ -269,7 +284,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     } else {
       sun.position.set(130, 175, 95);
     }
-    if (!isLow) {
+    if (!isLow && !isMobileScreen) {
       sun.castShadow = true;
       const shadowSize = isHigh ? 1024 : 512;
       sun.shadow.mapSize.width = shadowSize;
@@ -288,24 +303,28 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     scene.add(sun);
     scene.add(sun.target);
 
-    // Build Circuit (show 3D Pit Box in Real Race mode)
+    // Build Circuit (mobile gets 512x512 asphalt maps, anisotropy <= 4, reduced scenery density)
     const isRealRace = raceConfig.raceCategory === 'Real Race';
     const builtTrack = buildCircuitTrack(
       trackData,
       settingsRef.current.showRacingLine,
       renderer.capabilities.getMaxAnisotropy(),
       timeOfDay,
-      isRealRace
+      isRealRace,
+      { isMobile: isMobileScreen }
     );
     scene.add(builtTrack.group);
 
-    // Low-intensity sky environment map for realistic subtle surface & car clearcoat reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    pmremGenerator.compileEquirectangularShader();
-    const envRT = pmremGenerator.fromEquirectangular(builtTrack.skyTexture);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.22;
-    pmremGenerator.dispose();
+    // Low-intensity sky environment map on desktop (skipped on mobile for GPU performance)
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    if (!isMobileScreen) {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      pmremGenerator.compileEquirectangularShader();
+      envRT = pmremGenerator.fromEquirectangular(builtTrack.skyTexture);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.22;
+      pmremGenerator.dispose();
+    }
 
     // Precompute normalized minimap points
     const xs = builtTrack.samples.map((p) => p.x);
@@ -357,7 +376,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       gridIndex: number,
       aiFactor: number
     ) => {
-      const rig = buildFormulaCar(carDef, !isLow);
+      const rig = buildFormulaCar(carDef, !isLow && !isMobileScreen);
       scene.add(rig.group);
 
       // Place grid behind start line with consistent 8m physical spacing matching painted slots
@@ -587,6 +606,22 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     };
     window.addEventListener('resize', onResize);
 
+    // Pause race cleanly on visibilitychange (tab switch) or orientationchange (mobile flip)
+    const onVisibilityChange = () => {
+      if (document.hidden && !resultsReported) {
+        setIsPaused(true);
+      }
+    };
+    const onOrientationPause = () => {
+      if (!resultsReported) {
+        setIsPaused(true);
+      }
+      onResize();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('orientationchange', onOrientationPause);
+    window.screen?.orientation?.addEventListener?.('change', onOrientationPause);
+
     quickPitTriggerRef.current = () => {
       if (!isRealRace || pausedRef.current || isPitting) return;
       const { station, sampleDelta } = findNearestPitStation();
@@ -709,6 +744,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const renderPos = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3();
+
+    // Rolling FPS Watchdog: lowers quality if average FPS stays below 40 for 3+ consecutive seconds
+    let activeWatchdogQuality: GraphicsQuality = settingsRef.current.graphicsQuality;
+    let fpsFrames = 0;
+    let fpsWindowSec = 0;
+    let lowFpsStreakSec = 0;
 
     const updateStartLights = (litCount: number) => {
       builtTrack.startLights.forEach((bulb, idx) => {
@@ -1037,6 +1078,31 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         !raceStarted && countdownElapsed === 0 ? Math.min(0.016, rawDt) : Math.min(0.05, rawDt);
       lastFrame = now;
 
+      if (raceStarted && rawDt > 0 && rawDt < 0.25 && activeWatchdogQuality !== 'Low') {
+        fpsFrames += 1;
+        fpsWindowSec += rawDt;
+        if (fpsWindowSec >= 1.0) {
+          const avgFps = fpsFrames / fpsWindowSec;
+          if (avgFps < 40) {
+            lowFpsStreakSec += 1;
+            if (lowFpsStreakSec >= 3) {
+              const nextQuality: GraphicsQuality =
+                activeWatchdogQuality === 'High' ? 'Medium' : 'Low';
+              activeWatchdogQuality = nextQuality;
+              lowFpsStreakSec = 0;
+              renderer.setPixelRatio(1);
+              renderer.shadowMap.enabled = false;
+              sun.castShadow = false;
+              onAutoDowngradeQualityRef.current?.(nextQuality);
+            }
+          } else {
+            lowFpsStreakSec = 0;
+          }
+          fpsFrames = 0;
+          fpsWindowSec = 0;
+        }
+      }
+
       // Countdown Sequence
       if (!raceStarted) {
         countdownElapsed += frameDt;
@@ -1104,7 +1170,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           ? 1
           : 0;
 
-      const steerInput = THREE.MathUtils.clamp(kbSteer + pad.steer, -1, 1);
+      const steerInput = THREE.MathUtils.clamp(
+        kbSteer + pad.steer + touch.steerAnalog,
+        -1,
+        1
+      );
 
       // Throttle-reactive dark-fire exhaust glow & plume flare (works on grid rev & full race)
       const exhaustDrive = THREE.MathUtils.clamp(
@@ -1406,11 +1476,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           if (b.finished) return 1;
           return getRaceProgress(b) - getRaceProgress(a);
         });
-        const playerPos = ranked.findIndex((r) => r.isPlayer) + 1;
+        const playerRankIdx = ranked.findIndex((r) => r.isPlayer);
+        const playerPos = playerRankIdx + 1;
         if (raceStarted && playerPos < prevPlayerPosRank) {
           crowdBoostTimer = 2.0; // Crowd cheers on overtake!
         }
         prevPlayerPosRank = playerPos;
+
+        let gapAheadMs: number | null = null;
+        if (raceStarted && playerRankIdx > 0) {
+          const ahead = ranked[playerRankIdx - 1];
+          const progressGap = Math.max(0, getRaceProgress(ahead) - getRaceProgress(playerState));
+          const distMeters = (progressGap / totalSamples) * builtTrack.totalLength;
+          const refSpeed = Math.max(22, Math.abs(playerState.speed), Math.abs(ahead.speed));
+          gapAheadMs = Math.round((distMeters / refSpeed) * 1000);
+        }
 
         const nearestPitInfo = isRealRace ? findNearestPitStation() : null;
         const nearAnyPit =
@@ -1431,6 +1511,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           totalRacers,
           currentLapMs: raceStarted ? simTimeMs - playerState.lapStartMs : 0,
           bestLapMs: playerState.bestLapMs,
+          gapAheadMs,
+          drsAvailable: raceStarted && !playerState.finished && playerState.speed > 25,
           drsActive: drsBoost > 0,
           cameraMode: cameraModeRef.current,
           minimapPoints,
@@ -1468,8 +1550,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('orientationchange', onOrientationPause);
+      window.screen?.orientation?.removeEventListener?.('change', onOrientationPause);
       builtTrack.dispose();
-      envRT.dispose();
+      envRT?.dispose();
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();
@@ -1499,12 +1584,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   };
 
   return (
-    <div className="relative w-full h-full bg-[#090A0C] overflow-hidden select-none">
-      <div ref={containerRef} className="w-full h-full" />
+    <div className="race-canvas-root relative w-full h-full bg-[#090A0C] overflow-hidden select-none">
+      <div ref={containerRef} className="race-canvas-root w-full h-full" />
       <RaceHUD
         telemetry={telemetry}
         showMinimap={settings.showMinimap}
         showTouchControls={showTouchControls}
+        touchSteeringMode={settings.touchSteeringMode ?? 'Buttons'}
+        touchControlSize={settings.touchControlSize ?? 'M'}
+        touchControlOpacity={settings.touchControlOpacity ?? 45}
+        touchLeftHanded={Boolean(settings.touchLeftHanded)}
+        touchHaptics={settings.touchHaptics ?? true}
         touchStateRef={touchStateRef}
         countdownLights={countdownLights}
         goBanner={goBanner}

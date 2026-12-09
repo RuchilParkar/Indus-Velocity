@@ -1,10 +1,34 @@
-import React from 'react';
-import { ArrowLeft, ArrowRight, Camera, CheckCircle2, Flag, Fuel, Pause, Play, RotateCcw, Trophy, Wrench, XCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  Flag,
+  Fuel,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  Trophy,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
 import { TYRE_COMPOUNDS } from '../../data/cars';
-import { CameraMode, RaceResultEntry, StoryResultSummary, TyreCompound } from '../../types/game';
+import {
+  CameraMode,
+  RaceResultEntry,
+  StoryResultSummary,
+  TouchControlSize,
+  TouchSteeringMode,
+  TyreCompound,
+} from '../../types/game';
 import { formatRaceTime } from '../../utils/formatTime';
 import { useConnectedGamepad } from '../../input/gamepad';
 import { MobileControls, TouchDriveState } from './MobileControls';
+
+const TOUCH_TUTORIAL_KEY = 'indus_velocity_touch_tutorial_v1';
 
 export interface RaceTelemetry {
   speedKmh: number;
@@ -16,6 +40,8 @@ export interface RaceTelemetry {
   totalRacers: number;
   currentLapMs: number;
   bestLapMs: number | null;
+  gapAheadMs: number | null;
+  drsAvailable: boolean;
   drsActive: boolean;
   cameraMode: CameraMode;
   minimapPoints: Array<{ x: number; y: number }>;
@@ -36,6 +62,11 @@ interface RaceHUDProps {
   telemetry: RaceTelemetry;
   showMinimap: boolean;
   showTouchControls: boolean;
+  touchSteeringMode: TouchSteeringMode;
+  touchControlSize: TouchControlSize;
+  touchControlOpacity: number;
+  touchLeftHanded: boolean;
+  touchHaptics: boolean;
   touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
   goBanner: boolean;
@@ -61,6 +92,11 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   telemetry,
   showMinimap,
   showTouchControls,
+  touchSteeringMode,
+  touchControlSize,
+  touchControlOpacity,
+  touchLeftHanded,
+  touchHaptics,
   touchStateRef,
   countdownLights,
   goBanner,
@@ -82,6 +118,60 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onCycleCamera,
 }) => {
   const gamepad = useConnectedGamepad();
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  );
+  const [showTutorialHint, setShowTutorialHint] = useState<boolean>(() => {
+    if (!showTouchControls) return false;
+    try {
+      return localStorage.getItem(TOUCH_TUTORIAL_KEY) !== 'seen';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (!showTouchControls || !showTutorialHint) return;
+    const timer = window.setTimeout(() => {
+      setShowTutorialHint(false);
+      try {
+        localStorage.setItem(TOUCH_TUTORIAL_KEY, 'seen');
+      } catch {
+        // Ignore storage errors
+      }
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [showTouchControls, showTutorialHint]);
+
+  const dismissTutorial = () => {
+    setShowTutorialHint(false);
+    try {
+      localStorage.setItem(TOUCH_TUTORIAL_KEY, 'seen');
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen?.();
+      }
+    } catch {
+      // Ignore unsupported fullscreen environments
+    }
+  };
+
   const rpmSegments = 14;
   const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
   const lowFuel = telemetry.isRealRace && telemetry.fuelPct <= 25;
@@ -90,429 +180,658 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   const showPitNotice =
     telemetry.isRealRace && !telemetry.isPitting && (lowFuel || wornTyres || telemetry.canQuickPit);
 
+  // SVG tyre wear ring circumference (r = 9 -> 56.55)
+  const tyreRingRadius = 9;
+  const tyreRingCirc = 2 * Math.PI * tyreRingRadius;
+  const tyreRingDash = tyreRingCirc * (1 - telemetry.tyrePct / 100);
+
+  // SVG speedometer semi-circle RPM arc (r = 40, arc length = pi * 40 ≈ 125.66)
+  const rpmArcLen = Math.PI * 40;
+  const rpmArcOffset = rpmArcLen * (1 - Math.min(1, Math.max(0, telemetry.rpmRatio)));
+  const rpmStrokeColor =
+    telemetry.rpmRatio > 0.85 ? '#E10600' : telemetry.rpmRatio > 0.6 ? '#FACC15' : '#F4F5F7';
+
   return (
-    <div className="race-hud pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2 sm:p-4 md:p-6">
+    <div
+      className={`race-hud pointer-events-none fixed inset-0 z-20 flex flex-col justify-between ${
+        showTouchControls ? 'race-hud-touch' : 'p-2 sm:p-4 md:p-6'
+      }`}
+    >
       <div className="rotate-device-overlay" role="status" aria-live="polite">
         <div className="rotate-device-phone" aria-hidden="true">↻</div>
         <strong>Rotate your device</strong>
         <span>Landscape view gives you the best racing experience.</span>
       </div>
 
-      {/* Top Row: Left Telemetry | Top-Center Pit Messages | Right Controls */}
-      <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Position, Lap, Timing, Fuel & Tyres */}
-        <div className="flex items-start gap-1.5 sm:gap-2.5 flex-wrap">
-          <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-l-2 border-l-[#E10600]">
-            <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Position</div>
-            <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
-              P{telemetry.position}
-              <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalRacers}</span>
-            </div>
-          </div>
-
-          <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2">
-            <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Lap</div>
-            <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
-              {telemetry.lap}
-              <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalLaps}</span>
-            </div>
-          </div>
-
-          <div className="paddock-panel hidden sm:block px-3.5 py-2">
-            <div className="text-[11px] text-[#8E95A3]">Lap time</div>
-            <div className="font-mono-tech text-sm font-medium text-[#F4F5F7] leading-tight">
-              {formatRaceTime(telemetry.currentLapMs)}
-            </div>
-            <div className="font-mono-tech text-[11px] text-[#6E7685]">
-              Best {formatRaceTime(telemetry.bestLapMs)}
-            </div>
-          </div>
-
-          {telemetry.isRealRace && (
-            <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-[132px] sm:min-w-[180px]">
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <span className="text-[#8E95A3] flex items-center gap-1">
-                  <Fuel className="w-3 h-3" strokeWidth={1.5} />
-                  Fuel
+      {showTouchControls ? (
+        <>
+          {/* MOBILE LANDSCAPE TOP BAR (Slim 3-zone layout) */}
+          <div className="relative flex items-start justify-between gap-2 w-full shrink-0 z-20">
+            {/* Top-Left: Compact Position/Lap pill + slim Fuel/Tyre pill underneath */}
+            <div className="flex flex-col items-start gap-1.5 shrink-0">
+              <div
+                data-testid="mobile-hud-pos-lap"
+                className="bg-[#101218]/60 backdrop-blur-md border border-white/10 border-l-2 border-l-[#E10600] rounded-lg px-2.5 py-1 flex items-center gap-2 text-xs font-mono-tech font-semibold text-[#F4F5F7]"
+              >
+                <span>
+                  P{telemetry.position}
+                  <span className="text-[10px] text-[#8E95A3]">/{telemetry.totalRacers}</span>
                 </span>
-                <span
-                  className={`font-mono-tech font-medium ${
-                    lowFuel ? 'text-[#E10600]' : 'text-[#F4F5F7]'
-                  }`}
-                >
-                  {telemetry.fuelPct}%
+                <span className="text-white/20">·</span>
+                <span>
+                  L{telemetry.lap}
+                  <span className="text-[10px] text-[#8E95A3]">/{telemetry.totalLaps}</span>
                 </span>
               </div>
-              <div className="h-1 rounded-sm bg-[#232732] overflow-hidden mb-2">
+
+              {telemetry.isRealRace && (
                 <div
-                  className={`h-full ${lowFuel ? 'bg-[#E10600]' : 'bg-[#F4F5F7]'}`}
-                  style={{ width: `${telemetry.fuelPct}%` }}
-                />
-              </div>
+                  data-testid="mobile-hud-fuel-tyre"
+                  className="bg-[#101218]/60 backdrop-blur-md border border-white/10 rounded-lg px-2 py-1 flex items-center gap-2"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Fuel
+                      className={`w-3 h-3 ${lowFuel ? 'text-[#E10600]' : 'text-[#8E95A3]'}`}
+                      strokeWidth={1.8}
+                    />
+                    <div className="w-10 h-1.5 rounded-full bg-[#232732] overflow-hidden">
+                      <div
+                        className={`h-full ${lowFuel ? 'bg-[#E10600]' : 'bg-[#F4F5F7]'}`}
+                        style={{ width: `${telemetry.fuelPct}%` }}
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <span className="text-[#8E95A3] flex items-center gap-1.5">
-                  <span
-                    className="w-3.5 h-3.5 rounded-full text-[9px] font-mono-tech font-semibold text-[#0A0B0E] inline-flex items-center justify-center"
-                    style={{ backgroundColor: compoundInfo.color }}
-                  >
-                    {compoundInfo.short}
+                  <div className="relative w-6 h-6 flex items-center justify-center shrink-0">
+                    <svg viewBox="0 0 24 24" className="w-6 h-6 -rotate-90">
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r={tyreRingRadius}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.12)"
+                        strokeWidth="2.4"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r={tyreRingRadius}
+                        fill="none"
+                        stroke={wornTyres ? '#E10600' : compoundInfo.color}
+                        strokeWidth="2.4"
+                        strokeDasharray={tyreRingCirc}
+                        strokeDashoffset={tyreRingDash}
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <span
+                      className="absolute text-[9px] font-mono-tech font-bold"
+                      style={{ color: compoundInfo.color }}
+                    >
+                      {compoundInfo.short}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Top-Centre: Compact Timing + Gap to rival */}
+            <div
+              data-testid="mobile-hud-timing"
+              className="bg-[#101218]/55 backdrop-blur-md border border-white/10 rounded-lg px-2.5 py-1 text-center shrink-0"
+            >
+              <div className="font-mono-tech text-xs font-semibold text-[#F4F5F7] leading-tight">
+                {formatRaceTime(telemetry.currentLapMs)}
+              </div>
+              <div className="font-mono-tech text-[10px] text-[#8E95A3] leading-tight">
+                Best {formatRaceTime(telemetry.bestLapMs)}
+                {telemetry.gapAheadMs !== null && telemetry.gapAheadMs > 0 && (
+                  <span className="ml-1.5 text-amber-300">
+                    +{(telemetry.gapAheadMs / 1000).toFixed(2)}s
                   </span>
-                  {telemetry.tyreCompound}
-                </span>
-                <span
-                  className={`font-mono-tech font-medium ${
-                    wornTyres ? 'text-[#E10600]' : 'text-[#F4F5F7]'
-                  }`}
-                >
-                  {telemetry.tyrePct}%
-                </span>
+                )}
               </div>
-              <div className="h-1 rounded-sm bg-[#232732] overflow-hidden">
+            </div>
+
+            {/* Top-Right: Strictly 3 small round icon buttons (Camera, Pause, Menu) + compact Minimap below */}
+            <div className="relative flex flex-col items-end gap-1.5 shrink-0">
+              <div
+                data-testid="mobile-hud-top-actions"
+                className="pointer-events-auto flex items-center gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={onCycleCamera}
+                  className="touch-control w-9 h-9 rounded-full bg-[#101218]/65 backdrop-blur-md border border-white/15 flex items-center justify-center text-[#D1D5DB] active:scale-95"
+                  title={`Camera (${telemetry.cameraMode})`}
+                  aria-label="Switch camera"
+                >
+                  <Camera className="w-4 h-4" strokeWidth={1.7} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onPause}
+                  className="touch-control w-9 h-9 rounded-full bg-[#101218]/65 backdrop-blur-md border border-white/15 flex items-center justify-center text-[#D1D5DB] active:scale-95"
+                  title="Pause race"
+                  aria-label="Pause race"
+                >
+                  <Pause className="w-4 h-4" strokeWidth={1.7} />
+                </button>
+                <button
+                  type="button"
+                  onClick={onExitToMenu}
+                  className="touch-control w-9 h-9 rounded-full bg-[#101218]/65 backdrop-blur-md border border-white/15 flex items-center justify-center text-[#D1D5DB] active:scale-95"
+                  title="Exit to menu"
+                  aria-label="Exit to menu"
+                >
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.7} />
+                </button>
+              </div>
+
+              {showMinimap && telemetry.minimapPoints.length > 0 && (
                 <div
-                  className={`h-full ${wornTyres ? 'bg-[#E10600]' : 'bg-emerald-400'}`}
-                  style={{ width: `${telemetry.tyrePct}%` }}
+                  data-testid="mobile-hud-minimap"
+                  className="w-[78px] h-[78px] sm:w-[90px] sm:h-[90px] rounded-lg bg-[#101218]/45 backdrop-blur-sm border border-white/10 p-1.5"
+                >
+                  <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
+                    <polygon
+                      points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.28)"
+                      strokeWidth="0.05"
+                      strokeLinejoin="round"
+                    />
+                    {telemetry.isRealRace &&
+                      telemetry.pitDots.map((pDot, idx) => (
+                        <rect
+                          key={`mpit-${idx}`}
+                          x={pDot.x - 0.024}
+                          y={pDot.y - 0.024}
+                          width="0.048"
+                          height="0.048"
+                          fill="#FACC15"
+                        />
+                      ))}
+                    {telemetry.racerDots.map((dot, i) => (
+                      <circle
+                        key={i}
+                        cx={dot.x}
+                        cy={dot.y}
+                        r={dot.isPlayer ? 0.052 : 0.032}
+                        fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
+                        stroke="#0A0B0E"
+                        strokeWidth="0.012"
+                      />
+                    ))}
+                  </svg>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Center: Floating Starting Lights / Lights Out & First-Race Tutorial Hint (does not push bottom controls) */}
+          <div className="pointer-events-none fixed inset-x-0 top-[15%] z-10 flex flex-col items-center justify-center gap-2 px-4">
+            {countdownLights > 0 && (
+              <div className="paddock-panel px-5 py-3 flex flex-col items-center gap-2">
+                <div className="text-[11px] font-medium text-[#A1A7B3]">Formation grid</div>
+                <div className="flex items-center gap-2.5">
+                  {[1, 2, 3, 4, 5].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`w-5 h-5 rounded-full border transition-colors ${
+                        idx <= countdownLights
+                          ? 'bg-[#E10600] border-red-300'
+                          : 'bg-[#1D0B0B] border-white/[0.12]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {goBanner && (
+              <div className="rounded-md bg-[#E10600] px-6 py-1.5">
+                <div className="font-display text-lg font-semibold uppercase tracking-wider text-white">
+                  Lights out
+                </div>
+              </div>
+            )}
+
+            {showTutorialHint && !results && !isPaused && (
+              <button
+                type="button"
+                data-testid="touch-tutorial-hint"
+                onClick={dismissTutorial}
+                className="pointer-events-auto rounded-full bg-[#101218]/85 backdrop-blur-md border border-white/20 px-4 py-1.5 text-[11px] font-medium text-[#F4F5F7] shadow-lg"
+              >
+                {touchLeftHanded
+                  ? 'Left thumb: Gas / Brake · Right thumb: Steer (tap to hide)'
+                  : 'Left thumb: Steer · Right thumb: Gas / Brake / DRS (tap to hide)'}
+              </button>
+            )}
+          </div>
+
+          {/* Bottom: Pinned Left & Right Thumb Clusters + Centered Mini Speedometer with RPM Arc */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end w-full race-touch-bottom">
+            <MobileControls
+              touchStateRef={touchStateRef}
+              steeringMode={touchSteeringMode}
+              controlSize={touchControlSize}
+              controlOpacity={touchControlOpacity}
+              leftHanded={touchLeftHanded}
+              haptics={touchHaptics}
+              canQuickPit={telemetry.canQuickPit}
+              drsAvailable={telemetry.drsAvailable}
+              drsActive={telemetry.drsActive}
+              onQuickPit={onQuickPit}
+            />
+
+            {/* Small Centered Speedometer with Large Gear & Thin RPM Arc */}
+            <div
+              data-testid="mobile-hud-speedo"
+              className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-1 flex flex-col items-center justify-end bg-[#101218]/55 backdrop-blur-md border border-white/10 rounded-xl px-3 pt-1 pb-1.5 min-w-[96px]"
+            >
+              <svg viewBox="0 0 100 32" className="w-20 h-6 overflow-visible">
+                <path
+                  d="M 10 46 A 40 40 0 0 1 90 46"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.14)"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  transform="translate(0, -18)"
                 />
+                <path
+                  d="M 10 46 A 40 40 0 0 1 90 46"
+                  fill="none"
+                  stroke={rpmStrokeColor}
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  strokeDasharray={rpmArcLen}
+                  strokeDashoffset={rpmArcOffset}
+                  transform="translate(0, -18)"
+                />
+              </svg>
+              <div className="font-mono-tech text-2xl font-bold leading-none text-[#E10600] -mt-1">
+                {telemetry.gear}
+              </div>
+              <div className="font-mono-tech text-[11px] font-semibold text-[#F4F5F7] mt-0.5 leading-none">
+                {telemetry.speedKmh} <span className="text-[9px] text-[#8E95A3]">km/h</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Mobile Pit Compound Selector Bottom Sheet (only while pitting) */}
+          {telemetry.isPitting && (
+            <div
+              data-testid="mobile-pit-sheet"
+              style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
+              className="pointer-events-auto fixed bottom-0 inset-x-0 z-30 bg-[#101218]/96 backdrop-blur-lg border-t-2 border-t-[#E10600] rounded-t-2xl px-4 pt-3.5 shadow-[0_-12px_36px_rgba(0,0,0,0.65)]"
+            >
+              <div className="max-w-lg mx-auto space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-semibold text-[#F4F5F7]">
+                    <Wrench className="w-3.5 h-3.5 text-[#E10600]" strokeWidth={1.8} />
+                    Pit 0{telemetry.activePitId ?? 1} · Choose tyre compound
+                  </span>
+                  <span className="font-mono-tech text-[#A1A7B3]">
+                    {Math.round(telemetry.pitProgress * 100)}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[#232732] overflow-hidden">
+                  <div
+                    className="h-full bg-[#E10600]"
+                    style={{ width: `${Math.round(telemetry.pitProgress * 100)}%` }}
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp) => {
+                    const cInfo = TYRE_COMPOUNDS[comp];
+                    const selected = telemetry.tyreCompound === comp;
+                    return (
+                      <button
+                        key={comp}
+                        type="button"
+                        onClick={() => onSelectPitTyre(comp)}
+                        className={`touch-control h-12 rounded-xl border flex items-center justify-center gap-2 text-xs font-semibold ${
+                          selected
+                            ? 'bg-[#1D202A] border-white text-white'
+                            : 'bg-[#14171E] border-white/15 text-[#D1D5DB]'
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full text-[9px] font-mono-tech font-bold text-[#0A0B0E] inline-flex items-center justify-center"
+                          style={{ backgroundColor: cInfo.color }}
+                        >
+                          {cInfo.short}
+                        </span>
+                        <span>{comp}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
-        </div>
-
-        {/* Top-Center: Pit Notices & Active Pit Stop Service Bar (keeps road sightline clear) */}
-        <div className="hidden md:flex flex-col items-center gap-2 max-w-md">
-          {telemetry.isPitting && (
-            <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-80">
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 font-medium text-[#F4F5F7]">
-                  <Wrench className="w-3.5 h-3.5 text-[#E10600]" strokeWidth={1.5} />
-                  {telemetry.activePitId
-                    ? `Pit 0${telemetry.activePitId} · Refuelling & tyres`
-                    : 'Refuelling & tyres'}
-                </span>
-                <span className="font-mono-tech text-[#A1A7B3]">
-                  {Math.round(telemetry.pitProgress * 100)}%
-                </span>
+        </>
+      ) : (
+        <>
+          {/* DESKTOP & GAMEPAD HUD (UNCHANGED) */}
+          <div className="flex items-start justify-between gap-2 sm:gap-4">
+            {/* Top-Left: Position, Lap, Timing, Fuel & Tyres */}
+            <div className="flex items-start gap-1.5 sm:gap-2.5 flex-wrap">
+              <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-l-2 border-l-[#E10600]">
+                <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Position</div>
+                <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
+                  P{telemetry.position}
+                  <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalRacers}</span>
+                </div>
               </div>
 
-              <div className="mt-2 h-1.5 rounded-sm bg-[#232732] overflow-hidden">
-                <div
-                  className="h-full bg-[#E10600]"
-                  style={{ width: `${Math.round(telemetry.pitProgress * 100)}%` }}
-                />
+              <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+                <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Lap</div>
+                <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
+                  {telemetry.lap}
+                  <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalLaps}</span>
+                </div>
               </div>
 
-              <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp, idx) => {
-                  const cInfo = TYRE_COMPOUNDS[comp];
-                  return (
-                    <button
-                      key={comp}
-                      type="button"
-                      onClick={() => onSelectPitTyre(comp)}
-                      className="h-7 px-2 rounded bg-[#14171E] hover:bg-[#1E222D] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7] flex items-center justify-center gap-1 cursor-pointer"
+              <div className="paddock-panel hidden sm:block px-3.5 py-2">
+                <div className="text-[11px] text-[#8E95A3]">Lap time</div>
+                <div className="font-mono-tech text-sm font-medium text-[#F4F5F7] leading-tight">
+                  {formatRaceTime(telemetry.currentLapMs)}
+                </div>
+                <div className="font-mono-tech text-[11px] text-[#6E7685]">
+                  Best {formatRaceTime(telemetry.bestLapMs)}
+                </div>
+              </div>
+
+              {telemetry.isRealRace && (
+                <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-[132px] sm:min-w-[180px]">
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <span className="text-[#8E95A3] flex items-center gap-1">
+                      <Fuel className="w-3 h-3" strokeWidth={1.5} />
+                      Fuel
+                    </span>
+                    <span
+                      className={`font-mono-tech font-medium ${
+                        lowFuel ? 'text-[#E10600]' : 'text-[#F4F5F7]'
+                      }`}
                     >
+                      {telemetry.fuelPct}%
+                    </span>
+                  </div>
+                  <div className="h-1 rounded-sm bg-[#232732] overflow-hidden mb-2">
+                    <div
+                      className={`h-full ${lowFuel ? 'bg-[#E10600]' : 'bg-[#F4F5F7]'}`}
+                      style={{ width: `${telemetry.fuelPct}%` }}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <span className="text-[#8E95A3] flex items-center gap-1.5">
                       <span
-                        className="w-3 h-3 rounded-full text-[8px] font-mono-tech font-semibold text-[#0A0B0E] inline-flex items-center justify-center"
-                        style={{ backgroundColor: cInfo.color }}
+                        className="w-3.5 h-3.5 rounded-full text-[9px] font-mono-tech font-semibold text-[#0A0B0E] inline-flex items-center justify-center"
+                        style={{ backgroundColor: compoundInfo.color }}
                       >
-                        {cInfo.short}
+                        {compoundInfo.short}
                       </span>
-                      <span>
-                        {idx + 1}. {comp}
-                      </span>
-                    </button>
+                      {telemetry.tyreCompound}
+                    </span>
+                    <span
+                      className={`font-mono-tech font-medium ${
+                        wornTyres ? 'text-[#E10600]' : 'text-[#F4F5F7]'
+                      }`}
+                    >
+                      {telemetry.tyrePct}%
+                    </span>
+                  </div>
+                  <div className="h-1 rounded-sm bg-[#232732] overflow-hidden">
+                    <div
+                      className={`h-full ${wornTyres ? 'bg-[#E10600]' : 'bg-emerald-400'}`}
+                      style={{ width: `${telemetry.tyrePct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Top-Center: Pit Notices & Active Pit Stop Service Bar */}
+            <div className="hidden md:flex flex-col items-center gap-2 max-w-md">
+              {telemetry.isPitting && (
+                <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-80">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-[#F4F5F7]">
+                      <Wrench className="w-3.5 h-3.5 text-[#E10600]" strokeWidth={1.5} />
+                      {telemetry.activePitId
+                        ? `Pit 0${telemetry.activePitId} · Refuelling & tyres`
+                        : 'Refuelling & tyres'}
+                    </span>
+                    <span className="font-mono-tech text-[#A1A7B3]">
+                      {Math.round(telemetry.pitProgress * 100)}%
+                    </span>
+                  </div>
+
+                  <div className="mt-2 h-1.5 rounded-sm bg-[#232732] overflow-hidden">
+                    <div
+                      className="h-full bg-[#E10600]"
+                      style={{ width: `${Math.round(telemetry.pitProgress * 100)}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                    {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp, idx) => {
+                      const cInfo = TYRE_COMPOUNDS[comp];
+                      return (
+                        <button
+                          key={comp}
+                          type="button"
+                          onClick={() => onSelectPitTyre(comp)}
+                          className="h-7 px-2 rounded bg-[#14171E] hover:bg-[#1E222D] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7] flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <span
+                            className="w-3 h-3 rounded-full text-[8px] font-mono-tech font-semibold text-[#0A0B0E] inline-flex items-center justify-center"
+                            style={{ backgroundColor: cInfo.color }}
+                          >
+                            {cInfo.short}
+                          </span>
+                          <span>
+                            {idx + 1}. {comp}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {showPitNotice && (
+                <div className="paddock-panel px-4 py-2 border-l-2 border-l-[#E10600] text-xs text-[#F4F5F7] text-center">
+                  {telemetry.fuelPct <= 0
+                    ? 'Out of fuel — enter any Pit Box or press B near a pit lane'
+                    : telemetry.canQuickPit
+                      ? `Pit 0${telemetry.activePitId ?? 1} open — drive into Pit Box or press B`
+                      : 'Low fuel or worn tyres — pit at any of the 7 pit stations'}
+                </div>
+              )}
+            </div>
+
+            {/* Top-Right: Circuit, Camera, Pause, Menu */}
+            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="paddock-panel hidden xl:flex items-center gap-2 h-9 px-3 text-xs text-[#A1A7B3]">
+                <Flag className="w-3.5 h-3.5 text-[#8E95A3]" strokeWidth={1.5} />
+                <span>{trackName}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onCycleCamera}
+                className="paddock-panel flex items-center gap-1.5 sm:gap-2 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                title="Switch camera (C)"
+              >
+                <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span className="hidden sm:inline">{telemetry.cameraMode}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onPause}
+                className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                title="Pause race (Esc)"
+                aria-label="Pause race"
+              >
+                <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onExitToMenu}
+                className="paddock-panel flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                title="Exit to menu"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span className="hidden sm:inline">Menu</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Center: Starting Lights / Lights Out */}
+          <div className="flex flex-col items-center justify-center">
+            {countdownLights > 0 && (
+              <div className="paddock-panel px-6 py-4 flex flex-col items-center gap-3">
+                <div className="text-xs font-medium text-[#A1A7B3]">Formation grid</div>
+                <div className="flex items-center gap-3">
+                  {[1, 2, 3, 4, 5].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`w-6 h-6 rounded-full border transition-colors ${
+                        idx <= countdownLights
+                          ? 'bg-[#E10600] border-red-300'
+                          : 'bg-[#1D0B0B] border-white/[0.12]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {goBanner && (
+              <div className="rounded-md bg-[#E10600] px-7 py-2">
+                <div className="font-display text-xl font-semibold uppercase tracking-wider text-white">
+                  Lights out
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Bar: Standard Desktop + Gamepad HUD */}
+          <div className="flex items-end justify-between gap-4">
+            {showMinimap && telemetry.minimapPoints.length > 0 ? (
+              <div className="paddock-panel p-3 w-36 h-36">
+                <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
+                  <polygon
+                    points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.24)"
+                    strokeWidth="0.045"
+                    strokeLinejoin="round"
+                  />
+                  {telemetry.isRealRace &&
+                    telemetry.pitDots.map((pDot, idx) => (
+                      <rect
+                        key={`pit-${idx}`}
+                        x={pDot.x - 0.024}
+                        y={pDot.y - 0.024}
+                        width="0.048"
+                        height="0.048"
+                        fill="#FACC15"
+                        stroke="#0A0B0E"
+                        strokeWidth="0.01"
+                      />
+                    ))}
+                  {telemetry.racerDots.map((dot, i) => (
+                    <circle
+                      key={i}
+                      cx={dot.x}
+                      cy={dot.y}
+                      r={dot.isPlayer ? 0.045 : 0.03}
+                      fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
+                      stroke="#0A0B0E"
+                      strokeWidth="0.012"
+                    />
+                  ))}
+                </svg>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
+              {gamepad.connected ? (
+                <>
+                  <span>RT/LT Drive</span>
+                  <span>LS Steer</span>
+                  <span>B/RB DRS</span>
+                  {telemetry.isRealRace && <span>LB Pit</span>}
+                  <span>Y Cam</span>
+                  <span>Back Reset</span>
+                  <span>Start Pause</span>
+                </>
+              ) : (
+                <>
+                  <span>W/S Drive</span>
+                  <span>A/D Steer</span>
+                  <span>Space DRS</span>
+                  {telemetry.isRealRace && <span>B Pit</span>}
+                  <span>C Cam</span>
+                  <span>R Reset</span>
+                  <span>Esc Pause</span>
+                </>
+              )}
+            </div>
+
+            <div className="paddock-panel px-4 py-3.5 min-w-[210px] border-r-2 border-r-[#E10600]">
+              <div className="flex items-baseline justify-between gap-4">
+                <div>
+                  <div className="font-mono-tech text-3xl font-semibold leading-none text-[#F4F5F7]">
+                    {telemetry.speedKmh}
+                  </div>
+                  <div className="text-[11px] text-[#8E95A3] mt-1">km/h</div>
+                </div>
+
+                <div className="text-right">
+                  <div className="font-mono-tech text-3xl font-semibold leading-none text-[#E10600]">
+                    {telemetry.gear}
+                  </div>
+                  <div className="text-[11px] text-[#8E95A3] mt-1">
+                    {telemetry.drsActive ? (
+                      <span className="text-emerald-400 font-medium">DRS open</span>
+                    ) : (
+                      'Gear'
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-2.5 flex items-center gap-1">
+                {Array.from({ length: rpmSegments }).map((_, idx) => {
+                  const lit = idx < activeSegments;
+                  const color =
+                    idx >= rpmSegments - 3
+                      ? 'bg-[#E10600]'
+                      : idx >= rpmSegments - 6
+                        ? 'bg-amber-400'
+                        : 'bg-[#F4F5F7]';
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-1.5 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
+                    />
                   );
                 })}
               </div>
             </div>
-          )}
-
-          {showPitNotice && (
-            <div className="paddock-panel px-4 py-2 border-l-2 border-l-[#E10600] text-xs text-[#F4F5F7] text-center">
-              {telemetry.fuelPct <= 0
-                ? 'Out of fuel — enter any Pit Box or press B near a pit lane'
-                : telemetry.canQuickPit
-                  ? `Pit 0${telemetry.activePitId ?? 1} open — drive into Pit Box or press B`
-                  : 'Low fuel or worn tyres — pit at any of the 7 pit stations'}
-            </div>
-          )}
-        </div>
-
-        {/* Top-Right: Circuit, Reset (mobile), Camera, Pause, Menu */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <div className="paddock-panel hidden xl:flex items-center gap-2 h-9 px-3 text-xs text-[#A1A7B3]">
-            <Flag className="w-3.5 h-3.5 text-[#8E95A3]" strokeWidth={1.5} />
-            <span>{trackName}</span>
           </div>
-
-          {showTouchControls && (
-            <button
-              type="button"
-              onClick={onResetCar}
-              className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
-              title="Reset car to track"
-              aria-label="Reset car to track"
-            >
-              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={onCycleCamera}
-            className="paddock-panel flex items-center gap-1.5 sm:gap-2 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
-            title="Switch camera (C)"
-          >
-            <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span className="hidden sm:inline">{telemetry.cameraMode}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onPause}
-            className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
-            title="Pause race (Esc)"
-            aria-label="Pause race"
-          >
-            <Pause className="w-3.5 h-3.5" strokeWidth={1.5} />
-          </button>
-
-          <button
-            type="button"
-            onClick={onExitToMenu}
-            className="paddock-panel flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
-            title="Exit to menu"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span className="hidden sm:inline">Menu</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile Pit Box Notice / Compound Picker (Top-Center fallback when < md) */}
-      {(telemetry.isPitting || showPitNotice) && (
-        <div className="md:hidden self-center w-full max-w-xs">
-          {telemetry.isPitting ? (
-            <div className="pointer-events-auto paddock-panel px-3 py-2 border-t-2 border-t-[#E10600] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#F4F5F7]">
-                  Pit 0{telemetry.activePitId ?? 1} · Servicing
-                </span>
-                <span className="font-mono-tech text-[#A1A7B3]">
-                  {Math.round(telemetry.pitProgress * 100)}%
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp) => (
-                  <button
-                    key={comp}
-                    type="button"
-                    onClick={() => onSelectPitTyre(comp)}
-                    className="h-7 rounded bg-[#14171E] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7]"
-                  >
-                    {comp}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={telemetry.canQuickPit ? onQuickPit : undefined}
-              className="pointer-events-auto w-full paddock-panel px-3 py-1.5 border-l-2 border-l-[#E10600] text-xs text-[#F4F5F7] text-center"
-            >
-              {telemetry.canQuickPit
-                ? `Pit 0${telemetry.activePitId ?? 1} open — Tap to Pit Now`
-                : 'Low fuel or worn tyres — pit soon'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Center: Only Starting Lights / Lights Out */}
-      <div className="flex flex-col items-center justify-center">
-        {countdownLights > 0 && (
-          <div className="paddock-panel px-6 py-4 flex flex-col items-center gap-3">
-            <div className="text-xs font-medium text-[#A1A7B3]">Formation grid</div>
-            <div className="flex items-center gap-3">
-              {[1, 2, 3, 4, 5].map((idx) => (
-                <div
-                  key={idx}
-                  className={`w-6 h-6 rounded-full border transition-colors ${
-                    idx <= countdownLights
-                      ? 'bg-[#E10600] border-red-300'
-                      : 'bg-[#1D0B0B] border-white/[0.12]'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {goBanner && (
-          <div className="rounded-md bg-[#E10600] px-7 py-2">
-            <div className="font-display text-xl font-semibold uppercase tracking-wider text-white">
-              Lights out
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Bar: Touch Controls + Center Speedometer on Mobile, or Standard Desktop HUD */}
-      {showTouchControls ? (
-        <div className="flex items-end justify-between gap-2 race-touch-bottom">
-          <MobileControls
-            touchStateRef={touchStateRef}
-            canQuickPit={telemetry.canQuickPit}
-            drsActive={telemetry.drsActive}
-            onQuickPit={onQuickPit}
-          />
-
-          {/* Compact Center Speed / Gear Readout placed cleanly between thumb zones */}
-          <div className="pointer-events-none paddock-panel px-3 py-2 min-w-[116px] sm:min-w-[155px] border-b-2 border-b-[#E10600] mb-1">
-            <div className="flex items-baseline justify-between gap-3">
-              <div>
-                <div className="font-mono-tech text-xl sm:text-2xl font-semibold leading-none text-[#F4F5F7]">
-                  {telemetry.speedKmh}
-                </div>
-                <div className="text-[10px] text-[#8E95A3] mt-0.5">km/h</div>
-              </div>
-              <div className="text-right">
-                <div className="font-mono-tech text-xl sm:text-2xl font-semibold leading-none text-[#E10600]">
-                  {telemetry.gear}
-                </div>
-                <div className="text-[10px] text-[#8E95A3] mt-0.5">
-                  {telemetry.drsActive ? <span className="text-emerald-400">DRS</span> : 'Gear'}
-                </div>
-              </div>
-            </div>
-            <div className="mt-1.5 flex items-center gap-0.5">
-              {Array.from({ length: rpmSegments }).map((_, idx) => {
-                const lit = idx < activeSegments;
-                const color =
-                  idx >= rpmSegments - 3
-                    ? 'bg-[#E10600]'
-                    : idx >= rpmSegments - 6
-                      ? 'bg-amber-400'
-                      : 'bg-[#F4F5F7]';
-                return (
-                  <div
-                    key={idx}
-                    className={`h-1 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="flex items-end justify-between gap-4">
-          {showMinimap && telemetry.minimapPoints.length > 0 ? (
-            <div className="paddock-panel p-3 w-36 h-36">
-              <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
-                <polygon
-                  points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.24)"
-                  strokeWidth="0.045"
-                  strokeLinejoin="round"
-                />
-                {telemetry.isRealRace &&
-                  telemetry.pitDots.map((pDot, idx) => (
-                    <rect
-                      key={`pit-${idx}`}
-                      x={pDot.x - 0.024}
-                      y={pDot.y - 0.024}
-                      width="0.048"
-                      height="0.048"
-                      fill="#FACC15"
-                      stroke="#0A0B0E"
-                      strokeWidth="0.01"
-                    />
-                  ))}
-                {telemetry.racerDots.map((dot, i) => (
-                  <circle
-                    key={i}
-                    cx={dot.x}
-                    cy={dot.y}
-                    r={dot.isPlayer ? 0.045 : 0.03}
-                    fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
-                    stroke="#0A0B0E"
-                    strokeWidth="0.012"
-                  />
-                ))}
-              </svg>
-            </div>
-          ) : (
-            <div />
-          )}
-
-          <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
-            {gamepad.connected ? (
-              <>
-                <span>RT/LT Drive</span>
-                <span>LS Steer</span>
-                <span>B/RB DRS</span>
-                {telemetry.isRealRace && <span>LB Pit</span>}
-                <span>Y Cam</span>
-                <span>Back Reset</span>
-                <span>Start Pause</span>
-              </>
-            ) : (
-              <>
-                <span>W/S Drive</span>
-                <span>A/D Steer</span>
-                <span>Space DRS</span>
-                {telemetry.isRealRace && <span>B Pit</span>}
-                <span>C Cam</span>
-                <span>R Reset</span>
-                <span>Esc Pause</span>
-              </>
-            )}
-          </div>
-
-          <div className="paddock-panel px-4 py-3.5 min-w-[210px] border-r-2 border-r-[#E10600]">
-            <div className="flex items-baseline justify-between gap-4">
-              <div>
-                <div className="font-mono-tech text-3xl font-semibold leading-none text-[#F4F5F7]">
-                  {telemetry.speedKmh}
-                </div>
-                <div className="text-[11px] text-[#8E95A3] mt-1">km/h</div>
-              </div>
-
-              <div className="text-right">
-                <div className="font-mono-tech text-3xl font-semibold leading-none text-[#E10600]">
-                  {telemetry.gear}
-                </div>
-                <div className="text-[11px] text-[#8E95A3] mt-1">
-                  {telemetry.drsActive ? (
-                    <span className="text-emerald-400 font-medium">DRS open</span>
-                  ) : (
-                    'Gear'
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-2.5 flex items-center gap-1">
-              {Array.from({ length: rpmSegments }).map((_, idx) => {
-                const lit = idx < activeSegments;
-                const color =
-                  idx >= rpmSegments - 3
-                    ? 'bg-[#E10600]'
-                    : idx >= rpmSegments - 6
-                      ? 'bg-amber-400'
-                      : 'bg-[#F4F5F7]';
-                return (
-                  <div
-                    key={idx}
-                    className={`h-1.5 flex-1 rounded-[1px] ${lit ? color : 'bg-[#232732]'}`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        </>
       )}
 
       {/* Pause Modal */}
@@ -538,6 +857,20 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <span>Resume race</span>
               </button>
 
+              {showTouchControls && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetCar();
+                    onResume();
+                  }}
+                  className="flex items-center justify-center gap-2 h-10 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+                  <span>Reset car to track</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={onRestart}
@@ -546,6 +879,21 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
                 <span>Restart race</span>
               </button>
+
+              {typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function' && (
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className="flex items-center justify-center gap-2 h-10 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-4 h-4" strokeWidth={1.5} />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" strokeWidth={1.5} />
+                  )}
+                  <span>{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
