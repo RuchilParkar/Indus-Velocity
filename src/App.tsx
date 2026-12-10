@@ -267,20 +267,20 @@ export function App() {
             if (mode === 'epilogue') {
               setReplayCutscene({
                 title: 'Victory Epilogue',
-                subtitle: 'NR · World Champion · Abu Dhabi',
+                subtitle: 'NR · World Champion · Tokyo',
                 lines: STORY_EPILOGUE,
                 variant: 'epilogue',
               });
             } else if (mode === 'win') {
               setReplayCutscene({
-                title: `Chapter 0${chapter.chapterNumber} · ${chapter.title}`,
+                title: `Chapter ${String(chapter.chapterNumber).padStart(2, '0')} · ${chapter.title}`,
                 subtitle: chapter.subtitle,
                 lines: chapter.winDialogue,
                 variant: 'win',
               });
             } else {
               setReplayCutscene({
-                title: `Chapter 0${chapter.chapterNumber} · ${chapter.title}`,
+                title: `Chapter ${String(chapter.chapterNumber).padStart(2, '0')} · ${chapter.title}`,
                 subtitle: chapter.subtitle,
                 lines: chapter.introDialogue,
                 variant: 'intro',
@@ -316,6 +316,7 @@ export function App() {
           previewCarId={garagePreviewCarId}
           credits={credits}
           helmetConfig={helmetConfig}
+          brakeBias={settings.brakeBias ?? 56}
           isCarUnlocked={isCarUnlocked}
           getCarUpgrades={getCarUpgrades}
           onPreviewCar={setGaragePreviewCarId}
@@ -327,6 +328,7 @@ export function App() {
           onPurchaseUpgrade={purchaseUpgrade}
           onRefundUpgrades={refundCarUpgrades}
           onUpdateHelmet={updateHelmetConfig}
+          onUpdateBrakeBias={(bias) => updateSettings({ brakeBias: bias })}
         />
       )}
 
@@ -353,7 +355,7 @@ export function App() {
 
       {pendingIntroChapter && (
         <StoryCutsceneModal
-          title={`Chapter 0${pendingIntroChapter.chapterNumber} · ${pendingIntroChapter.title}`}
+          title={`Chapter ${String(pendingIntroChapter.chapterNumber).padStart(2, '0')} · ${pendingIntroChapter.title}`}
           subtitle={pendingIntroChapter.subtitle}
           lines={pendingIntroChapter.introDialogue}
           variant="intro"

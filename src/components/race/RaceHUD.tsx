@@ -50,7 +50,9 @@ export interface RaceTelemetry {
   bestLapMs: number | null;
   gapAheadMs: number | null;
   ghostGapSec: number | null;
+  ghostBestLapMs: number | null;
   ghostActive: boolean;
+  resetPenaltyMs?: number;
   drsAvailable: boolean;
   drsActive: boolean;
   cameraMode: CameraMode;
@@ -308,15 +310,28 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               {telemetry.ghostActive && telemetry.ghostGapSec !== null && (
                 <div
                   data-testid="hades-ghost-gap-pill"
-                  className="bg-[#101218]/65 backdrop-blur-md border border-[#F97316]/40 rounded-lg px-2 py-0.5 flex items-center gap-1.5 text-[10px] font-mono-tech font-semibold"
+                  className="bg-[#101218]/65 backdrop-blur-md border border-[#F97316]/40 rounded-lg px-2 py-0.5 flex flex-col gap-0.5 text-[10px] font-mono-tech font-semibold max-w-[148px]"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#F97316]" />
-                  <span className="text-[#FDBA74]">Hades</span>
-                  <span className={telemetry.ghostGapSec <= 0 ? 'text-[#2DD4BF]' : 'text-[#F4F5F7]'}>
-                    {telemetry.ghostGapSec > 0
-                      ? `+${telemetry.ghostGapSec.toFixed(1)}s`
-                      : `${telemetry.ghostGapSec.toFixed(1)}s`}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F97316] shrink-0" />
+                    <span className="text-[#FDBA74]">Hades</span>
+                    <span className={telemetry.ghostGapSec <= 0 ? 'text-[#2DD4BF]' : 'text-[#F4F5F7]'}>
+                      {telemetry.ghostGapSec > 0
+                        ? `+${telemetry.ghostGapSec.toFixed(1)}s`
+                        : `${telemetry.ghostGapSec.toFixed(1)}s`}
+                    </span>
+                  </div>
+                  {storyChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
+                    <div className="text-[9px] text-[#E5E7EB] leading-tight truncate">
+                      Ghost Lap {formatRaceTime(telemetry.ghostBestLapMs)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {typeof telemetry.resetPenaltyMs === 'number' && telemetry.resetPenaltyMs > 0 && (
+                <div className="bg-[#281214]/80 border border-[#E10600]/55 rounded px-2 py-0.5 text-[10px] font-mono-tech font-semibold text-[#FCA5A5]">
+                  +{(telemetry.resetPenaltyMs / 1000).toFixed(0)}s PEN
                 </div>
               )}
             </div>
@@ -621,6 +636,20 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     {telemetry.ghostGapSec > 0
                       ? `+${telemetry.ghostGapSec.toFixed(1)}s`
                       : `${telemetry.ghostGapSec.toFixed(1)}s`}
+                  </div>
+                  {storyChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
+                    <div className="font-mono-tech text-[10px] text-[#A1A7B3] mt-0.5">
+                      Ghost Lap {formatRaceTime(telemetry.ghostBestLapMs)}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {typeof telemetry.resetPenaltyMs === 'number' && telemetry.resetPenaltyMs > 0 && (
+                <div className="paddock-panel px-3 py-1.5 border-l-2 border-l-[#E10600]">
+                  <div className="text-[10px] text-[#FCA5A5]">Reset penalty</div>
+                  <div className="font-mono-tech text-sm font-semibold text-[#F4F5F7]">
+                    +{(telemetry.resetPenaltyMs / 1000).toFixed(0)}.0s
                   </div>
                 </div>
               )}
@@ -939,6 +968,12 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
             <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
               {trackName}
             </h2>
+            {storyChapter?.restartPenaltyAfterLap1Sec && telemetry.lap >= 2 && (
+              <div className="mt-2.5 px-3 py-2 rounded bg-[#261614] border border-amber-500/40 text-[11px] text-amber-200 leading-snug">
+                No free restarts after Lap 1: resetting or restarting adds +
+                {storyChapter.restartPenaltyAfterLap1Sec}s to your race time.
+              </div>
+            )}
 
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -1016,19 +1051,19 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           const hasResultDialogue = Boolean(
             storyChapter && storyResult && !skipStoryDialogue
           );
-          const isCh6Win = Boolean(
-            storyChapter && storyResult?.passed && storyChapter.chapterNumber === 6
+          const isFinaleWin = Boolean(
+            storyChapter && storyResult?.passed && storyChapter.chapterNumber === 10
           );
 
           if (postRaceStage === 'result-cutscene' && storyChapter && storyResult) {
             const seenKey = `ch-${storyChapter.chapterNumber}-${storyResult.passed ? 'win' : 'fail'}`;
             const winLines =
-              storyResult.passed && storyResult.beatGhost && storyChapter.chapterNumber < 6
+              storyResult.passed && storyResult.beatGhost && storyChapter.chapterNumber < 10
                 ? [...storyChapter.winDialogue, GHOST_EXTRA_WIN_LINE]
                 : storyChapter.winDialogue;
             const finishCutscene = () => {
               onMarkCutsceneSeen?.(seenKey);
-              if (storyResult.passed && storyChapter.chapterNumber === 6) {
+              if (storyResult.passed && storyChapter.chapterNumber === 10) {
                 setPostRaceStage('epilogue');
               } else {
                 setPostCutsceneDone(true);
@@ -1037,7 +1072,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
             };
             return (
               <StoryCutsceneModal
-                title={`Chapter 0${storyChapter.chapterNumber} · ${storyChapter.title}`}
+                title={`Chapter ${String(storyChapter.chapterNumber).padStart(2, '0')} · ${storyChapter.title}`}
                 subtitle={storyResult.passed ? 'Race objective cleared' : 'Race objective missed'}
                 lines={storyResult.passed ? winLines : storyChapter.failDialogue}
                 variant={storyResult.passed ? 'win' : 'fail'}
@@ -1047,7 +1082,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     ? `Unlocked: ${storyResult.unlockedCarName}`
                     : undefined
                 }
-                confirmLabel={isCh6Win ? 'Epilogue' : 'Continue'}
+                confirmLabel={isFinaleWin ? 'Epilogue' : 'Continue'}
                 onComplete={finishCutscene}
                 onSkip={() => {
                   onMarkCutsceneSeen?.(seenKey);
@@ -1060,14 +1095,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
 
           if (postRaceStage === 'epilogue' && storyChapter) {
             const finishEpilogue = () => {
-              onMarkCutsceneSeen?.('ch-6-epilogue');
+              onMarkCutsceneSeen?.('ch-10-epilogue');
               setPostCutsceneDone(true);
               setPostRaceStage('scoreboard');
             };
             return (
               <StoryCutsceneModal
                 title="Victory Epilogue"
-                subtitle="NR · World Champion · Abu Dhabi"
+                subtitle="NR · World Champion · Tokyo"
                 lines={STORY_EPILOGUE}
                 variant="epilogue"
                 helmetConfig={NR_CHARACTER_PROFILE.helmet}
@@ -1196,7 +1231,17 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                           {storyResult.passed ? 'Objective cleared' : 'Objective missed'}
                         </div>
                         <div className="text-[11px] text-[#A1A7B3]">
-                          Target: Finish P{storyResult.targetPosition} or better
+                          Target:{' '}
+                          {storyChapter?.requireBeatGhostLap
+                            ? `Finish P${storyResult.targetPosition} + Beat Ghost Lap (${formatRaceTime(
+                                storyResult.playerBestLapMs ?? null
+                              )} vs ${formatRaceTime(storyResult.ghostBestLapMs ?? null)})`
+                            : `Finish P${storyResult.targetPosition} or better`}
+                          {!storyResult.passed && storyResult.failureReason && (
+                            <span className="ml-2 text-[#FCA5A5] font-medium">
+                              · {storyResult.failureReason}
+                            </span>
+                          )}
                           {storyResult.unlockedCarName && (
                             <span className="ml-2 text-[#FDBA74] font-semibold">
                               · Unlocked {storyResult.unlockedCarName}

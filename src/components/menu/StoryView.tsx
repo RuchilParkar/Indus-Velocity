@@ -88,9 +88,16 @@ export const StoryView: React.FC<StoryViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-tech text-[11px] text-[#8E95A3]">
-                      Chapter 0{chapter.chapterNumber} · {chapter.difficulty}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono-tech text-[11px] text-[#8E95A3] shrink-0">
+                        Chapter {String(chapter.chapterNumber).padStart(2, '0')} · {chapter.difficulty}
+                      </span>
+                      {chapter.hardAi && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#E10600]/20 border border-[#E10600]/45 text-[#FCA5A5] text-[9px] font-mono-tech font-bold uppercase tracking-wider shrink-0">
+                          Story Hard
+                        </span>
+                      )}
+                    </div>
 
                     {chDone ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
@@ -111,6 +118,11 @@ export const StoryView: React.FC<StoryViewProps> = ({
 
                   <div className="text-sm font-semibold text-[#F4F5F7] mt-1">{chapter.title}</div>
                   <div className="text-xs text-[#8E95A3] mt-0.5">{chapter.subtitle}</div>
+                  {chapter.conditionBadge && (
+                    <div className="mt-1.5 inline-block max-w-full truncate px-2 py-0.5 rounded bg-[#1D202A] border border-amber-400/25 text-[10px] font-mono-tech text-amber-300">
+                      {chapter.conditionBadge}
+                    </div>
+                  )}
                 </button>
               );
             })}
@@ -121,13 +133,31 @@ export const StoryView: React.FC<StoryViewProps> = ({
         <div className="lg:col-span-7 paddock-panel p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/[0.07]">
             <div>
-              <div className="font-mono-tech text-xs text-[#E10600]">
-                Chapter 0{activeChapter.chapterNumber} · {activeChapter.raceCategory}
+              <div className="flex flex-wrap items-center gap-2 font-mono-tech text-xs text-[#E10600]">
+                <span>
+                  Chapter {String(activeChapter.chapterNumber).padStart(2, '0')} · {activeChapter.raceCategory}
+                </span>
+                {activeChapter.hardAi && (
+                  <span
+                    data-testid="story-hard-badge"
+                    className="px-2 py-0.5 rounded bg-[#E10600]/20 border border-[#E10600]/50 text-[#FCA5A5] text-[10px] font-bold uppercase tracking-wider"
+                  >
+                    Story Hard
+                  </span>
+                )}
               </div>
               <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
                 {activeChapter.title}
               </h2>
               <div className="text-xs text-[#8E95A3] mt-0.5">{activeChapter.subtitle}</div>
+              {activeChapter.conditionBadge && (
+                <div
+                  data-testid="story-condition-badge"
+                  className="mt-2 inline-flex items-center px-2.5 py-1 rounded bg-[#181B24] border border-amber-400/35 text-[11px] font-mono-tech text-amber-300"
+                >
+                  {activeChapter.conditionBadge}
+                </div>
+              )}
             </div>
 
             <div className="text-right">
@@ -183,6 +213,7 @@ export const StoryView: React.FC<StoryViewProps> = ({
               <div className="text-[11px] text-[#6E7685]">Conditions</div>
               <div className="font-mono-tech text-xs font-medium text-[#F4F5F7] mt-1">
                 {activeChapter.laps}L · {activeChapter.timeOfDay}
+                {activeChapter.weather === 'wet' ? ' · Wet' : ''}
               </div>
             </div>
             <div className="paddock-card p-3">
@@ -197,7 +228,9 @@ export const StoryView: React.FC<StoryViewProps> = ({
                 <span>Objective</span>
               </div>
               <div className="font-mono-tech text-xs font-semibold text-[#F4F5F7] mt-1">
-                Finish P{activeChapter.targetPosition} or better
+                {activeChapter.requireBeatGhostLap
+                  ? `Top ${activeChapter.targetPosition} + Beat Ghost Lap`
+                  : `Finish P${activeChapter.targetPosition} or better`}
               </div>
             </div>
           </div>
@@ -234,13 +267,13 @@ export const StoryView: React.FC<StoryViewProps> = ({
                     soundEngine.playClick();
                     onReplayCutscene(
                       activeChapter,
-                      activeChapter.chapterNumber === 6 ? 'epilogue' : 'win'
+                      activeChapter.chapterNumber === 10 ? 'epilogue' : 'win'
                     );
                   }}
                   className="flex items-center gap-1.5 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.1] text-[#D1D5DB] text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Trophy className="w-3.5 h-3.5 text-[#F97316]" strokeWidth={1.6} />
-                  <span>{activeChapter.chapterNumber === 6 ? 'Epilogue' : 'Win scene'}</span>
+                  <span>{activeChapter.chapterNumber === 10 ? 'Epilogue' : 'Win scene'}</span>
                 </button>
               )}
 

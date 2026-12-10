@@ -26,6 +26,26 @@ export type TouchSteeringMode = 'Buttons' | 'Slide' | 'Tilt';
 
 export type TouchControlSize = 'S' | 'M' | 'L';
 
+export type HandlingPreset = 'Beginner' | 'Normal' | 'Pro';
+
+export type TransmissionMode = 'Automatic' | 'Manual';
+
+export interface CarPhysicsConfig {
+  massKg: number;
+  peakPowerKw: number;
+  maxRpm: number;
+  idleRpm: number;
+  gearRatios: number[];
+  finalDrive: number;
+  downforceCoeff: number;
+  dragCoeff: number;
+  frontAeroBias: number;
+  baseTyreGrip: number;
+  brakeForceN: number;
+  defaultBrakeBias: number; // 0.48..0.66 front bias
+  oversteerTendency: number;
+}
+
 export interface CarSpecs {
   topSpeed: number; // 0-100 rating
   acceleration: number; // 0-100 rating
@@ -78,6 +98,7 @@ export interface FormulaCar {
   upgradeCosts?: [number, number, number, number];
   soundProfile: EngineSoundProfile;
   specs: CarSpecs;
+  physics: CarPhysicsConfig;
   livery: CarLivery;
   design: CarDesign;
 }
@@ -141,6 +162,11 @@ export interface GameSettings {
   touchHaptics: boolean;
   skipStoryDialogue: boolean;
   showHadesGhost: boolean;
+  handlingPreset: HandlingPreset;
+  transmissionMode: TransmissionMode;
+  absEnabled: boolean;
+  brakeBias: number; // 48..66 (% front)
+  cosmeticDamageEnabled: boolean;
 }
 
 export interface RaceConfig {
@@ -191,6 +217,8 @@ export interface StoryDialogueLine {
   expression?: StoryExpression;
 }
 
+export type WeatherMode = 'dry' | 'wet';
+
 export interface StoryChapter {
   id: string;
   chapterNumber: number;
@@ -209,6 +237,15 @@ export interface StoryChapter {
   targetPosition: number;
   bonusRs: number;
   ghostPaceFactor: number;
+  hardAi?: boolean;
+  conditionBadge?: string;
+  weather?: WeatherMode;
+  powerMultiplier?: number;
+  steeringMultiplier?: number;
+  startAtBack?: boolean;
+  mandatoryPitStops?: number;
+  requireBeatGhostLap?: boolean;
+  restartPenaltyAfterLap1Sec?: number;
   unlocksCarId?: string;
   introDialogue: StoryDialogueLine[];
   winDialogue: StoryDialogueLine[];
@@ -227,4 +264,9 @@ export interface StoryResultSummary {
   unlockedCarId?: string;
   unlockedCarName?: string;
   beatGhost?: boolean;
+  beatGhostLap?: boolean;
+  playerBestLapMs?: number | null;
+  ghostBestLapMs?: number | null;
+  mandatoryPitMet?: boolean;
+  failureReason?: string;
 }

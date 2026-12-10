@@ -4,6 +4,13 @@ import { FORMULA_CARS, TYRE_COMPOUNDS, getCarById, getUpgradedCarSpecs } from '.
 import { getHelmetColors, NR_CHARACTER_PROFILE } from '../../data/characters';
 import { getTrackById } from '../../data/tracks';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
+import {
+  CarDynamicState,
+  createInitialCarDynamicState,
+  getWorldVelocity,
+  stepCarDynamics,
+} from '../../engine/carPhysics';
+import { clampAnisotropy, getCachedTextureMemoryBytes } from '../../engine/proceduralTextures';
 import { buildCircuitTrack, PitStation, TrackFrameSample } from '../../engine/trackBuilder';
 import { soundEngine } from '../../audio/soundEngine';
 import {
@@ -41,7 +48,13 @@ interface RaceSceneProps {
   onStoryComplete?: (
     chapterId: string,
     finishPosition: number,
-    beatGhost?: boolean
+    beatGhost?: boolean,
+    extra?: {
+      beatGhostLap?: boolean;
+      playerBestLapMs?: number | null;
+      ghostBestLapMs?: number | null;
+      pitStopsDone?: number;
+    }
   ) => StoryResultSummary | null;
   onMarkCutsceneSeen?: (key: string) => void;
   onLaunchStoryChapter?: (chapterId: string) => void;
@@ -85,8 +98,11 @@ interface RacerState {
   finished: boolean;
   finishTimeMs: number;
   laneOffset: number;
+  baseLaneOffset: number;
   aiTargetSpeedFactor: number;
   aiSteer: number;
+  dyn: CarDynamicState;
+  sprayMeshes?: THREE.Mesh[];
 }
 
 const VISUAL_GROUND_CLEARANCE = 0.012;
@@ -215,7 +231,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     bestLapMs: null,
     gapAheadMs: null,
     ghostGapSec: null,
+    ghostBestLapMs: null,
     ghostActive: false,
+    resetPenaltyMs: 0,
     drsAvailable: false,
     drsActive: false,
     cameraMode: settings.cameraMode,
@@ -247,6 +265,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   });
   const quickPitTriggerRef = useRef<(() => void) | null>(null);
   const resetCarTriggerRef = useRef<(() => void) | null>(null);
+  const pendingRestartPenaltyMsRef = useRef(0);
+  const currentPlayerLapRef = useRef(1);
+
+  useEffect(() => {
+    pendingRestartPenaltyMsRef.current = 0;
+    currentPlayerLapRef.current = 1;
+  }, [storyChapter?.id]);
 
   const isTouchDevice =
     typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -275,15 +300,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    const timeOfDay = raceConfig.timeOfDay ?? 'Evening';
-    const fogColor =
-      timeOfDay === 'Evening'
+    const activeStory = storyChapterRef.current;
+    const weatherMode = activeStory?.weather ?? 'dry';
+    const isWetWeather = weatherMode === 'wet';
+    const timeOfDay = activeStory?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
+    const fogColor = isWetWeather
+      ? 0x3b4554
+      : timeOfDay === 'Evening'
         ? 0x764956
         : timeOfDay === 'Morning'
           ? 0x9cb9d2
           : 0xa4c6e2;
-    const fogDensity =
-      timeOfDay === 'Evening' ? 0.00042 : timeOfDay === 'Morning' ? 0.00038 : 0.00028;
+    const fogDensity = isWetWeather
+      ? 0.00072
+      : timeOfDay === 'Evening'
+        ? 0.00042
+        : timeOfDay === 'Morning'
+          ? 0.00038
+          : 0.00028;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(fogColor);
@@ -308,7 +342,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = timeOfDay === 'Evening' ? 0.96 : 0.94;
+    renderer.toneMappingExposure = isWetWeather ? 0.85 : timeOfDay === 'Evening' ? 0.96 : 0.94;
     if (!isLow && !isMobileScreen) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -317,14 +351,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     container.appendChild(renderer.domElement);
 
     // Time-of-Day Natural Track Lighting: Low-intensity Hemisphere + Single Warm Directional Sun
-    const hemiSky =
-      timeOfDay === 'Evening'
+    const hemiSky = isWetWeather
+      ? 0x7a8a9e
+      : timeOfDay === 'Evening'
         ? 0xffc299
         : timeOfDay === 'Morning'
           ? 0xd4e6fa
           : 0xe8f3ff;
-    const hemiGround = timeOfDay === 'Evening' ? 0x1e1b1a : 0x242322;
-    const baseHemiIntensity = timeOfDay === 'Evening' ? 0.36 : timeOfDay === 'Morning' ? 0.42 : 0.45;
+    const hemiGround = isWetWeather ? 0x15181e : timeOfDay === 'Evening' ? 0x1e1b1a : 0x242322;
+    const baseHemiIntensity = isWetWeather
+      ? 0.5
+      : timeOfDay === 'Evening'
+        ? 0.36
+        : timeOfDay === 'Morning'
+          ? 0.42
+          : 0.45;
     const hemi = new THREE.HemisphereLight(
       hemiSky,
       hemiGround,
@@ -332,15 +373,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     );
     scene.add(hemi);
 
-    const sunColor =
-      timeOfDay === 'Evening'
+    const sunColor = isWetWeather
+      ? 0x9fb0c4
+      : timeOfDay === 'Evening'
         ? 0xffb46b
         : timeOfDay === 'Morning'
           ? 0xffe7c4
           : 0xfff5e4;
     const sun = new THREE.DirectionalLight(
       sunColor,
-      timeOfDay === 'Evening' ? 2.45 : timeOfDay === 'Morning' ? 2.2 : 2.35
+      isWetWeather ? 1.1 : timeOfDay === 'Evening' ? 2.45 : timeOfDay === 'Morning' ? 2.2 : 2.35
     );
     if (timeOfDay === 'Evening') {
       sun.position.set(-240, 68, -170);
@@ -368,15 +410,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     scene.add(sun);
     scene.add(sun.target);
 
-    // Build Circuit (mobile gets 512x512 asphalt maps, anisotropy <= 4, reduced scenery density)
+    // Build Circuit (preset-scaled textures, anisotropy capped per device/preset, wet weather, animated crowd & biomes)
     const isRealRace = raceConfig.raceCategory === 'Real Race';
+    const qualityPreset = settingsRef.current.graphicsQuality;
+    const carAniso = clampAnisotropy(
+      renderer.capabilities.getMaxAnisotropy(),
+      isMobileScreen,
+      qualityPreset
+    );
     const builtTrack = buildCircuitTrack(
       trackData,
       settingsRef.current.showRacingLine,
       renderer.capabilities.getMaxAnisotropy(),
       timeOfDay,
       isRealRace,
-      { isMobile: isMobileScreen }
+      { isMobile: isMobileScreen, quality: qualityPreset, weather: weatherMode }
     );
     scene.add(builtTrack.group);
 
@@ -431,17 +479,40 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     );
     const hyperBossCar = FORMULA_CARS.find((c) => c.design.isHyperPrototype);
     const hadesBossCar = FORMULA_CARS.find((c) => c.design.isHadesPrototype);
-    const activeStory = storyChapterRef.current;
-    const isStoryCh6 = Boolean(activeStory && activeStory.chapterNumber === 6);
+    const isStoryFinale = Boolean(activeStory && activeStory.chapterNumber === 10);
+    const isHardStoryAi = Boolean(activeStory?.hardAi);
+    const weatherGripMult = isWetWeather ? 0.8 : 1.0;
+    const powerMult = activeStory?.powerMultiplier ?? 1.0;
+    const steeringPenaltyMult = activeStory?.steeringMultiplier ?? 1.0;
+    const restartPenaltyMsPerHit = (activeStory?.restartPenaltyAfterLap1Sec ?? 0) * 1000;
+    let resetPenaltyMs = pendingRestartPenaltyMsRef.current;
+    pendingRestartPenaltyMsRef.current = 0;
+
+    const showVisualGhost = settingsRef.current.showHadesGhost !== false;
     const hasStoryGhost = Boolean(
       activeStory &&
-        activeStory.chapterNumber < 6 &&
-        settingsRef.current.showHadesGhost !== false &&
-        hadesBossCar
+        activeStory.chapterNumber < 10 &&
+        hadesBossCar &&
+        (showVisualGhost || activeStory.requireBeatGhostLap)
     );
     const customHelmetShell = helmetConfig ? getHelmetColors(helmetConfig).shell : undefined;
     const racers: RacerState[] = [];
     const totalRacers = 1 + raceConfig.aiCount;
+
+    // Lightweight rear spray geometry/material for High quality wet races ONLY (0 cost on Low/Medium)
+    const sprayGeo = isHigh && isWetWeather ? new THREE.ConeGeometry(0.28, 1.85, 6) : null;
+    if (sprayGeo) {
+      sprayGeo.rotateX(-Math.PI / 2);
+    }
+    const sprayBaseMat =
+      isHigh && isWetWeather
+        ? new THREE.MeshBasicMaterial({
+            color: 0xd8e2ee,
+            transparent: true,
+            opacity: 0.28,
+            depthWrite: false,
+          })
+        : null;
 
     const spawnRacer = (
       id: string,
@@ -459,6 +530,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             ? NR_CHARACTER_PROFILE.livery?.helmet
             : customHelmetShell
           : undefined,
+        quality: qualityPreset,
+        anisotropy: carAniso,
+        driverLabel: isPlayer ? (activeStory ? 'NR' : driverNameRef.current || 'Racer') : undefined,
+        tyreCompound: isPlayer ? raceConfig.startingTyre ?? 'Medium' : 'Medium',
       });
       scene.add(rig.group);
 
@@ -485,6 +560,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       rig.group.position.copy(pos);
       applyCarSurfaceOrientation(rig.group, heading, norm);
+
+      let sprayMeshes: THREE.Mesh[] | undefined;
+      if (sprayGeo && sprayBaseMat) {
+        const sMat = sprayBaseMat.clone();
+        const leftSpray = new THREE.Mesh(sprayGeo, sMat);
+        leftSpray.position.set(-0.74, 0.38, -2.55);
+        leftSpray.visible = false;
+        const rightSpray = new THREE.Mesh(sprayGeo, sMat);
+        rightSpray.position.set(0.74, 0.38, -2.55);
+        rightSpray.visible = false;
+        rig.group.add(leftSpray, rightSpray);
+        sprayMeshes = [leftSpray, rightSpray];
+      }
 
       racers.push({
         id,
@@ -520,21 +608,26 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         finished: false,
         finishTimeMs: 0,
         laneOffset,
+        baseLaneOffset: laneOffset,
         aiTargetSpeedFactor: aiFactor,
         aiSteer: 0,
+        dyn: createInitialCarDynamicState(heading, raceConfig.startingTyre ?? 'Medium'),
+        sprayMeshes,
       });
     };
 
-    // AI start ahead of player for exciting overtakes (Chapter 6 deploys solid Hades Underworld GT as main rival)
+    // AI start ahead of player for overtakes (Chapter 10 deploys solid Hades Underworld GT as main rival)
     for (let i = 0; i < raceConfig.aiCount; i++) {
-      const isSolidHadesSlot = Boolean(isStoryCh6 && i === 0);
+      const isSolidHadesSlot = Boolean(isStoryFinale && i === 0);
       const aiCar =
         isSolidHadesSlot && hadesBossCar && hadesBossCar.id !== playerCar.id
           ? hadesBossCar
           : isExtreme && !activeStory && i === 0 && hyperBossCar && hyperBossCar.id !== playerCar.id
             ? hyperBossCar
             : standardAiPool[i % standardAiPool.length];
-      const aiPace = difficultyBase + (i === 0 ? 0.04 : -i * 0.025);
+      const aiPace = isHardStoryAi
+        ? difficultyBase + (i === 0 ? 0.065 : -i * 0.014)
+        : difficultyBase + (i === 0 ? 0.04 : -i * 0.025);
       spawnRacer(
         `ai-${i}`,
         isSolidHadesSlot ? 'Hades' : `Driver #${aiCar.number}`,
@@ -545,17 +638,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       );
     }
 
-    // Player starts P4 (or back of grid); hero is always Nr in Story Mode
+    // Player starts P4 (or extra row back in Ch 7 back-of-grid penalty); hero is always Nr in Story Mode
+    const playerGridSlot = activeStory?.startAtBack ? raceConfig.aiCount + 1 : raceConfig.aiCount;
     spawnRacer(
       'player',
       activeStory ? NR_CHARACTER_PROFILE.name : driverNameRef.current || 'Racer',
       playerCar,
       true,
-      raceConfig.aiCount,
+      playerGridSlot,
       1
     );
 
-    // Ch 1-5 Hades Ghost Pace Car (translucent, zero collisions, excluded from racers/classification)
+    // Ch 1-9 Hades Ghost Pace Car (translucent, zero collisions, excluded from racers/classification)
     let ghostState: {
       rig: FormulaCarRig;
       arcS: number;
@@ -563,6 +657,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       totalMeters: number;
       speed: number;
       paceFactor: number;
+      lapStartMs: number;
+      bestLapMs: number | null;
+      expectedLapMs: number;
       pos: THREE.Vector3;
       prevPos: THREE.Vector3;
       heading: number;
@@ -574,8 +671,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       const ghostRig = buildFormulaCar(hadesBossCar, {
         castShadow: false,
         ghost: true,
-        ghostTrail: !isLow && !isMobileScreen,
+        ghostTrail: showVisualGhost && !isLow && !isMobileScreen,
       });
+      ghostRig.group.visible = showVisualGhost;
       scene.add(ghostRig.group);
       const gFrame0 = builtTrack.sampleAtArcLength(0);
       const gHeading0 = Math.atan2(gFrame0.tangent.x, gFrame0.tangent.z);
@@ -594,6 +692,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         totalMeters: 0,
         speed: 0,
         paceFactor: activeStory.ghostPaceFactor,
+        lapStartMs: 0,
+        bestLapMs: null,
+        expectedLapMs: 0,
         pos: gPos0,
         prevPos: gPos0.clone(),
         heading: gHeading0,
@@ -601,6 +702,31 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         normal: gFrame0.normal.clone(),
         prevNormal: gFrame0.normal.clone(),
       };
+    }
+
+    // Rain particle curtain for Wet mode ONLY on Medium and High (disabled completely on Low preset)
+    const rainCount = isWetWeather && !isLow ? (isHigh ? 750 : 380) : 0;
+    let rainPoints: THREE.Points | null = null;
+    let rainPositions: Float32Array | null = null;
+    if (rainCount > 0) {
+      rainPositions = new Float32Array(rainCount * 3);
+      for (let i = 0; i < rainCount; i++) {
+        rainPositions[i * 3] = (Math.random() - 0.5) * 90;
+        rainPositions[i * 3 + 1] = Math.random() * 26;
+        rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+      }
+      const rainGeo = new THREE.BufferGeometry();
+      rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+      const rainMat = new THREE.PointsMaterial({
+        color: 0xcbd5e1,
+        size: isHigh ? 0.2 : 0.17,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      });
+      rainPoints = new THREE.Points(rainGeo, rainMat);
+      rainPoints.frustumCulled = false;
+      scene.add(rainPoints);
     }
 
     const playerState = racers.find((r) => r.isPlayer)!;
@@ -656,6 +782,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       return { station: best, dist: bestDist, sampleDelta: bestSampleDelta };
     };
 
+    const applyInRaceResetPenalty = () => {
+      if (restartPenaltyMsPerHit > 0 && playerState.lap >= 2 && !playerState.finished) {
+        resetPenaltyMs += restartPenaltyMsPerHit;
+      }
+    };
+
     const resetRacerToTrackSample = (r: RacerState, sIdx: number, speed = 0) => {
       const sPos = builtTrack.samples[sIdx];
       const sTan = builtTrack.tangents[sIdx];
@@ -686,6 +818,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       r.bodyRoll = 0;
       r.bodyBounce = 0;
       r.speed = speed;
+      r.dyn.speedMs = speed;
+      r.dyn.vLat = 0;
+      r.dyn.yaw = sHeading;
+      r.dyn.yawRate = 0;
+      r.dyn.bodyPitch = 0;
+      r.dyn.bodyRoll = 0;
+      r.dyn.bodyBounce = 0;
     };
 
     const startPitStop = (station: PitStation) => {
@@ -712,7 +851,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       soundEngine.playPitWheelGuns();
     };
 
-    // Input handling
+    let pendingShiftUp = false;
+    let pendingShiftDown = false;
     const keys: Record<string, boolean> = {};
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
@@ -720,6 +860,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       if (code === 'Escape' || code === 'KeyP') {
         setIsPaused((prev) => !prev);
+      } else if (code === 'KeyE' && !pausedRef.current) {
+        pendingShiftUp = true;
+      } else if (code === 'KeyQ' && !pausedRef.current) {
+        pendingShiftDown = true;
       } else if (code === 'KeyC') {
         const idx = CAMERA_ORDER.indexOf(cameraModeRef.current);
         const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
@@ -737,6 +881,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       } else if (isPitting && code === 'Digit3') {
         nextPitTyreRef.current = 'Hard';
       } else if (code === 'KeyR' && !pausedRef.current && !isPitting) {
+        applyInRaceResetPenalty();
         resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
         camSnapRequested = true;
       }
@@ -785,6 +930,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     resetCarTriggerRef.current = () => {
       if (pausedRef.current || isPitting) return;
+      applyInRaceResetPenalty();
       resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
       camSnapRequested = true;
     };
@@ -806,12 +952,40 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     soundEngine.startCrowd();
     soundEngine.updateCrowd(0.55);
 
-    // Physics constants derived from selected car specs + installed upgrades
+    // Physics constants derived from selected car specs + installed upgrades for AI & ghost scaling
     const effectiveSpecs = getUpgradedCarSpecs(playerCar.specs, carUpgrades);
     const maxSpeedMs = (effectiveSpecs.maxSpeedKmh / 3.6) * 0.92;
     const accelRate = 24 + (effectiveSpecs.acceleration / 100) * 16;
     const brakeRate = 38 + (effectiveSpecs.braking / 100) * 20;
-    const steerResponsiveness = 1.65 + (effectiveSpecs.handling / 100) * 0.85;
+
+    if (ghostState) {
+      let simArcS = 0;
+      let simSpeed = maxSpeedMs * ghostState.paceFactor;
+      let simTime = 0;
+      const gDt = 0.05;
+      let iters = 0;
+      const simFarSteps = Math.max(24, Math.round((95 / builtTrack.totalLength) * totalSamples));
+      while (simArcS < builtTrack.totalLength && iters < 20000) {
+        const gIdx = Math.min(
+          totalSamples - 1,
+          Math.floor((simArcS / Math.max(1, builtTrack.totalLength)) * totalSamples)
+        );
+        const curTan = builtTrack.tangents[gIdx];
+        const farTan = builtTrack.tangents[(gIdx + simFarSteps) % totalSamples];
+        const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
+        const cornerMult = Math.max(0.55, 1 - cornerSharpness * 0.85);
+        const targetSpeed = maxSpeedMs * ghostState.paceFactor * cornerMult;
+        simSpeed =
+          simSpeed < targetSpeed
+            ? Math.min(targetSpeed, simSpeed + accelRate * 0.9 * gDt)
+            : Math.max(targetSpeed, simSpeed - brakeRate * 0.65 * gDt);
+        simArcS += Math.max(5, simSpeed) * gDt;
+        simTime += gDt;
+        iters++;
+      }
+      ghostState.expectedLapMs = Math.round(simTime * 1000);
+      ghostState.bestLapMs = ghostState.expectedLapMs;
+    }
     let resultsReported = false;
     let lastGear = 'N';
     let crowdBoostTimer = 0;
@@ -914,6 +1088,71 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const desiredCamPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3();
 
+    // Pooled Zero-Allocation Smoke & Bottoming Spark Particle Bursts (never marks the road)
+    const fxCount = isLow ? 20 : isHigh ? 56 : 36;
+    const fxPositions = new Float32Array(fxCount * 3);
+    const fxColors = new Float32Array(fxCount * 3);
+    const fxVelocities = new Float32Array(fxCount * 3);
+    const fxLife = new Float32Array(fxCount);
+    const fxGeo = new THREE.BufferGeometry();
+    fxGeo.setAttribute('position', new THREE.BufferAttribute(fxPositions, 3));
+    fxGeo.setAttribute('color', new THREE.BufferAttribute(fxColors, 3));
+    const fxMat = new THREE.PointsMaterial({
+      size: 0.42,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
+    const fxPoints = new THREE.Points(fxGeo, fxMat);
+    fxPoints.frustumCulled = false;
+    scene.add(fxPoints);
+    let fxCursor = 0;
+
+    // High-Quality Soft Feathered Exhaust Heat Shimmer Sprite
+    let shimmerMesh: THREE.Mesh | null = null;
+    if (isHigh) {
+      const shCanvas = document.createElement('canvas');
+      shCanvas.width = 64;
+      shCanvas.height = 128;
+      const shCtx = shCanvas.getContext('2d');
+      if (shCtx) {
+        const g = shCtx.createRadialGradient(32, 48, 2, 32, 64, 52);
+        g.addColorStop(0, 'rgba(255, 220, 185, 0.55)');
+        g.addColorStop(0.5, 'rgba(255, 255, 255, 0.22)');
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        shCtx.fillStyle = g;
+        shCtx.fillRect(0, 0, 64, 128);
+      }
+      const shTex = new THREE.CanvasTexture(shCanvas);
+      const shMat = new THREE.MeshBasicMaterial({
+        map: shTex,
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+      });
+      shimmerMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 1.35), shMat);
+      shimmerMesh.rotation.x = -Math.PI / 2;
+      shimmerMesh.position.set(0, 0.44, 2.75);
+      playerState.rig.bodyPivot.add(shimmerMesh);
+    }
+
+    const baseCameraFov = isPortrait ? 74 : 64;
+    let lastHapticMs = 0;
+    const pulseTouchHaptic = (ms: number) => {
+      if (!settingsRef.current.touchHaptics) return;
+      const tNow = performance.now();
+      if (tNow - lastHapticMs < 140) return;
+      lastHapticMs = tNow;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(ms);
+        }
+      } catch {
+        // Ignore blocked vibrate
+      }
+    };
+
     // Rolling FPS Watchdog: lowers quality if average FPS stays below 40 for 3+ consecutive seconds
     let activeWatchdogQuality: GraphicsQuality = settingsRef.current.graphicsQuality;
     let fpsFrames = 0;
@@ -973,59 +1212,90 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           soundEngine.playPitComplete();
         }
       } else {
-        // Player Physics (scaled by Real Race tyre compound, tyre wear & fuel state)
+        // Full Pacejka-lite Tyre, Weight Transfer, Aero/DRS/Slipstream & Surface Dynamics
         const compound = TYRE_COMPOUNDS[activeTyre];
-        const tyreGripScale = isRealRace
-          ? compound.gripMult * (0.72 + (tyrePct / 100) * 0.28)
-          : 1.0;
-        const tyreAccelScale = isRealRace
-          ? compound.accelMult * (0.8 + (tyrePct / 100) * 0.2)
-          : 1.0;
-        const outOfFuel = isRealRace && fuelPct <= 0.1;
+        const curProj = projectRacerOnSpline(playerState, playerState.sampleIdx);
+        const curFrame = curProj.frame;
+        const curDx = playerState.pos.x - curFrame.point.x;
+        const curDz = playerState.pos.z - curFrame.point.z;
+        const curLat = curDx * curFrame.binormal.x + curDz * curFrame.binormal.z;
+        const nearestPit = isRealRace ? findNearestPitStation() : null;
+        const insidePitApron = nearestPit !== null && nearestPit.dist < 14.5;
 
-        const effectiveMax = outOfFuel ? 32 : maxSpeedMs * (drsBoost ? 1.07 : 1.0);
+        const rawSurface = builtTrack.classifySurface(playerState.sampleIdx, curLat);
+        const surface = insidePitApron ? 'runoff' : rawSurface;
+        const puddleFactor = isWetWeather
+          ? builtTrack.getPuddleFactor(playerState.pos.x, playerState.pos.z)
+          : 0;
 
-        if (throttle > 0) {
-          const speedRatio = Math.max(0, playerState.speed / effectiveMax);
-          const accelCurve = 1.05 - speedRatio * 0.62;
-          playerState.speed += accelRate * tyreAccelScale * accelCurve * throttle * dt;
-        } else if (brake > 0) {
-          if (playerState.speed > 1) {
-            playerState.speed -= brakeRate * (0.78 + tyreGripScale * 0.22) * brake * dt;
-          } else {
-            playerState.speed = Math.max(-18, playerState.speed - 14 * brake * dt);
+        // Check slipstream within 15m behind any ahead car
+        let hasSlipstream = false;
+        const fwdXNow = Math.sin(playerState.heading);
+        const fwdZNow = Math.cos(playerState.heading);
+        for (let i = 0; i < racers.length; i++) {
+          const other = racers[i];
+          if (other.isPlayer) continue;
+          const rx = other.pos.x - playerState.pos.x;
+          const rz = other.pos.z - playerState.pos.z;
+          const along = rx * fwdXNow + rz * fwdZNow;
+          if (along > 2.5 && along <= 15.0) {
+            const latSep = Math.abs(rx * fwdZNow - rz * fwdXNow);
+            if (latSep < 3.0) {
+              hasSlipstream = true;
+              break;
+            }
           }
-        } else {
-          playerState.speed *= Math.exp(-0.55 * dt);
         }
 
-        playerState.speed = Math.min(effectiveMax, playerState.speed);
+        const outOfFuel = isRealRace && fuelPct <= 0.1;
+        const dyn = playerState.dyn;
+        dyn.fuelPct = fuelPct;
+        dyn.tyrePct = tyrePct;
+        dyn.tyreCompound = activeTyre;
 
-        // Realistic Steering & High-Speed Corner Grip
-        const absSteer = Math.abs(steerInput);
-        const speedRatioLocal = Math.min(1, Math.abs(playerState.speed) / Math.max(1, effectiveMax));
-        const speedFactor = Math.min(1, Math.abs(playerState.speed) / 14);
-        const highSpeedStability = 1 - Math.min(0.56, speedRatioLocal * 0.56);
-        const frontEndBite =
-          brake > 0 ? 1.2 : throttle > 0.75 && speedRatioLocal > 0.62 ? 0.74 : 1.0;
-        const dirSign = playerState.speed >= -0.1 ? 1 : -1;
-        playerState.heading +=
-          steerInput *
-          steerResponsiveness *
-          tyreGripScale *
-          speedFactor *
-          highSpeedStability *
-          frontEndBite *
-          dirSign *
-          dt;
+        stepCarDynamics(
+          dyn,
+          {
+            throttle,
+            brake,
+            steerInput,
+            drs: drsBoost > 0,
+            gearUpPressed: pendingShiftUp,
+            gearDownPressed: pendingShiftDown,
+          },
+          {
+            surface,
+            isWet: isWetWeather,
+            puddleFactor,
+            hasSlipstream,
+            powerMultiplier: powerMult,
+            steeringMultiplier: steeringPenaltyMult,
+            applyRealRaceWear: isRealRace,
+            speedCapMs: outOfFuel ? 32 : undefined,
+          },
+          playerCar.specs,
+          playerCar.physics,
+          carUpgrades,
+          {
+            handlingPreset: settingsRef.current.handlingPreset ?? 'Normal',
+            transmissionMode: settingsRef.current.transmissionMode ?? 'Automatic',
+            absEnabled: settingsRef.current.absEnabled !== false,
+            brakeBiasPct: settingsRef.current.brakeBias ?? Math.round(playerCar.physics.defaultBrakeBias * 100),
+          },
+          dt
+        );
+        pendingShiftUp = false;
+        pendingShiftDown = false;
 
-        if (absSteer > 0.35 && speedRatioLocal > 0.55) {
-          playerState.speed *= Math.exp(-absSteer * speedRatioLocal * 0.16 * dt);
-        }
+        playerState.heading = dyn.yaw;
+        playerState.speed = dyn.speedMs;
+        playerState.bodyRoll = dyn.bodyRoll;
+        playerState.bodyPitch = dyn.bodyPitch;
+        playerState.bodyBounce = dyn.bodyBounce;
 
-        // Advance planar position
-        playerState.pos.x += Math.sin(playerState.heading) * playerState.speed * dt;
-        playerState.pos.z += Math.cos(playerState.heading) * playerState.speed * dt;
+        const wVel = getWorldVelocity(dyn);
+        playerState.pos.x += wVel.vx * dt;
+        playerState.pos.z += wVel.vz * dt;
 
         // Sample spline height, heading & banking at continuous arc-length position
         const proj = projectRacerOnSpline(playerState, playerState.sampleIdx);
@@ -1040,27 +1310,31 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.smoothSplineHeading +=
           wrapAngleDiff(splineTanHeading, playerState.smoothSplineHeading) * splineHeadingAlpha;
 
-        const nearestPit = isRealRace ? findNearestPitStation() : null;
-        const insidePitApron = nearestPit !== null && nearestPit.dist < 14.5;
-
-        // Off-Track Gravel / Turf Slowdown (disabled inside Pit Lane Apron)
-        const offTrack = distFromCenter > builtTrack.halfWidth + 0.85 && !insidePitApron;
-        if (offTrack) {
-          playerState.speed *= Math.exp(-2.35 * dt);
+        const offTrack = (surface === 'gravel' || surface === 'grass') && !insidePitApron;
+        if (dyn.kerbIntensity > 0.35 || offTrack) {
           if (padConnected && Math.abs(playerState.speed) > 18) {
             triggerGamepadRumble(65, 0.18, 0.24);
           }
+          if (showTouchControls && Math.abs(playerState.speed) > 20) {
+            pulseTouchHaptic(12);
+          }
         }
 
-        // Hard safety barrier wall containment with speed scrub
-        const maxLateral = builtTrack.halfWidth + 2.8;
+        // Forgiving non-sticky barrier wall bounce & slide
+        const maxLateral = builtTrack.halfWidth + 2.85;
         if (distFromCenter > maxLateral) {
           const pushRatio = maxLateral / distFromCenter;
           playerState.pos.x = frame.point.x + dx * pushRatio;
           playerState.pos.z = frame.point.z + dz * pushRatio;
-          playerState.speed *= 0.72;
+          dyn.speedMs *= 0.8;
+          dyn.vLat *= 0.25;
+          dyn.yawRate *= 0.3;
+          playerState.speed = dyn.speedMs;
           if (padConnected) {
             triggerGamepadRumble(130, 0.35, 0.65);
+          }
+          if (showTouchControls) {
+            pulseTouchHaptic(22);
           }
 
           const fwdDot =
@@ -1070,8 +1344,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             fwdDot >= 0
               ? playerState.smoothSplineHeading
               : playerState.smoothSplineHeading + Math.PI;
-          playerState.heading +=
-            wrapAngleDiff(targetWallHeading, playerState.heading) * (1 - Math.exp(-16 * dt));
+          dyn.yaw += wrapAngleDiff(targetWallHeading, dyn.yaw) * (1 - Math.exp(-14 * dt));
+          playerState.heading = dyn.yaw;
         }
 
         // Exact road surface elevation at car's lateral offset + normalized car groundOffset
@@ -1085,23 +1359,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.smoothRoadY += (targetRoadY - playerState.smoothRoadY) * heightDamp;
         playerState.pos.y = playerState.smoothRoadY;
 
-        // Align chassis base frame directly to exact road surface normal (all 4 tyres match camber & slope)
+        // Align chassis base frame directly to exact road surface normal (all 4 tyres stay grounded)
         const normalDamp = 1 - Math.exp(-42 * dt);
         playerState.roadNormal.lerp(frame.normal, normalDamp).normalize();
-
-        // Zero-mean sprung body roll, dive/squat pitch, and bounce (rotates bodyPivot around ground contact, settles to 0 at rest)
-        const speedNormLoad = Math.min(1, Math.abs(playerState.speed) / Math.max(1, maxSpeedMs));
-        const bodyDamp = 1 - Math.exp(-12 * dt);
-        const targetBodyRoll = -steerInput * speedNormLoad * 0.032;
-        const targetBodyPitch =
-          playerState.speed > 2
-            ? brake * 0.014 - throttle * (1 - speedNormLoad * 0.7) * 0.01
-            : 0;
-        const targetBodyBounce =
-          speedNormLoad > 0.04 ? Math.sin(simTimeMs * 0.022) * speedNormLoad * 0.0025 : 0;
-        playerState.bodyRoll += (targetBodyRoll - playerState.bodyRoll) * bodyDamp;
-        playerState.bodyPitch += (targetBodyPitch - playerState.bodyPitch) * bodyDamp;
-        playerState.bodyBounce += (targetBodyBounce - playerState.bodyBounce) * bodyDamp;
 
         // Real Race fuel burn & tyre degradation
         if (isRealRace && !playerState.finished) {
@@ -1111,7 +1371,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           fuelPct = Math.max(0, fuelPct - baseFuelBurnPerSec * fuelMult * dt);
 
           const cornerStress =
-            Math.abs(steerInput) * 0.65 + (offTrack ? 1.1 : 0) + brake * 0.45;
+            Math.abs(steerInput) * 0.65 + (offTrack ? 1.1 : 0) + brake * 0.45 + dyn.smokeStrength * 0.6;
           const tyreMult = compound.wearMult * (0.45 + speedNormLocal * 0.65 + cornerStress);
           tyrePct = Math.max(0, tyrePct - baseTyreWearPerSec * tyreMult * dt);
 
@@ -1124,9 +1384,28 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       }
 
-      // AI Physics (meter-scaled corner look-ahead + spline height interpolation)
+      // AI Physics (meter-scaled corner look-ahead + spline height interpolation + Hard Story defense)
+      const pFrameNow = isHardStoryAi ? builtTrack.samples[playerState.sampleIdx] : null;
+      const pBinormNow = isHardStoryAi ? builtTrack.binormals[playerState.sampleIdx] : null;
+      const playerLatNow =
+        pFrameNow && pBinormNow
+          ? (playerState.pos.x - pFrameNow.x) * pBinormNow.x +
+            (playerState.pos.z - pFrameNow.z) * pBinormNow.z
+          : 0;
+      const playerProgNow = isHardStoryAi ? getRaceProgress(playerState) : 0;
+      const defendSampleWindow = Math.max(8, Math.round((26 / builtTrack.totalLength) * totalSamples));
+
       racers.forEach((r) => {
         if (r.isPlayer) return;
+
+        if (isHardStoryAi) {
+          const progDelta = getRaceProgress(r) - playerProgNow;
+          const desiredLane =
+            progDelta > 1 && progDelta < defendSampleWindow
+              ? THREE.MathUtils.clamp(playerLatNow, -2.6, 2.6)
+              : r.baseLaneOffset;
+          r.laneOffset += (desiredLane - r.laneOffset) * (1 - Math.exp(-3.2 * dt));
+        }
 
         const targetIdx = (r.sampleIdx + aiLookAheadSteps) % totalSamples;
         const targetBase = builtTrack.samples[targetIdx];
@@ -1138,23 +1417,26 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const curTan = builtTrack.tangents[r.sampleIdx];
         const farTan = builtTrack.tangents[farIdx];
         const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
-        const cornerMultiplier = Math.max(
-          isExtreme ? 0.56 : 0.46,
-          1 - cornerSharpness * (isExtreme ? 0.92 : 1.15)
-        );
+        const aggressiveAi = isExtreme || isHardStoryAi;
+        const wetAiCorner = isWetWeather ? 0.91 : 1.0;
+        const cornerMultiplier =
+          Math.max(
+            aggressiveAi ? 0.56 : 0.46,
+            1 - cornerSharpness * (aggressiveAi ? 0.88 : 1.15)
+          ) * wetAiCorner;
 
         const aiTopSpeed = maxSpeedMs * r.aiTargetSpeedFactor * cornerMultiplier;
         if (r.speed < aiTopSpeed) {
-          r.speed += accelRate * (isExtreme ? 0.98 : 0.85) * dt;
+          r.speed += accelRate * (aggressiveAi ? 0.98 : 0.85) * dt;
         } else {
-          r.speed -= brakeRate * 0.65 * dt;
+          r.speed -= brakeRate * 0.65 * weatherGripMult * dt;
         }
 
         const desiredHeading = Math.atan2(targetPtX - r.pos.x, targetPtZ - r.pos.z);
         const angleDiff = wrapAngleDiff(desiredHeading, r.heading);
-        const turnLimit = isExtreme ? 3.8 : 3.2;
+        const turnLimit = aggressiveAi ? 3.85 : 3.2;
         r.heading +=
-          THREE.MathUtils.clamp(angleDiff * (isExtreme ? 5.2 : 4.5), -turnLimit, turnLimit) * dt;
+          THREE.MathUtils.clamp(angleDiff * (aggressiveAi ? 5.4 : 4.5), -turnLimit, turnLimit) * dt;
         r.aiSteer +=
           (THREE.MathUtils.clamp(angleDiff * 1.8, -1, 1) - r.aiSteer) * (1 - Math.exp(-10 * dt));
 
@@ -1241,7 +1523,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       });
 
-      // Deterministic clean-line Hades Ghost pace update (Ch 1-5 only, no collisions)
+      // Deterministic clean-line Hades Ghost pace update (Ch 1-9, no collisions)
       if (ghostState) {
         const gIdx = Math.min(
           totalSamples - 1,
@@ -1259,9 +1541,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           ghostState.speed = Math.max(targetGhostSpeed, ghostState.speed - brakeRate * 0.65 * dt);
         }
 
+        const prevGhostArcS = ghostState.arcS;
         const stepDist = ghostState.speed * dt;
         ghostState.totalMeters += stepDist;
         ghostState.arcS = (ghostState.arcS + stepDist) % builtTrack.totalLength;
+        if (prevGhostArcS > builtTrack.totalLength * 0.85 && ghostState.arcS < builtTrack.totalLength * 0.15) {
+          const gLapMs = Math.round(simTimeMs - ghostState.lapStartMs);
+          if (gLapMs > 12000 && (ghostState.bestLapMs === null || gLapMs < ghostState.bestLapMs)) {
+            ghostState.bestLapMs = gLapMs;
+          }
+          ghostState.lapStartMs = simTimeMs;
+        }
         const gFrame = builtTrack.sampleAtArcLength(ghostState.arcS);
         ghostState.heading = Math.atan2(gFrame.tangent.x, gFrame.tangent.z);
         ghostState.normal.copy(gFrame.normal);
@@ -1362,6 +1652,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         nextPitTyreRef.current = pad.pitCompound;
       }
       if (pad.resetPressed && !isPitting) {
+        applyInRaceResetPenalty();
         resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
         camSnapRequested = true;
       }
@@ -1474,7 +1765,39 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 : pivot.position.y;
             pivot.position.y = baseY;
           });
+
+          if (r.sprayMeshes) {
+            const speedNormSpray = THREE.MathUtils.clamp(
+              (Math.abs(r.speed) - 10) / Math.max(1, maxSpeedMs),
+              0,
+              1
+            );
+            const showSpray = speedNormSpray > 0.04;
+            r.sprayMeshes.forEach((mesh) => {
+              mesh.visible = showSpray;
+              if (showSpray) {
+                mesh.scale.set(0.75 + speedNormSpray * 0.6, 0.75 + speedNormSpray * 0.55, 0.6 + speedNormSpray * 1.45);
+                const mat = mesh.material as THREE.MeshBasicMaterial;
+                mat.opacity = 0.08 + speedNormSpray * 0.24;
+              }
+            });
+          }
         });
+
+        if (rainPoints && rainPositions) {
+          const px = playerState.pos.x;
+          const py = playerState.pos.y;
+          const pz = playerState.pos.z;
+          const fallStep = 28 * frameDt;
+          for (let i = 0; i < rainCount; i++) {
+            const idx3 = i * 3;
+            let ry = rainPositions[idx3 + 1] - fallStep;
+            if (ry < 0) ry += 26;
+            rainPositions[idx3 + 1] = ry;
+          }
+          rainPoints.position.set(px, py - 1, pz);
+          (rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+        }
 
         if (ghostState) {
           renderPos.lerpVectors(ghostState.prevPos, ghostState.pos, alpha);
@@ -1488,20 +1811,97 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           });
         }
 
-        // Brake light & throttle-reactive exhaust glow intensity
+        // Brake light, glowing brake discs, smoke/bottoming burst & exhaust shimmer (no persistent road marks)
         const rearMat = playerState.rig.rearLight.material as THREE.MeshStandardMaterial;
         rearMat.emissiveIntensity = brake > 0 ? 3.5 : 1.1;
+        if (playerState.rig.brakeGlowMats) {
+          const glowInt = playerState.dyn.brakeGlow * 3.2;
+          playerState.rig.brakeGlowMats.forEach((bm) => {
+            bm.emissiveIntensity = glowInt;
+          });
+        }
+
+        if (shimmerMesh) {
+          const smat = shimmerMesh.material as THREE.MeshBasicMaterial;
+          smat.opacity = 0.04 + exhaustDrive * 0.08;
+          shimmerMesh.position.y = 0.44 + Math.sin(simTimeMs * 0.05) * 0.025;
+        }
+
+        // Update pooled mid-air smoke/spark burst particles
+        const emitSpark =
+          settingsRef.current.cosmeticDamageEnabled !== false &&
+          playerState.dyn.bottomingSparkStrength > 0.25;
+        const emitSmoke = playerState.dyn.smokeStrength > 0.24 && Math.abs(playerState.speed) > 10;
+        if (raceStarted && (emitSpark || emitSmoke)) {
+          const idx3 = fxCursor * 3;
+          const backX = Math.sin(playerState.heading);
+          const backZ = Math.cos(playerState.heading);
+          const sideSign = fxCursor % 2 === 0 ? 1 : -1;
+          fxPositions[idx3] = playerState.pos.x - backX * 1.45 - backZ * sideSign * 0.85;
+          fxPositions[idx3 + 1] = playerState.pos.y + (emitSpark ? 0.16 : 0.28);
+          fxPositions[idx3 + 2] = playerState.pos.z - backZ * 1.45 + backX * sideSign * 0.85;
+          fxVelocities[idx3] = (Math.random() - 0.5) * 1.6 - backX * 2.5;
+          fxVelocities[idx3 + 1] = emitSpark ? 2.8 + Math.random() * 1.6 : 1.1 + Math.random() * 0.8;
+          fxVelocities[idx3 + 2] = (Math.random() - 0.5) * 1.6 - backZ * 2.5;
+          if (emitSpark) {
+            fxColors[idx3] = 1.0;
+            fxColors[idx3 + 1] = 0.55;
+            fxColors[idx3 + 2] = 0.12;
+          } else {
+            const sTone = isWetWeather ? 0.72 : 0.85;
+            fxColors[idx3] = sTone;
+            fxColors[idx3 + 1] = sTone;
+            fxColors[idx3 + 2] = sTone;
+          }
+          fxLife[fxCursor] = emitSpark ? 0.24 : 0.36;
+          fxCursor = (fxCursor + 1) % fxCount;
+        }
+        for (let i = 0; i < fxCount; i++) {
+          const i3 = i * 3;
+          if (fxLife[i] > 0) {
+            fxLife[i] -= frameDt;
+            fxPositions[i3] += fxVelocities[i3] * frameDt;
+            fxPositions[i3 + 1] += fxVelocities[i3 + 1] * frameDt;
+            fxPositions[i3 + 2] += fxVelocities[i3 + 2] * frameDt;
+            fxVelocities[i3 + 1] -= 4.5 * frameDt;
+          } else {
+            fxPositions[i3 + 1] = -999;
+          }
+        }
+        (fxGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+        (fxGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
 
         // If player finished, show full race scoreboard with realistic finish times/gaps & award prize Rs
         if (playerState.finished && !resultsReported) {
           resultsReported = true;
-          const sorted = [...racers].sort((a, b) => {
+          const baseSorted = [...racers].sort((a, b) => {
             if (a.finished && b.finished) return a.finishTimeMs - b.finishTimeMs;
             if (a.finished) return -1;
             if (b.finished) return 1;
             return getRaceProgress(b) - getRaceProgress(a);
           });
-          const playerFinishPos = sorted.findIndex((r) => r.isPlayer) + 1;
+          const rawPlayerFinishMs = playerState.finishTimeMs;
+          const avgLapMs = Math.max(18000, rawPlayerFinishMs / Math.max(1, raceConfig.laps));
+          const playerProg = getRaceProgress(playerState);
+          const timedEntries = baseSorted.map((r) => {
+            if (r.finished) {
+              const totalTimeMs = r.isPlayer ? r.finishTimeMs + resetPenaltyMs : r.finishTimeMs;
+              return { racer: r, totalTimeMs };
+            }
+            const gapSamples = Math.max(1, playerProg - getRaceProgress(r));
+            const paceScale = 1 / Math.max(0.65, r.aiTargetSpeedFactor);
+            return {
+              racer: r,
+              totalTimeMs: Math.round(
+                rawPlayerFinishMs + (gapSamples / totalSamples) * avgLapMs * paceScale
+              ),
+            };
+          });
+          if (resetPenaltyMs > 0) {
+            timedEntries.sort((a, b) => a.totalTimeMs - b.totalTimeMs);
+          }
+
+          const playerFinishPos = timedEntries.findIndex((entry) => entry.racer.isPlayer) + 1;
           const basePrize =
             playerFinishPos === 1
               ? 55000
@@ -1529,29 +1929,34 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             const playerProgMeters =
               ((getRaceProgress(playerState) - totalSamples) / totalSamples) * builtTrack.totalLength;
             const beatGhost = ghostState ? playerProgMeters >= ghostState.totalMeters : false;
+            const finalGhostBestLapMs = ghostState
+              ? ghostState.bestLapMs ?? ghostState.expectedLapMs
+              : null;
+            const finalPlayerBestLapMs =
+              playerState.bestLapMs ?? Math.round(rawPlayerFinishMs / Math.max(1, raceConfig.laps));
+            const beatGhostLap = Boolean(
+              finalGhostBestLapMs !== null &&
+                finalPlayerBestLapMs !== null &&
+                finalPlayerBestLapMs <= finalGhostBestLapMs
+            );
             const outcome = onStoryCompleteRef.current(
               storyChapterRef.current.id,
               playerFinishPos,
-              beatGhost
+              beatGhost,
+              {
+                beatGhostLap,
+                playerBestLapMs: finalPlayerBestLapMs,
+                ghostBestLapMs: finalGhostBestLapMs,
+                pitStopsDone,
+              }
             );
             setStoryResult(outcome);
           }
 
-          const avgLapMs = Math.max(18000, playerState.finishTimeMs / Math.max(1, raceConfig.laps));
-          const playerProg = getRaceProgress(playerState);
-          const provisionalTimes = sorted.map((r) => {
-            if (r.finished) return r.finishTimeMs;
-            const gapSamples = Math.max(1, playerProg - getRaceProgress(r));
-            const paceScale = 1 / Math.max(0.65, r.aiTargetSpeedFactor);
-            return Math.round(
-              playerState.finishTimeMs + (gapSamples / totalSamples) * avgLapMs * paceScale
-            );
-          });
-          const leaderTimeMs = provisionalTimes[0] ?? playerState.finishTimeMs;
+          const leaderTimeMs = timedEntries[0]?.totalTimeMs ?? playerState.finishTimeMs;
 
           setResults(
-            sorted.map((r, idx) => {
-              const totalTimeMs = provisionalTimes[idx];
+            timedEntries.map(({ racer: r, totalTimeMs }, idx) => {
               const gapMs = Math.max(0, totalTimeMs - leaderTimeMs);
               const bestLapMs =
                 r.bestLapMs ?? Math.round(totalTimeMs / Math.max(1, raceConfig.laps));
@@ -1572,18 +1977,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       }
 
-      // Engine, Rival Proximity & Crowd Audio Telemetry
+      // Engine, Rival Proximity, Tyre Squeal, Kerb Rumble, Wind & Grandstand Crowd Audio
       const speedNorm = Math.min(1, Math.abs(playerState.speed) / maxSpeedMs);
+      const speedKmhNow = Math.abs(playerState.speed) * 3.6;
+      const dynGear = playerState.dyn.gear;
       const gearNum =
-        playerState.speed < -0.5
+        playerState.speed < -0.5 || dynGear < 0
           ? 'R'
-          : playerState.speed < 1.5 && throttle === 0
+          : Math.abs(playerState.speed) < 1.5 && throttle === 0
             ? 'N'
-            : String(Math.min(8, Math.max(1, Math.floor(speedNorm * 7.9) + 1)));
+            : String(Math.min(8, Math.max(1, dynGear)));
       const rpmRatio =
         gearNum === 'N'
           ? 0.18 + throttle * 0.25
-          : ((speedNorm * 8) % 1) * 0.65 + 0.32;
+          : playerState.dyn.rpmRatio;
 
       if (gearNum !== lastGear) {
         const prevG = Number(lastGear);
@@ -1600,6 +2007,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           throttle,
           isPitting
         );
+        soundEngine.updateSurfaceAudio(
+          speedKmhNow,
+          raceStarted ? playerState.dyn.smokeStrength : 0,
+          raceStarted ? playerState.dyn.kerbIntensity : 0,
+          isWetWeather
+        );
 
         // Closest AI car proximity for Doppler hum
         let closestRivalDist = Infinity;
@@ -1615,26 +2028,53 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const rivalProx = closestRivalDist < 32 ? 1 - closestRivalDist / 32 : 0;
         soundEngine.updateNearbyRival(rivalProx, closestProfile);
 
-        // Crowd roar swells near grandstands, on start, overtakes, and finish
-        const nearStartGrandstand =
+        // Grandstand proximity & final-lap crowd roar
+        let minStandDist = Infinity;
+        for (let s = 0; s < builtTrack.standPositions.length; s++) {
+          const d = builtTrack.standPositions[s].distanceTo(playerState.pos);
+          if (d < minStandDist) minStandDist = d;
+        }
+        const nearGrandstand =
+          minStandDist < 95 ||
           playerState.sampleIdx < nearStartThreshold ||
           playerState.sampleIdx > totalSamples - nearStartThreshold;
+        const standProximityGain = minStandDist < 95 ? (1 - minStandDist / 95) * 0.42 : 0;
         const cheerLevel = playerState.finished
-          ? 0.95
+          ? 0.96
           : !raceStarted
             ? 0.65
             : crowdBoostTimer > 0
-              ? 0.9
-              : nearStartGrandstand
-                ? 0.72
-                : 0.3 + speedNorm * 0.22;
+              ? 0.92
+              : Math.min(0.95, 0.26 + standProximityGain + (nearGrandstand ? 0.14 : 0) + (playerState.lap >= raceConfig.laps ? 0.16 : 0) + speedNorm * 0.18);
         soundEngine.updateCrowd(cheerLevel);
+        builtTrack.updateEnvironment(
+          simTimeMs / 1000,
+          playerState.pos,
+          cheerLevel,
+          playerState.lap,
+          raceConfig.laps,
+          speedKmhNow
+        );
       } else {
         soundEngine.updateNearbyRival(0, 'v6-hybrid');
+        soundEngine.updateSurfaceAudio(0, 0, 0, isWetWeather);
         soundEngine.updateCrowd(0.95);
+        builtTrack.updateEnvironment(
+          simTimeMs / 1000,
+          playerState.pos,
+          0.95,
+          playerState.lap,
+          raceConfig.laps,
+          0
+        );
       }
 
-      // Smooth Frame-Rate-Independent Camera Update (anchored to interpolated player transform)
+      // Dynamic Speed-Widening Camera FOV (+12 deg at top speed), Corner Look-Ahead & Subtle Shake
+      const desiredFov = baseCameraFov + Math.pow(speedNorm, 1.25) * 12;
+      if (Math.abs(desiredFov - camera.fov) > 0.08) {
+        camera.fov = desiredFov;
+        camera.updateProjectionMatrix();
+      }
       const camAlpha = raceStarted ? THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1) : 1;
       const camPlayerPos = renderPos.lerpVectors(playerState.prevPos, playerState.pos, camAlpha);
       const camPlayerHeading = lerpAngle(playerState.prevHeading, playerState.heading, camAlpha);
@@ -1643,9 +2083,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (mode === 'Cockpit') {
         const fwdX = Math.sin(camPlayerHeading);
         const fwdZ = Math.cos(camPlayerHeading);
+        const shakeAmt =
+          (speedNorm * speedNorm * 0.004 + playerState.dyn.kerbIntensity * 0.014) *
+          (raceStarted ? 1 : 0);
         desiredCamPos.set(
-          camPlayerPos.x + fwdX * 0.15,
-          camPlayerPos.y + 0.92,
+          camPlayerPos.x + fwdX * 0.15 + Math.sin(simTimeMs * 0.08) * shakeAmt,
+          camPlayerPos.y + 0.92 + Math.cos(simTimeMs * 0.11) * shakeAmt,
           camPlayerPos.z + fwdZ * 0.15
         );
         desiredLook.set(
@@ -1665,19 +2108,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             (1 - Math.exp(-headRate * frameDt));
         }
 
+        // Subtle corner look-ahead blending spline heading into target look point
+        const lookAheadHeading = lerpAngle(camPlayerHeading, playerState.smoothSplineHeading, 0.25);
         const fwdX = Math.sin(smoothCamHeading);
         const fwdZ = Math.cos(smoothCamHeading);
         const dist = mode === 'Far Chase' ? 10.5 : mode === 'TV Pod' ? 3.1 : 6.8;
         const heightOffset = mode === 'Far Chase' ? 3.8 : mode === 'TV Pod' ? 1.55 : 2.35;
+        const shake =
+          (speedNorm * speedNorm * 0.005 + playerState.dyn.kerbIntensity * 0.016) *
+          (raceStarted ? 1 : 0);
         desiredCamPos.set(
-          camPlayerPos.x - fwdX * dist,
-          camPlayerPos.y + heightOffset,
+          camPlayerPos.x - fwdX * dist + Math.sin(simTimeMs * 0.07) * shake,
+          camPlayerPos.y + heightOffset + Math.cos(simTimeMs * 0.09) * shake,
           camPlayerPos.z - fwdZ * dist
         );
         desiredLook.set(
-          camPlayerPos.x + Math.sin(camPlayerHeading) * 9,
+          camPlayerPos.x + Math.sin(lookAheadHeading) * 9.5,
           camPlayerPos.y + 0.75,
-          camPlayerPos.z + Math.cos(camPlayerHeading) * 9
+          camPlayerPos.z + Math.cos(lookAheadHeading) * 9.5
         );
 
         if (camSnapRequested || !camInitialized) {
@@ -1701,9 +2149,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       }
       renderer.render(scene, camera);
 
-      // Sync HUD ~20 times/sec
+      // Sync HUD ~20 times/sec & expose lightweight perf stats for verification
       if (now - lastHudSync > 50) {
         lastHudSync = now;
+        (window as unknown as Record<string, unknown>).__indusPerfStats = {
+          quality: qualityPreset,
+          triangles: renderer.info.render.triangles,
+          calls: renderer.info.render.calls,
+          textures: renderer.info.memory.textures,
+          textureMemoryMB: +(getCachedTextureMemoryBytes() / (1024 * 1024)).toFixed(2),
+          frameTimeMs: +(frameDt * 1000).toFixed(2),
+        };
         const ranked = [...racers].sort((a, b) => {
           if (a.finished && b.finished) return a.finishTimeMs - b.finishTimeMs;
           if (a.finished) return -1;
@@ -1764,6 +2220,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           nearestPitInfo.sampleDelta <= pitQuickSamples &&
           (fuelPct < 94 || tyrePct < 94);
 
+        currentPlayerLapRef.current = playerState.lap;
         setTelemetry({
           speedKmh: Math.round(Math.abs(playerState.speed) * 3.6),
           rpmRatio,
@@ -1776,7 +2233,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           bestLapMs: playerState.bestLapMs,
           gapAheadMs,
           ghostGapSec,
-          ghostActive: Boolean(ghostState),
+          ghostBestLapMs: ghostState ? ghostState.bestLapMs ?? ghostState.expectedLapMs : null,
+          ghostActive: Boolean(ghostState) && (showVisualGhost || Boolean(activeStory?.requireBeatGhostLap)),
+          resetPenaltyMs,
           drsAvailable: raceStarted && !playerState.finished && playerState.speed > 25,
           drsActive: drsBoost > 0,
           cameraMode: cameraModeRef.current,
@@ -1829,7 +2288,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           materials.forEach((material) => {
             for (const value of Object.values(material)) {
-              if (value instanceof THREE.Texture) value.dispose();
+              if (value instanceof THREE.Texture && !value.userData?.sharedCached) {
+                value.dispose();
+              }
             }
             material.dispose();
           });
@@ -1843,6 +2304,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   }, [raceConfig, carUpgrades, raceKey]);
 
   const handleRestart = () => {
+    if (
+      !results &&
+      storyChapter?.restartPenaltyAfterLap1Sec &&
+      currentPlayerLapRef.current >= 2
+    ) {
+      pendingRestartPenaltyMsRef.current += storyChapter.restartPenaltyAfterLap1Sec * 1000;
+    } else if (results) {
+      pendingRestartPenaltyMsRef.current = 0;
+    }
     setIsPaused(false);
     setResults(null);
     setStoryResult(null);

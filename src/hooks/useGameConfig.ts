@@ -54,8 +54,9 @@ function detectIsTouchDevice(): boolean {
 }
 
 function getDefaultSettings(): GameSettings {
+  const isTouch = detectIsTouchDevice();
   return {
-    graphicsQuality: detectIsTouchDevice() ? 'Low' : 'Medium',
+    graphicsQuality: isTouch ? 'Low' : 'Medium',
     soundVolume: 75,
     musicVolume: 45,
     cameraMode: 'Chase',
@@ -69,6 +70,11 @@ function getDefaultSettings(): GameSettings {
     touchHaptics: true,
     skipStoryDialogue: false,
     showHadesGhost: true,
+    handlingPreset: 'Normal',
+    transmissionMode: 'Automatic',
+    absEnabled: true,
+    brakeBias: 56,
+    cosmeticDamageEnabled: true,
   };
 }
 
@@ -119,6 +125,14 @@ export function useGameConfig() {
       touchControlOpacity: Math.min(80, Math.max(25, Number(loaded.touchControlOpacity) || 45)),
       skipStoryDialogue: Boolean(loaded.skipStoryDialogue),
       showHadesGhost: loaded.showHadesGhost !== false,
+      handlingPreset:
+        loaded.handlingPreset === 'Beginner' || loaded.handlingPreset === 'Pro'
+          ? loaded.handlingPreset
+          : 'Normal',
+      transmissionMode: loaded.transmissionMode === 'Manual' ? 'Manual' : 'Automatic',
+      absEnabled: loaded.absEnabled !== false,
+      brakeBias: Math.min(66, Math.max(48, Number(loaded.brakeBias) || 56)),
+      cosmeticDamageEnabled: loaded.cosmeticDamageEnabled !== false,
     };
   });
 
@@ -175,8 +189,9 @@ export function useGameConfig() {
 
   const [storyProgress, setStoryProgress] = useState<StoryProgress>(() => {
     const loaded = loadFromStorage(STORY_PROGRESS_KEY, DEFAULT_STORY_PROGRESS);
+    const validIds = new Set(STORY_CHAPTERS.map((c) => c.id));
     const completed = Array.isArray(loaded.completedChapterIds)
-      ? loaded.completedChapterIds.filter((id): id is string => typeof id === 'string')
+      ? loaded.completedChapterIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
       : [];
     const bestMap =
       loaded.bestFinishByChapter &&
@@ -457,12 +472,36 @@ export function useGameConfig() {
   );
 
   const recordStoryAttempt = useCallback(
-    (chapterId: string, finishPosition: number, beatGhost = false): StoryResultSummary | null => {
+    (
+      chapterId: string,
+      finishPosition: number,
+      beatGhost = false,
+      extra?: {
+        beatGhostLap?: boolean;
+        playerBestLapMs?: number | null;
+        ghostBestLapMs?: number | null;
+        pitStopsDone?: number;
+      }
+    ): StoryResultSummary | null => {
       const chapter = getStoryChapterById(chapterId);
       if (!chapter) return null;
 
       const current = storyProgressRef.current;
-      const passed = finishPosition <= chapter.targetPosition;
+      const posOk = finishPosition <= chapter.targetPosition;
+      const mandatoryPitMet =
+        !chapter.mandatoryPitStops || (extra?.pitStopsDone ?? 0) >= chapter.mandatoryPitStops;
+      const beatGhostLap = chapter.requireBeatGhostLap ? Boolean(extra?.beatGhostLap) : true;
+      const passed = posOk && mandatoryPitMet && beatGhostLap;
+
+      let failureReason: string | undefined;
+      if (!posOk) {
+        failureReason = `Finished P${finishPosition} (needed P${chapter.targetPosition} or better)`;
+      } else if (!mandatoryPitMet) {
+        failureReason = `Mandatory pit stop missed (${extra?.pitStopsDone ?? 0}/${chapter.mandatoryPitStops})`;
+      } else if (!beatGhostLap) {
+        failureReason = 'Best lap slower than Hades ghost lap time';
+      }
+
       const alreadyCompleted = current.completedChapterIds.includes(chapterId);
       const bonusRsAwarded = passed && !alreadyCompleted ? chapter.bonusRs : 0;
 
@@ -511,6 +550,11 @@ export function useGameConfig() {
         unlockedCarId,
         unlockedCarName,
         beatGhost,
+        beatGhostLap: chapter.requireBeatGhostLap ? beatGhostLap : undefined,
+        playerBestLapMs: extra?.playerBestLapMs,
+        ghostBestLapMs: extra?.ghostBestLapMs,
+        mandatoryPitMet: chapter.mandatoryPitStops ? mandatoryPitMet : undefined,
+        failureReason,
       };
     },
     [awardCredits, grantCarUnlock]

@@ -25,6 +25,7 @@ interface GarageViewProps {
   previewCarId: string;
   credits: number;
   helmetConfig: HelmetConfig;
+  brakeBias: number;
   isCarUnlocked: (carId: string) => boolean;
   getCarUpgrades: (carId: string) => CarUpgrades;
   onPreviewCar: (carId: string) => void;
@@ -33,6 +34,7 @@ interface GarageViewProps {
   onPurchaseUpgrade: (carId: string, category: UpgradeCategory) => boolean;
   onRefundUpgrades: (carId: string) => void;
   onUpdateHelmet: (patch: Partial<HelmetConfig>) => void;
+  onUpdateBrakeBias: (bias: number) => void;
 }
 
 interface StatBarProps {
@@ -74,6 +76,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
   previewCarId,
   credits,
   helmetConfig,
+  brakeBias,
   isCarUnlocked,
   getCarUpgrades,
   onPreviewCar,
@@ -82,6 +85,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
   onPurchaseUpgrade,
   onRefundUpgrades,
   onUpdateHelmet,
+  onUpdateBrakeBias,
 }) => {
   const [rightTab, setRightTab] = useState<'specs' | 'upgrades'>('specs');
 
@@ -313,6 +317,30 @@ export const GarageView: React.FC<GarageViewProps> = ({
                       <Zap className="w-3.5 h-3.5 text-[#6E7685]" strokeWidth={1.5} />
                       <span>{activePreview.specs.powerUnit}</span>
                     </div>
+                  </div>
+                </div>
+
+                {/* Brake Bias Tuning Slider */}
+                <div className="mt-4 pt-3.5 border-t border-white/[0.07] space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#F4F5F7]">Brake bias</span>
+                    <span className="font-mono-tech font-medium text-[#A1A7B3]">
+                      {brakeBias}% F / {100 - brakeBias}% R
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={48}
+                    max={66}
+                    value={brakeBias}
+                    onChange={(e) => onUpdateBrakeBias(Number(e.target.value))}
+                    className="racing-slider w-full"
+                    aria-label="Brake bias percentage"
+                    data-testid="garage-brake-bias-slider"
+                  />
+                  <div className="flex justify-between text-[10px] text-[#6E7685]">
+                    <span>48% Rear bite (eager turn-in)</span>
+                    <span>66% Front stable</span>
                   </div>
                 </div>
 

@@ -17,6 +17,31 @@ export const StoryPortrait: React.FC<StoryPortraitProps> = ({
   size = 'lg',
 }) => {
   if (speaker === 'PIT WALL') {
+    if (size === 'lg' || size === 'md') {
+      const boxClass =
+        size === 'md'
+          ? 'w-24 h-28 sm:w-28 sm:h-32'
+          : 'w-24 h-28 sm:w-36 sm:h-44';
+      return (
+        <div
+          className={`${boxClass} rounded-lg bg-[#0D1017] border border-[#14B8A6]/40 flex flex-col items-center justify-center gap-2 shrink-0 shadow-inner`}
+        >
+          <div className="w-11 h-11 rounded-full bg-[#14B8A6]/15 border border-[#14B8A6]/50 flex items-center justify-center">
+            <Radio className="w-5 h-5 text-[#2DD4BF]" strokeWidth={1.8} />
+          </div>
+          <div className="flex items-end gap-1 h-4">
+            <span className="w-1 h-2 bg-[#14B8A6]/60 rounded-full" />
+            <span className="w-1 h-3.5 bg-[#2DD4BF] rounded-full" />
+            <span className="w-1 h-2.5 bg-[#14B8A6]/80 rounded-full" />
+            <span className="w-1 h-4 bg-[#2DD4BF] rounded-full" />
+            <span className="w-1 h-2 bg-[#14B8A6]/60 rounded-full" />
+          </div>
+          <span className="font-mono-tech text-[10px] tracking-widest text-[#5EEAD4] uppercase">
+            Pit Radio
+          </span>
+        </div>
+      );
+    }
     return (
       <div className="w-8 h-8 rounded-full bg-[#181B22] border border-white/15 flex items-center justify-center shrink-0">
         <Radio className="w-4 h-4 text-[#E10600]" strokeWidth={1.8} />

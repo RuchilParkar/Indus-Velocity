@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { CarLivery, FormulaCar } from '../types/game';
+import { CarLivery, FormulaCar, GraphicsQuality, TyreCompound } from '../types/game';
+import {
+  getCarbonWeaveTexture,
+  getPaintFlakeNormalMap,
+  getSponsorDecalTexture,
+  getTyreRubberTexture,
+  getTyreSidewallDecalTexture,
+  getTyreTreadNormalMap,
+} from './proceduralTextures';
 
 export interface CarBuildOptions {
   castShadow?: boolean;
@@ -7,6 +15,10 @@ export interface CarBuildOptions {
   ghostTrail?: boolean;
   liveryOverride?: CarLivery;
   helmetColorOverride?: string;
+  quality?: GraphicsQuality;
+  anisotropy?: number;
+  driverLabel?: string;
+  tyreCompound?: TyreCompound;
 }
 
 export interface FormulaCarRig {
@@ -21,6 +33,7 @@ export interface FormulaCarRig {
   exhaustGlowMats?: THREE.MeshStandardMaterial[];
   exhaustPlumeMeshes?: THREE.Mesh[];
   tyreCompoundRingMats?: THREE.MeshStandardMaterial[];
+  brakeGlowMats?: THREE.MeshStandardMaterial[];
 }
 
 interface LoftStation {
@@ -32,30 +45,65 @@ interface LoftStation {
   roundness?: number;
 }
 
-function createCarbonTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#12141a';
-    ctx.fillRect(0, 0, 64, 64);
-    ctx.fillStyle = '#1b1f28';
-    for (let y = 0; y < 64; y += 8) {
-      for (let x = 0; x < 64; x += 8) {
-        if ((x / 8 + y / 8) % 2 === 0) {
-          ctx.fillRect(x, y, 4, 8);
-        } else {
-          ctx.fillRect(x, y, 8, 4);
-        }
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 8);
-  return tex;
+function addWheelBrakeAndSidewall(
+  wheelGroup: THREE.Group,
+  sideSign: number,
+  isFront: boolean,
+  brakeGlowMat: THREE.MeshStandardMaterial,
+  sidewallMat: THREE.MeshBasicMaterial
+) {
+  const rotor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.165, 0.165, 0.042, 16),
+    brakeGlowMat
+  );
+  rotor.rotation.z = Math.PI / 2;
+  rotor.position.x = sideSign * (isFront ? 0.07 : 0.1);
+  wheelGroup.add(rotor);
+
+  const sidewallPlane = new THREE.Mesh(
+    new THREE.CircleGeometry(isFront ? 0.345 : 0.365, 22),
+    sidewallMat
+  );
+  sidewallPlane.rotation.y = sideSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+  sidewallPlane.position.x = sideSign * (isFront ? 0.172 : 0.214);
+  wheelGroup.add(sidewallPlane);
+}
+
+function addNoseAndSideSponsorDecals(
+  group: THREE.Group,
+  car: FormulaCar,
+  livery: CarLivery,
+  opts: CarBuildOptions
+) {
+  const quality = opts.quality ?? 'Medium';
+  const anisotropy = opts.anisotropy ?? 4;
+  const label = opts.liveryOverride
+    ? opts.driverLabel || 'NR'
+    : opts.driverLabel || car.team.split(' ')[0];
+  const number = opts.liveryOverride ? 1 : car.number;
+  const decalTex = getSponsorDecalTexture(number, label, livery.accent, quality, anisotropy);
+  const decalMat = new THREE.MeshBasicMaterial({
+    map: decalTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  // Nose top plate
+  const nosePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.44), decalMat);
+  nosePlate.rotation.x = -Math.PI / 2 + 0.09;
+  nosePlate.position.set(0, 0.415, -1.52);
+  group.add(nosePlate);
+
+  // Sidepod sponsor flanks
+  [-1, 1].forEach((side) => {
+    const sidePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.24), decalMat);
+    sidePlate.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
+    sidePlate.position.set(side * 0.545, 0.34, 0.26);
+    group.add(sidePlate);
+  });
 }
 
 /**
@@ -272,54 +320,88 @@ export function buildFormulaCar(
   }
   const livery = opts.liveryOverride ?? car.livery;
   const { design } = car;
+  const quality = opts.quality ?? 'Medium';
+  const anisotropy = opts.anisotropy ?? 4;
   const helmetColor = opts.helmetColorOverride ?? livery.helmet;
   const group = new THREE.Group();
 
-  const carbonTex = createCarbonTexture();
+  const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
+  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
+  const compoundWord = opts.tyreCompound ?? 'Medium';
+  const compoundHex =
+    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
+  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
 
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.primary),
-    metalness: 0.35,
-    roughness: 0.24,
-    clearcoat: 0.88,
+    metalness: 0.42,
+    roughness: 0.22,
+    clearcoat: 0.9,
     clearcoatRoughness: 0.12,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
   });
 
   const secondaryMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.secondary),
-    metalness: 0.3,
-    roughness: 0.32,
-    clearcoat: 0.65,
+    metalness: 0.34,
+    roughness: 0.28,
+    clearcoat: 0.68,
     clearcoatRoughness: 0.18,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.06, 0.06),
   });
 
   const accentMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.accent),
-    metalness: 0.35,
-    roughness: 0.24,
-    clearcoat: 0.8,
+    metalness: 0.38,
+    roughness: 0.22,
+    clearcoat: 0.82,
     clearcoatRoughness: 0.14,
   });
 
   const wingMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.wing),
-    metalness: 0.42,
-    roughness: 0.28,
-    clearcoat: 0.7,
-    clearcoatRoughness: 0.16,
+    map: carbonTex,
+    metalness: 0.38,
+    roughness: 0.3,
+    clearcoat: 0.68,
+    clearcoatRoughness: 0.18,
   });
 
   const carbonMat = new THREE.MeshStandardMaterial({
     map: carbonTex,
     color: 0xffffff,
-    metalness: 0.3,
-    roughness: 0.48,
+    metalness: 0.28,
+    roughness: 0.44,
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x16181c,
-    metalness: 0.06,
-    roughness: 0.82,
+    map: tyreRubberTex,
+    normalMap: tyreNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: 0xffffff,
+    metalness: 0.04,
+    roughness: 0.86,
+  });
+
+  const sidewallMat = new THREE.MeshBasicMaterial({
+    map: sidewallTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  const brakeGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x262930,
+    emissive: new THREE.Color(0xff4d00),
+    emissiveIntensity: 0,
+    metalness: 0.72,
+    roughness: 0.34,
   });
 
   const rimMat = new THREE.MeshStandardMaterial({
@@ -1031,6 +1113,8 @@ export function buildFormulaCar(
     ring.position.x = sideSign * (pos.isFront ? 0.155 : 0.195);
     wheelGroup.add(ring);
 
+    addWheelBrakeAndSidewall(wheelGroup, sideSign, pos.isFront, brakeGlowMat, sidewallMat);
+
     // Optional Front (or All-4 on Hyper Prototype) Wheel Aero Fenders
     if ((pos.isFront && design.hasFrontFenders) || design.isHyperPrototype) {
       const fender = new THREE.Mesh(
@@ -1092,6 +1176,8 @@ export function buildFormulaCar(
     wheelRadii.push(pos.isFront ? 0.355 : 0.37);
   });
 
+  addNoseAndSideSponsorDecals(group, car, livery, opts);
+
   const { bodyPivot, groundOffset } = finalizeCarGroundContact(
     group,
     contactShadow,
@@ -1109,6 +1195,7 @@ export function buildFormulaCar(
     groundOffset,
     rearLight,
     tyreCompoundRingMats,
+    brakeGlowMats: [brakeGlowMat],
   };
 }
 
@@ -1172,30 +1259,43 @@ function createTaperedCurveMesh(
 function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCarRig {
   const castShadow = opts.castShadow ?? true;
   const liveryOv = opts.liveryOverride;
+  const quality = opts.quality ?? 'Medium';
+  const anisotropy = opts.anisotropy ?? 4;
   const group = new THREE.Group();
-  const carbonTex = createCarbonTexture();
+  const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
+  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
+  const compoundWord = opts.tyreCompound ?? 'Medium';
+  const compoundHex =
+    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
+  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
 
   const stealthBlackMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.primary) : new THREE.Color(0x050507),
-    metalness: 0.44,
-    roughness: 0.38,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.28,
+    metalness: 0.48,
+    roughness: 0.34,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.22,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
   });
 
   const glossObsidianMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x0c0d12),
     metalness: 0.56,
     roughness: 0.22,
-    clearcoat: 0.92,
+    clearcoat: 0.94,
     clearcoatRoughness: 0.1,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
   });
 
   const satinCarbonMat = new THREE.MeshStandardMaterial({
     map: carbonTex,
-    color: 0x13151d,
-    metalness: 0.4,
-    roughness: 0.44,
+    color: 0xffffff,
+    metalness: 0.36,
+    roughness: 0.42,
   });
 
   const gunmetalMat = new THREE.MeshStandardMaterial({
@@ -1235,9 +1335,29 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x101216,
-    metalness: 0.06,
+    map: tyreRubberTex,
+    normalMap: tyreNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: 0xffffff,
+    metalness: 0.05,
     roughness: 0.86,
+  });
+
+  const sidewallMat = new THREE.MeshBasicMaterial({
+    map: sidewallTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  const brakeGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x262930,
+    emissive: new THREE.Color(0xff4d00),
+    emissiveIntensity: 0,
+    metalness: 0.72,
+    roughness: 0.34,
   });
 
   const enableShadows = (mesh: THREE.Object3D) => {
@@ -1683,6 +1803,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     halo.position.x = sideSign * (pos.isFront ? 0.155 : 0.205);
     wheelGroup.add(halo);
 
+    addWheelBrakeAndSidewall(wheelGroup, sideSign, pos.isFront, brakeGlowMat, sidewallMat);
+
     const hub = new THREE.Mesh(
       new THREE.CylinderGeometry(0.058, 0.058, pos.isFront ? 0.37 : 0.47, 10),
       gunmetalMat
@@ -1732,6 +1854,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     wheelPivots.push(pivot);
   });
 
+  addNoseAndSideSponsorDecals(group, _car, liveryOv ?? _car.livery, opts);
+
   const { bodyPivot, groundOffset } = finalizeCarGroundContact(
     group,
     contactShadow,
@@ -1748,6 +1872,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     wheelRadii: [0.365, 0.365, 0.385, 0.385],
     groundOffset,
     rearLight,
+    brakeGlowMats: [brakeGlowMat],
   };
 }
 
@@ -1761,31 +1886,44 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const castShadow = opts.ghost ? false : opts.castShadow ?? true;
   const isGhost = Boolean(opts.ghost);
   const liveryOv = opts.liveryOverride;
+  const quality = opts.quality ?? 'Medium';
+  const anisotropy = opts.anisotropy ?? 4;
   const group = new THREE.Group();
-  const carbonTex = createCarbonTexture();
+  const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
+  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
+  const compoundWord = opts.tyreCompound ?? 'Medium';
+  const compoundHex =
+    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
+  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
 
   // Obsidian-black chassis with subtle metallic clearcoat (or Nr teal-and-white override in Story mode)
   const obsidianMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.primary) : new THREE.Color(0x08090d),
-    metalness: 0.62,
-    roughness: 0.24,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.14,
+    metalness: 0.58,
+    roughness: 0.22,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.12,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
   });
 
   const satinObsidianMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x11131a),
     metalness: 0.48,
-    roughness: 0.34,
-    clearcoat: 0.5,
-    clearcoatRoughness: 0.22,
+    roughness: 0.32,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.2,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.06, 0.06),
   });
 
   const forgedCarbonMat = new THREE.MeshStandardMaterial({
     map: carbonTex,
-    color: 0x161820,
-    metalness: 0.38,
-    roughness: 0.46,
+    color: 0xffffff,
+    metalness: 0.34,
+    roughness: 0.44,
   });
 
   const darkBronzeMetalMat = new THREE.MeshStandardMaterial({
@@ -1843,9 +1981,29 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x14161a,
-    metalness: 0.06,
-    roughness: 0.84,
+    map: tyreRubberTex,
+    normalMap: tyreNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    color: 0xffffff,
+    metalness: 0.05,
+    roughness: 0.86,
+  });
+
+  const sidewallMat = new THREE.MeshBasicMaterial({
+    map: sidewallTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  const brakeGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x262930,
+    emissive: new THREE.Color(0xff4d00),
+    emissiveIntensity: 0,
+    metalness: 0.72,
+    roughness: 0.34,
   });
 
   const tyreCompoundRingMat = new THREE.MeshStandardMaterial({
@@ -2436,6 +2594,10 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     compoundRing.position.x = sideSign * (pos.isFront ? 0.16 : 0.205);
     wheelGroup.add(compoundRing);
 
+    if (!isGhost) {
+      addWheelBrakeAndSidewall(wheelGroup, sideSign, pos.isFront, brakeGlowMat, sidewallMat);
+    }
+
     const centerNut = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.048, pos.isFront ? 0.35 : 0.45, 10),
       deepRedGlowMat
@@ -2503,6 +2665,10 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     if (pos.isFront) frontSteerPivots.push(pivot);
     wheelPivots.push(pivot);
   });
+
+  if (!isGhost) {
+    addNoseAndSideSponsorDecals(group, _car, liveryOv ?? _car.livery, opts);
+  }
 
   const { bodyPivot, groundOffset } = finalizeCarGroundContact(
     group,
@@ -2575,5 +2741,6 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     exhaustGlowMats: isGhost ? [] : exhaustGlowMats,
     exhaustPlumeMeshes: isGhost ? [] : exhaustPlumeMeshes,
     tyreCompoundRingMats: isGhost ? [] : [tyreCompoundRingMat],
+    brakeGlowMats: isGhost ? [] : [brakeGlowMat],
   };
 }

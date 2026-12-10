@@ -36,6 +36,7 @@ const KEYBOARD_CONTROLS = [
   { action: 'Throttle', keys: 'W / ↑' },
   { action: 'Brake and reverse', keys: 'S / ↓' },
   { action: 'Steer left / right', keys: 'A / D or ← / →' },
+  { action: 'Manual shift up / down', keys: 'E / Q' },
   { action: 'DRS boost', keys: 'Space' },
   { action: 'Enter pit box (Real Race)', keys: 'B' },
   { action: 'Switch camera', keys: 'C' },
@@ -303,6 +304,95 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <span>Show Hades ghost</span>
               </label>
+            </div>
+
+            {/* Handling, Assists & Transmission */}
+            <div className="pt-3 border-t border-white/[0.06] space-y-3">
+              <div>
+                <div className="text-xs font-medium text-[#A1A7B3] mb-2">
+                  Handling assist preset
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'Beginner', desc: 'High TC & stability assist' },
+                      { id: 'Normal', desc: 'Balanced traction & slip' },
+                      { id: 'Pro', desc: 'No assists · Raw Pacejka grip' },
+                    ] as const
+                  ).map((hp) => {
+                    const active = (settings.handlingPreset ?? 'Normal') === hp.id;
+                    return (
+                      <button
+                        key={hp.id}
+                        type="button"
+                        data-testid={`handling-preset-${hp.id}`}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onUpdateSettings({ handlingPreset: hp.id });
+                        }}
+                        className={`p-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                            : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-[#F4F5F7]">{hp.id}</div>
+                        <div className="text-[10px] text-[#6E7685] mt-0.5">{hp.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <div className="text-xs font-medium text-[#A1A7B3] mb-1.5">Gearbox</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['Automatic', 'Manual'] as const).map((tm) => {
+                      const active = (settings.transmissionMode ?? 'Automatic') === tm;
+                      return (
+                        <button
+                          key={tm}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ transmissionMode: tm });
+                          }}
+                          className={`h-8 px-2 rounded-md border text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                              : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                          }`}
+                        >
+                          {tm}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-4 pt-3 sm:pt-5">
+                  <label className="flex items-center gap-2 text-xs text-[#A1A7B3] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.absEnabled !== false}
+                      onChange={(e) => onUpdateSettings({ absEnabled: e.target.checked })}
+                      className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                    />
+                    <span>ABS braking</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-xs text-[#A1A7B3] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.cosmeticDamageEnabled !== false}
+                      onChange={(e) => onUpdateSettings({ cosmeticDamageEnabled: e.target.checked })}
+                      className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                    />
+                    <span>Cosmetic sparks</span>
+                  </label>
+                </div>
+              </div>
             </div>
 
             <div className="pt-3 border-t border-white/[0.06] space-y-4">

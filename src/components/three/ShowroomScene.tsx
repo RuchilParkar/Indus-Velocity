@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { getCarById } from '../../data/cars';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
+import { clampAnisotropy } from '../../engine/proceduralTextures';
 import { GraphicsQuality, MenuScreen } from '../../types/game';
 
 interface ShowroomSceneProps {
@@ -237,9 +238,16 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         disposeObject(carRig.group);
       }
       const car = getCarById(id);
+      const carAniso = clampAnisotropy(
+        renderer.capabilities.getMaxAnisotropy(),
+        isMobileScreen,
+        graphicsQuality
+      );
       carRig = buildFormulaCar(car, {
         castShadow: enableShadows,
         helmetColorOverride: helmetColorRef.current,
+        quality: graphicsQuality,
+        anisotropy: carAniso,
       });
       carRig.group.position.y = discTopY + carRig.groundOffset;
       turntableGroup.add(carRig.group);

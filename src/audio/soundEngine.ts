@@ -129,6 +129,16 @@ class SoundEngine {
   private rivalFilter: BiquadFilterNode | null = null;
   private rivalGain: GainNode | null = null;
 
+  // Tyre squeal, wind rush & kerb rumble nodes
+  private squealSource: AudioBufferSourceNode | null = null;
+  private squealFilter: BiquadFilterNode | null = null;
+  private squealGain: GainNode | null = null;
+  private windSource: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private kerbOsc: OscillatorNode | null = null;
+  private kerbGain: GainNode | null = null;
+
   // Stadium crowd noise nodes
   private crowdSource: AudioBufferSourceNode | null = null;
   private crowdFilter: BiquadFilterNode | null = null;
@@ -439,6 +449,51 @@ class SoundEngine {
     this.rivalGain.connect(this.sfxGain);
     this.rivalOsc.start();
 
+    // Shared white/pink noise buffer for tyre squeal & aero wind rush
+    const fxLen = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, fxLen, ctx.sampleRate);
+    const nd = noiseBuf.getChannelData(0);
+    for (let i = 0; i < fxLen; i++) {
+      nd[i] = (Math.random() * 2 - 1) * 0.65;
+    }
+
+    this.squealSource = ctx.createBufferSource();
+    this.squealSource.buffer = noiseBuf;
+    this.squealSource.loop = true;
+    this.squealFilter = ctx.createBiquadFilter();
+    this.squealFilter.type = 'bandpass';
+    this.squealFilter.frequency.value = 1480;
+    this.squealFilter.Q.value = 6.5;
+    this.squealGain = ctx.createGain();
+    this.squealGain.gain.value = 0;
+    this.squealSource.connect(this.squealFilter);
+    this.squealFilter.connect(this.squealGain);
+    this.squealGain.connect(this.sfxGain);
+    this.squealSource.start();
+
+    this.windSource = ctx.createBufferSource();
+    this.windSource.buffer = noiseBuf;
+    this.windSource.loop = true;
+    this.windFilter = ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 420;
+    this.windFilter.Q.value = 0.85;
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
+    this.windSource.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.sfxGain);
+    this.windSource.start();
+
+    this.kerbOsc = ctx.createOscillator();
+    this.kerbOsc.type = 'triangle';
+    this.kerbOsc.frequency.value = 54;
+    this.kerbGain = ctx.createGain();
+    this.kerbGain.gain.value = 0;
+    this.kerbOsc.connect(this.kerbGain);
+    this.kerbGain.connect(this.sfxGain);
+    this.kerbOsc.start();
+
     this.engineRunning = true;
   }
 
@@ -497,6 +552,39 @@ class SoundEngine {
     this.rivalGain.gain.setTargetAtTime(clamped * 0.045, now, 0.08);
   }
 
+  public updateSurfaceAudio(
+    speedKmh: number,
+    slipStrength: number,
+    kerbIntensity: number,
+    isWet: boolean
+  ) {
+    if (!this.engineRunning || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const speedRatio = Math.max(0, Math.min(1, speedKmh / 350));
+
+    if (this.squealFilter && this.squealGain) {
+      const clampedSlip = Math.max(0, Math.min(1, slipStrength));
+      const wetScale = isWet ? 0.35 : 1.0;
+      this.squealFilter.frequency.setTargetAtTime(
+        isWet ? 960 + clampedSlip * 420 : 1280 + clampedSlip * 560,
+        now,
+        0.04
+      );
+      this.squealGain.gain.setTargetAtTime(clampedSlip * 0.085 * wetScale, now, 0.04);
+    }
+
+    if (this.windFilter && this.windGain) {
+      this.windFilter.frequency.setTargetAtTime(360 + speedRatio * 1250, now, 0.06);
+      this.windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.065, now, 0.06);
+    }
+
+    if (this.kerbOsc && this.kerbGain) {
+      const kAmp = Math.max(0, Math.min(1, kerbIntensity));
+      this.kerbOsc.frequency.setTargetAtTime(42 + speedRatio * 34, now, 0.03);
+      this.kerbGain.gain.setTargetAtTime(kAmp * 0.14, now, 0.03);
+    }
+  }
+
   public stopEngine() {
     if (!this.engineRunning) return;
     try {
@@ -505,6 +593,9 @@ class SoundEngine {
       this.engineOsc3?.stop();
       this.whineOsc?.stop();
       this.rivalOsc?.stop();
+      this.squealSource?.stop();
+      this.windSource?.stop();
+      this.kerbOsc?.stop();
       this.engineOsc1?.disconnect();
       this.engineOsc2?.disconnect();
       this.engineOsc3?.disconnect();
@@ -515,6 +606,14 @@ class SoundEngine {
       this.rivalOsc?.disconnect();
       this.rivalFilter?.disconnect();
       this.rivalGain?.disconnect();
+      this.squealSource?.disconnect();
+      this.squealFilter?.disconnect();
+      this.squealGain?.disconnect();
+      this.windSource?.disconnect();
+      this.windFilter?.disconnect();
+      this.windGain?.disconnect();
+      this.kerbOsc?.disconnect();
+      this.kerbGain?.disconnect();
     } catch {
       // Ignore already-stopped nodes
     }
@@ -528,6 +627,14 @@ class SoundEngine {
     this.rivalOsc = null;
     this.rivalFilter = null;
     this.rivalGain = null;
+    this.squealSource = null;
+    this.squealFilter = null;
+    this.squealGain = null;
+    this.windSource = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.kerbOsc = null;
+    this.kerbGain = null;
     this.engineRunning = false;
   }
 

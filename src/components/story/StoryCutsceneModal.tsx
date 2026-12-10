@@ -82,11 +82,18 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
   });
 
   const isNr = currentLine.speaker === 'NR';
+  const isPitWall = currentLine.speaker === 'PIT WALL';
   const isEpilogue = variant === 'epilogue';
-  const accentText = isNr ? 'text-[#2DD4BF]' : 'text-[#FB923C]';
-  const accentBadge = isNr
-    ? 'bg-[#14B8A6]/15 border-[#14B8A6]/45 text-[#5EEAD4]'
-    : 'bg-[#F97316]/15 border-[#F97316]/45 text-[#FDBA74]';
+  const accentText = isPitWall
+    ? 'text-[#2DD4BF]'
+    : isNr
+      ? 'text-[#2DD4BF]'
+      : 'text-[#FB923C]';
+  const accentBadge = isPitWall
+    ? 'bg-[#0F172A] border-[#14B8A6]/40 text-[#5EEAD4]'
+    : isNr
+      ? 'bg-[#14B8A6]/15 border-[#14B8A6]/45 text-[#5EEAD4]'
+      : 'bg-[#F97316]/15 border-[#F97316]/45 text-[#FDBA74]';
 
   // Epilogue highlights Nr's teal helmet; otherwise applies player's custom helmet on Nr's speaker badge when customized
   const activeHelmet = isNr
@@ -142,7 +149,7 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
             <div className="px-4 py-1.5 rounded-full bg-[#211A0E]/90 border border-[#FACC15]/45 flex items-center gap-2.5 shadow-[0_0_24px_rgba(250,204,21,0.2)]">
               <Trophy className="w-4 h-4 text-[#FACC15]" strokeWidth={1.8} />
               <span className="font-display text-xs sm:text-sm font-semibold tracking-wide text-[#FEF08A]">
-                Abu Dhabi P1 · World Championship Podium
+                Tokyo Night GP P1 · World Championship Podium
               </span>
               <HelmetBadgeSvg helmet={NR_CHARACTER_PROFILE.helmet} className="w-6 h-6" />
             </div>
@@ -173,9 +180,13 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
                 <span
                   className={`px-2.5 py-0.5 rounded border text-[11px] font-mono-tech font-bold uppercase tracking-wider ${accentBadge}`}
                 >
-                  {isNr ? NR_CHARACTER_PROFILE.name : HADES_CHARACTER_PROFILE.name}
+                  {isPitWall
+                    ? 'Pit Wall'
+                    : isNr
+                      ? NR_CHARACTER_PROFILE.name
+                      : HADES_CHARACTER_PROFILE.name}
                 </span>
-                <HelmetBadgeSvg helmet={activeHelmet} className="w-6 h-6" />
+                {!isPitWall && <HelmetBadgeSvg helmet={activeHelmet} className="w-6 h-6" />}
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -184,7 +195,7 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
                     key={idx}
                     className={`h-1.5 rounded-full transition-all ${
                       idx === lineIndex
-                        ? `w-4 ${isNr ? 'bg-[#14B8A6]' : 'bg-[#F97316]'}`
+                        ? `w-4 ${isPitWall ? 'bg-[#2DD4BF]' : isNr ? 'bg-[#14B8A6]' : 'bg-[#F97316]'}`
                         : idx < lineIndex
                           ? 'w-1.5 bg-white/40'
                           : 'w-1.5 bg-white/15'
