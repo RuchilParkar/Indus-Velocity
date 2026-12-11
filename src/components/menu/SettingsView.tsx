@@ -302,8 +302,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) => onUpdateSettings({ showHadesGhost: e.target.checked })}
                   className="accent-[#E10600] w-4 h-4 cursor-pointer"
                 />
-                <span>Show Hades ghost</span>
+                <span>Show Hades ghost (Trials)</span>
               </label>
+            </div>
+
+            <div className="pt-2">
+              <div className="text-xs font-medium text-[#A1A7B3] mb-1.5">
+                Story race distance
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'Compact', desc: '3–5 laps · Fast paced' },
+                    { id: 'Medium', desc: '10–18 laps · Strategy' },
+                    { id: 'Full', desc: '30–55 laps · Script GP' },
+                  ] as const
+                ).map((lenOpt) => {
+                  const active = (settings.storyRaceLength ?? 'Compact') === lenOpt.id;
+                  return (
+                    <button
+                      key={lenOpt.id}
+                      type="button"
+                      data-testid={`story-length-${lenOpt.id}`}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ storyRaceLength: lenOpt.id });
+                      }}
+                      className={`p-2 rounded-md border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#1D202A] border-[#C9A227] text-[#F4F5F7]'
+                          : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[#F4F5F7]">{lenOpt.id}</div>
+                      <div className="text-[10px] text-[#6E7685]">{lenOpt.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Handling, Assists & Transmission */}

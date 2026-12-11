@@ -15,6 +15,8 @@ export interface CarBuildOptions {
   ghostTrail?: boolean;
   liveryOverride?: CarLivery;
   helmetColorOverride?: string;
+  carNumberOverride?: number;
+  cockpitCraneColor?: 'blue' | 'gold';
   quality?: GraphicsQuality;
   anisotropy?: number;
   driverLabel?: string;
@@ -30,6 +32,7 @@ export interface FormulaCarRig {
   wheelRadii: number[];
   groundOffset: number;
   rearLight: THREE.Mesh;
+  frontWingGroup?: THREE.Group;
   exhaustGlowMats?: THREE.MeshStandardMaterial[];
   exhaustPlumeMeshes?: THREE.Mesh[];
   tyreCompoundRingMats?: THREE.MeshStandardMaterial[];
@@ -80,7 +83,7 @@ function addNoseAndSideSponsorDecals(
   const label = opts.liveryOverride
     ? opts.driverLabel || 'NR'
     : opts.driverLabel || car.team.split(' ')[0];
-  const number = opts.liveryOverride ? 1 : car.number;
+  const number = opts.carNumberOverride ?? (opts.liveryOverride ? 27 : car.number);
   const decalTex = getSponsorDecalTexture(number, label, livery.accent, quality, anisotropy);
   const decalMat = new THREE.MeshBasicMaterial({
     map: decalTex,
@@ -279,6 +282,55 @@ function finalizeCarGroundContact(
   group.updateMatrixWorld(true);
 
   return { bodyPivot, groundOffset: 0 };
+}
+
+function addCockpitOrigamiCrane(
+  group: THREE.Group,
+  colorType: 'blue' | 'gold'
+): void {
+  const craneColor = colorType === 'gold' ? 0xc9a227 : 0x5ba3e8;
+  const craneMat = new THREE.MeshStandardMaterial({
+    color: craneColor,
+    emissive: colorType === 'gold' ? 0x6b500b : 0x16426e,
+    emissiveIntensity: 0.45,
+    roughness: 0.45,
+    metalness: colorType === 'gold' ? 0.42 : 0.08,
+    side: THREE.DoubleSide,
+  });
+  const crane = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.024, 0), craneMat);
+  body.scale.set(0.7, 0.55, 1.35);
+  crane.add(body);
+
+  const wingGeo = new THREE.BufferGeometry();
+  wingGeo.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [
+        0, 0, -0.015,
+        -0.048, 0.018, 0.005,
+        0, 0, 0.018,
+        0, 0, -0.015,
+        0, 0, 0.018,
+        0.048, 0.018, 0.005,
+      ],
+      3
+    )
+  );
+  wingGeo.computeVertexNormals();
+  const wings = new THREE.Mesh(wingGeo, craneMat);
+  crane.add(wings);
+
+  const tape = new THREE.Mesh(
+    new THREE.BoxGeometry(0.018, 0.004, 0.026),
+    new THREE.MeshBasicMaterial({ color: 0xe5dec9 })
+  );
+  tape.position.set(0, -0.014, 0);
+  crane.add(tape);
+
+  crane.position.set(0.115, 0.565, -0.24);
+  crane.rotation.set(0.18, -0.25, 0.08);
+  group.add(crane);
 }
 
 /**
@@ -865,6 +917,7 @@ export function buildFormulaCar(
   });
 
   // --- SWEPT MULTI-ELEMENT FRONT WING ---
+  const frontWingGroup = new THREE.Group();
   const fwWidth = design.noseStyle === 'needle' ? 1.88 : isWidePod ? 2.12 : 1.98;
   const halfFW = fwWidth / 2;
 
@@ -888,7 +941,7 @@ export function buildFormulaCar(
   const frontWingMain = new THREE.Mesh(frontWingGeo, wingMat);
   frontWingMain.position.set(0, 0.16, -2.74);
   enableShadows(frontWingMain);
-  group.add(frontWingMain);
+  frontWingGroup.add(frontWingMain);
 
   [-1, 1].forEach((side) => {
     // Upper angled cascade flap
@@ -896,14 +949,14 @@ export function buildFormulaCar(
     flap.position.set(side * (halfFW * 0.52), 0.2, -2.38);
     flap.rotation.x = 0.26;
     flap.rotation.y = side * -0.15;
-    group.add(flap);
+    frontWingGroup.add(flap);
 
     if (isWidePod) {
       const thirdFlap = new THREE.Mesh(new THREE.BoxGeometry(halfFW - 0.2, 0.022, 0.12), primaryMat);
       thirdFlap.position.set(side * (halfFW * 0.54), 0.25, -2.26);
       thirdFlap.rotation.x = 0.34;
       thirdFlap.rotation.y = side * -0.16;
-      group.add(thirdFlap);
+      frontWingGroup.add(thirdFlap);
     }
 
     // Curved FIA-2026 Sculpted Endplate
@@ -917,15 +970,16 @@ export function buildFormulaCar(
     const ep = new THREE.Mesh(epGeo, primaryMat);
     ep.position.set(side * halfFW, 0.14, -2.56);
     enableShadows(ep);
-    group.add(ep);
+    frontWingGroup.add(ep);
 
     if (design.isHyperPrototype) {
       const tipBlade = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.32, 0.36), goldMat);
       tipBlade.position.set(side * (halfFW + 0.04), 0.3, -2.42);
       tipBlade.rotation.z = side * -0.35;
-      group.add(tipBlade);
+      frontWingGroup.add(tipBlade);
     }
   });
+  group.add(frontWingGroup);
 
   // --- CURVED REAR WING & SCULPTED ENDPLATES ---
   const rwSpan =
@@ -1177,6 +1231,9 @@ export function buildFormulaCar(
   });
 
   addNoseAndSideSponsorDecals(group, car, livery, opts);
+  if (opts.cockpitCraneColor) {
+    addCockpitOrigamiCrane(group, opts.cockpitCraneColor);
+  }
 
   const { bodyPivot, groundOffset } = finalizeCarGroundContact(
     group,
@@ -1194,6 +1251,7 @@ export function buildFormulaCar(
     wheelRadii,
     groundOffset,
     rearLight,
+    frontWingGroup,
     tyreCompoundRingMats,
     brakeGlowMats: [brakeGlowMat],
   };
@@ -2187,6 +2245,17 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   helmetCrownVisor.rotation.y = Math.PI;
   helmetCrownVisor.position.set(0, 0.66, 0.0);
   group.add(helmetCrownVisor);
+
+  [-1, 1].forEach((side) => {
+    const crack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.012, 0.01, 0.16),
+      deepRedGlowMat
+    );
+    crack.position.set(side * 0.065, 0.77, 0.01);
+    crack.rotation.z = side * 0.32;
+    crack.rotation.y = side * -0.25;
+    group.add(crack);
+  });
 
   // Dark mirrored canopy shield + halo arch trimmed in deep-red & ember crown
   const canopyGeo = new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);

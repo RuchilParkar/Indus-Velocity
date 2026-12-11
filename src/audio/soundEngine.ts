@@ -1,4 +1,4 @@
-import { EngineSoundProfile } from '../types/game';
+import { EngineSoundProfile, StoryMood } from '../types/game';
 
 interface ProfileTuning {
   osc1Type: OscillatorType;
@@ -147,6 +147,9 @@ class SoundEngine {
 
   private musicInterval: number | null = null;
   private musicStep = 0;
+  private storyMusicInterval: number | null = null;
+  private storyMusicStep = 0;
+  private activeStoryMood: StoryMood | null = null;
 
   private soundVol = 0.7;
   private musicVol = 0.45;
@@ -386,6 +389,123 @@ class SoundEngine {
       window.clearInterval(this.musicInterval);
       this.musicInterval = null;
     }
+  }
+
+  public startStoryMusic(mood: StoryMood) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (this.activeStoryMood === mood && this.storyMusicInterval !== null) return;
+    this.stopMenuMusic();
+    this.stopStoryMusic();
+    this.activeStoryMood = mood;
+    this.storyMusicStep = 0;
+
+    const moodConfig: Record<
+      StoryMood,
+      { notes: number[]; wave: OscillatorType; tempoMs: number; cutoff: number; amp: number }
+    > = {
+      warm: { notes: [196, 246.94, 293.66, 329.63, 293.66, 246.94], wave: 'triangle', tempoMs: 440, cutoff: 820, amp: 0.14 },
+      tense: { notes: [110, 116.54, 130.81, 110, 146.83, 123.47], wave: 'sawtooth', tempoMs: 360, cutoff: 420, amp: 0.14 },
+      quiet: { notes: [261.63, 329.63, 392.0, 493.88], wave: 'sine', tempoMs: 680, cutoff: 640, amp: 0.12 },
+      driving: { notes: [130.81, 164.81, 196.0, 261.63, 196.0, 164.81], wave: 'sawtooth', tempoMs: 250, cutoff: 760, amp: 0.15 },
+      calm: { notes: [220, 277.18, 329.63, 440, 329.63], wave: 'sine', tempoMs: 560, cutoff: 720, amp: 0.12 },
+    };
+    const cfg = moodConfig[mood];
+
+    this.storyMusicInterval = window.setInterval(() => {
+      if (!this.ctx || !this.musicGain || this.ctx.state !== 'running') return;
+      if (this.musicVol <= 0.01 || this.isMuted) return;
+
+      const now = this.ctx.currentTime;
+      const freq = cfg.notes[this.storyMusicStep % cfg.notes.length];
+      this.storyMusicStep++;
+
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = cfg.wave;
+      osc.frequency.setValueAtTime(freq, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(cfg.cutoff, now);
+
+      const dur = Math.min(0.65, (cfg.tempoMs / 1000) * 0.92);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(cfg.amp, now + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.musicGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.03);
+    }, cfg.tempoMs);
+  }
+
+  public stopStoryMusic() {
+    if (this.storyMusicInterval !== null) {
+      window.clearInterval(this.storyMusicInterval);
+      this.storyMusicInterval = null;
+    }
+    this.activeStoryMood = null;
+  }
+
+  public playStorySting(kind: 'crash' | 'rescue' | 'styx-slowmo' | 'photo-finish' | 'podium') {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.soundVol <= 0.01 || this.isMuted) return;
+
+    const now = ctx.currentTime;
+    if (kind === 'crash') {
+      // Carbon shatter metallic thump + sharp noise burst
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.48);
+      return;
+    }
+
+    if (kind === 'styx-slowmo') {
+      // Deep time-dilation bass drop
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.65);
+      g.gain.setValueAtTime(0.24, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 0.74);
+      return;
+    }
+
+    const chordMap: Record<'rescue' | 'photo-finish' | 'podium', number[]> = {
+      rescue: [293.66, 369.99, 440.0, 587.33],
+      'photo-finish': [392.0, 493.88, 587.33, 783.99, 1046.5],
+      podium: [392.0, 493.88, 587.33, 783.99],
+    };
+    chordMap[kind].forEach((freq, idx) => {
+      const start = now + idx * 0.09;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.16, start + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.6);
+    });
   }
 
   public startEngine(profile: EngineSoundProfile = 'v6-hybrid') {

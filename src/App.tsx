@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCarById } from './data/cars';
 import { getHelmetColors, NR_CHARACTER_PROFILE } from './data/characters';
-import { STORY_CHAPTERS, STORY_EPILOGUE, getStoryChapterById } from './data/story';
+import {
+  STORY_CAMPAIGN_CHAPTERS,
+  getStoryCampaignNodeById,
+  getStoryRaceLaps,
+} from './data/story';
+import { getTrialChapterById } from './data/trials';
 import { getTrackById } from './data/tracks';
 import { useGameConfig } from './hooks/useGameConfig';
 import { soundEngine } from './audio/soundEngine';
@@ -11,8 +16,8 @@ import {
   GraphicsQuality,
   MenuScreen,
   RaceConfig,
+  StoryCampaignChapter,
   StoryChapter,
-  StoryDialogueLine,
 } from './types/game';
 import { ShowroomScene } from './components/three/ShowroomScene';
 import { RaceScene } from './components/three/RaceScene';
@@ -35,11 +40,15 @@ export function App() {
     driverName,
     hasCompletedOnboarding,
     storyProgress,
+    trialsProgress,
     setDriverName,
     updateHelmetConfig,
-    isStoryChapterUnlocked,
+    isStoryNodeUnlocked,
+    isTrialUnlocked,
+    completeStoryCutsceneNode,
+    recordStoryRaceAttempt,
+    recordTrialAttempt,
     markCutsceneSeen,
-    recordStoryAttempt,
     isCarUnlocked,
     unlockCar,
     getCarUpgrades,
@@ -60,34 +69,47 @@ export function App() {
 
   const [activeScreen, setActiveScreen] = useState<MenuScreen>('home');
   const [isRacing, setIsRacing] = useState(false);
-  const [activeStoryChapter, setActiveStoryChapter] = useState<StoryChapter | null>(null);
-  const [pendingIntroChapter, setPendingIntroChapter] = useState<StoryChapter | null>(null);
-  const [replayCutscene, setReplayCutscene] = useState<{
-    title: string;
-    subtitle: string;
-    lines: StoryDialogueLine[];
-    variant: 'intro' | 'win' | 'epilogue';
+  const [activeStoryChapter, setActiveStoryChapter] = useState<StoryCampaignChapter | null>(null);
+  const [activeTrialChapter, setActiveTrialChapter] = useState<StoryChapter | null>(null);
+  const [activeCutsceneNode, setActiveCutsceneNode] = useState<{
+    node: StoryCampaignChapter;
+    isReplay?: boolean;
   } | null>(null);
+  const [showTrialChampionCard, setShowTrialChampionCard] = useState(false);
   const [garagePreviewCarId, setGaragePreviewCarId] = useState<string>(raceConfig.carId);
 
   const selectedCar = getCarById(raceConfig.carId);
   const selectedTrack = getTrackById(raceConfig.trackId);
 
-  useMenuGamepadNavigation(!isRacing);
+  useMenuGamepadNavigation(!isRacing && !activeCutsceneNode && !showTrialChampionCard);
 
   const effectiveRaceConfig: RaceConfig = useMemo(() => {
-    if (!activeStoryChapter) return raceConfig;
-    return {
-      carId: raceConfig.carId,
-      trackId: activeStoryChapter.trackId,
-      laps: activeStoryChapter.laps,
-      difficulty: activeStoryChapter.difficulty,
-      aiCount: activeStoryChapter.aiCount,
-      timeOfDay: activeStoryChapter.timeOfDay,
-      raceCategory: activeStoryChapter.raceCategory,
-      startingTyre: activeStoryChapter.startingTyre,
-    };
-  }, [activeStoryChapter, raceConfig]);
+    if (activeStoryChapter) {
+      return {
+        carId: raceConfig.carId,
+        trackId: activeStoryChapter.trackId,
+        laps: getStoryRaceLaps(activeStoryChapter, settings.storyRaceLength ?? 'Compact'),
+        difficulty: activeStoryChapter.difficulty,
+        aiCount: activeStoryChapter.aiCount,
+        timeOfDay: activeStoryChapter.timeOfDay,
+        raceCategory: activeStoryChapter.raceCategory,
+        startingTyre: activeStoryChapter.startingTyre,
+      };
+    }
+    if (activeTrialChapter) {
+      return {
+        carId: raceConfig.carId,
+        trackId: activeTrialChapter.trackId,
+        laps: activeTrialChapter.laps,
+        difficulty: activeTrialChapter.difficulty,
+        aiCount: activeTrialChapter.aiCount,
+        timeOfDay: activeTrialChapter.timeOfDay,
+        raceCategory: activeTrialChapter.raceCategory,
+        startingTyre: activeTrialChapter.startingTyre,
+      };
+    }
+    return raceConfig;
+  }, [activeStoryChapter, activeTrialChapter, raceConfig, settings.storyRaceLength]);
 
   useEffect(() => {
     const handleFirstInteraction = () => {
@@ -145,16 +167,28 @@ export function App() {
     [updateSettings]
   );
 
-  const handleLaunchStoryChapter = (chapter: StoryChapter) => {
-    setReplayCutscene(null);
-    if (settings.skipStoryDialogue) {
-      markCutsceneSeen(`ch-${chapter.chapterNumber}-intro`);
-      setPendingIntroChapter(null);
-      setActiveStoryChapter(chapter);
-      setIsRacing(true);
+  const handleLaunchStoryNode = (node: StoryCampaignChapter, isReplay = false) => {
+    setShowTrialChampionCard(false);
+    if (node.kind === 'race' && !isReplay) {
+      if (settings.skipStoryDialogue) {
+        markCutsceneSeen(`${node.id}-intro`);
+        setActiveCutsceneNode(null);
+        setActiveTrialChapter(null);
+        setActiveStoryChapter(node);
+        setIsRacing(true);
+        return;
+      }
+      setActiveCutsceneNode({ node, isReplay: false });
       return;
     }
-    setPendingIntroChapter(chapter);
+    setActiveCutsceneNode({ node, isReplay });
+  };
+
+  const handleLaunchTrial = (trial: StoryChapter) => {
+    setActiveCutsceneNode(null);
+    setActiveStoryChapter(null);
+    setActiveTrialChapter(trial);
+    setIsRacing(true);
   };
 
   if (isRacing) {
@@ -165,22 +199,27 @@ export function App() {
         settings={settings}
         driverName={driverName}
         storyChapter={activeStoryChapter}
+        trialChapter={activeTrialChapter}
         helmetConfig={helmetConfig}
         onUpdateCameraMode={handleUpdateCameraMode}
         onAutoDowngradeQuality={handleUpdateQuality}
         onRaceComplete={awardCredits}
-        onStoryComplete={recordStoryAttempt}
+        onStoryComplete={recordStoryRaceAttempt}
+        onTrialComplete={recordTrialAttempt}
         onMarkCutsceneSeen={markCutsceneSeen}
         onLaunchStoryChapter={(nextId) => {
-          const nextChapter = getStoryChapterById(nextId);
-          if (nextChapter) {
-            if (settings.skipStoryDialogue) {
-              setActiveStoryChapter(nextChapter);
-            } else {
-              setIsRacing(false);
-              setActiveStoryChapter(null);
-              setPendingIntroChapter(nextChapter);
-            }
+          const nextCampaign = getStoryCampaignNodeById(nextId);
+          if (nextCampaign) {
+            setIsRacing(false);
+            setActiveStoryChapter(null);
+            setActiveTrialChapter(null);
+            handleLaunchStoryNode(nextCampaign, false);
+            return;
+          }
+          const nextTrial = getTrialChapterById(nextId);
+          if (nextTrial) {
+            setActiveStoryChapter(null);
+            setActiveTrialChapter(nextTrial);
           }
         }}
         onOpenGarageCar={(carId) => {
@@ -188,12 +227,15 @@ export function App() {
           setGaragePreviewCarId(carId);
           setIsRacing(false);
           setActiveStoryChapter(null);
+          setActiveTrialChapter(null);
           setActiveScreen('garage');
         }}
         onExitToMenu={() => {
+          const wasStoryOrTrial = Boolean(activeStoryChapter || activeTrialChapter);
           setIsRacing(false);
-          setActiveScreen(activeStoryChapter ? 'story' : 'home');
+          setActiveScreen(wasStoryOrTrial ? 'story' : 'home');
           setActiveStoryChapter(null);
+          setActiveTrialChapter(null);
         }}
       />
     );
@@ -245,11 +287,12 @@ export function App() {
           selectedCar={selectedCar}
           selectedTrack={selectedTrack}
           raceConfig={raceConfig}
-          storyClearedCount={storyProgress.completedChapterIds.length}
-          storyTotalCount={STORY_CHAPTERS.length}
+          storyClearedCount={storyProgress.completedNodeIds.length}
+          storyTotalCount={STORY_CAMPAIGN_CHAPTERS.length}
           onNavigate={handleNavigate}
           onQuickStartRace={() => {
             setActiveStoryChapter(null);
+            setActiveTrialChapter(null);
             setIsRacing(true);
           }}
         />
@@ -258,35 +301,15 @@ export function App() {
       {activeScreen === 'story' && (
         <StoryView
           selectedCar={selectedCar}
-          completedChapterIds={storyProgress.completedChapterIds}
-          bestFinishByChapter={storyProgress.bestFinishByChapter}
-          seenCutsceneKeys={storyProgress.seenCutsceneKeys}
-          isChapterUnlocked={isStoryChapterUnlocked}
-          onStartChapter={handleLaunchStoryChapter}
-          onReplayCutscene={(chapter, mode) => {
-            if (mode === 'epilogue') {
-              setReplayCutscene({
-                title: 'Victory Epilogue',
-                subtitle: 'NR · World Champion · Tokyo',
-                lines: STORY_EPILOGUE,
-                variant: 'epilogue',
-              });
-            } else if (mode === 'win') {
-              setReplayCutscene({
-                title: `Chapter ${String(chapter.chapterNumber).padStart(2, '0')} · ${chapter.title}`,
-                subtitle: chapter.subtitle,
-                lines: chapter.winDialogue,
-                variant: 'win',
-              });
-            } else {
-              setReplayCutscene({
-                title: `Chapter ${String(chapter.chapterNumber).padStart(2, '0')} · ${chapter.title}`,
-                subtitle: chapter.subtitle,
-                lines: chapter.introDialogue,
-                variant: 'intro',
-              });
-            }
-          }}
+          storyProgress={storyProgress}
+          trialsProgress={trialsProgress}
+          storyRaceLength={settings.storyRaceLength ?? 'Compact'}
+          isStoryNodeUnlocked={isStoryNodeUnlocked}
+          isTrialUnlocked={isTrialUnlocked}
+          onStartStoryNode={(node) => handleLaunchStoryNode(node, false)}
+          onReplayStoryNode={(node) => handleLaunchStoryNode(node, true)}
+          onStartTrial={handleLaunchTrial}
+          onShowTrialChampionCard={() => setShowTrialChampionCard(true)}
         />
       )}
 
@@ -305,6 +328,7 @@ export function App() {
           onNavigate={handleNavigate}
           onStartRace={() => {
             setActiveStoryChapter(null);
+            setActiveTrialChapter(null);
             setIsRacing(true);
           }}
         />
@@ -353,43 +377,87 @@ export function App() {
         <DriverNameModal initialName={driverName} onSaveName={setDriverName} />
       )}
 
-      {pendingIntroChapter && (
-        <StoryCutsceneModal
-          title={`Chapter ${String(pendingIntroChapter.chapterNumber).padStart(2, '0')} · ${pendingIntroChapter.title}`}
-          subtitle={pendingIntroChapter.subtitle}
-          lines={pendingIntroChapter.introDialogue}
-          variant="intro"
-          helmetConfig={helmetConfig}
-          confirmLabel="Start race"
-          onComplete={() => {
-            const ch = pendingIntroChapter;
-            markCutsceneSeen(`ch-${ch.chapterNumber}-intro`);
-            setPendingIntroChapter(null);
-            setActiveStoryChapter(ch);
-            setIsRacing(true);
-          }}
-          onSkip={() => {
-            const ch = pendingIntroChapter;
-            markCutsceneSeen(`ch-${ch.chapterNumber}-intro`);
-            setPendingIntroChapter(null);
-            setActiveStoryChapter(ch);
-            setIsRacing(true);
-          }}
-        />
-      )}
-
-      {replayCutscene && (
-        <StoryCutsceneModal
-          title={replayCutscene.title}
-          subtitle={replayCutscene.subtitle}
-          lines={replayCutscene.lines}
-          variant={replayCutscene.variant}
-          helmetConfig={
-            replayCutscene.variant === 'epilogue' ? NR_CHARACTER_PROFILE.helmet : helmetConfig
+      {activeCutsceneNode && (() => {
+        const { node, isReplay } = activeCutsceneNode;
+        const finishCutsceneFlow = () => {
+          markCutsceneSeen(`${node.id}-intro`);
+          if (isReplay) {
+            setActiveCutsceneNode(null);
+            return;
           }
-          confirmLabel="Close"
-          onComplete={() => setReplayCutscene(null)}
-          onSkip={() => setReplayCutscene(null)}
+          if (node.kind === 'race') {
+            setActiveCutsceneNode(null);
+            setActiveTrialChapter(null);
+            setActiveStoryChapter(node);
+            setIsRacing(true);
+            return;
+          }
+          completeStoryCutsceneNode(node.id);
+          if (node.id === 'out-epilogue') {
+            const post = getStoryCampaignNodeById('out-post-credits');
+            if (post) {
+              setActiveCutsceneNode({ node: post, isReplay: false });
+              return;
+            }
+          }
+          setActiveCutsceneNode(null);
+        };
+
+        return (
+          <StoryCutsceneModal
+            title={`${node.code} · ${node.title}`}
+            subtitle={node.subtitle}
+            lines={node.introLines}
+            variant={
+              node.kind === 'epilogue'
+                ? 'epilogue'
+                : node.kind === 'post-credits'
+                  ? 'post-credits'
+                  : 'intro'
+            }
+            helmetConfig={NR_CHARACTER_PROFILE.helmet}
+            graphicsQuality={settings.graphicsQuality}
+            musicMood={node.musicMood}
+            skipDialogueRecap={settings.skipStoryDialogue ? node.briefing : undefined}
+            choicePrompt={node.choicePrompt}
+            explorableSections={node.explorableSections}
+            confirmLabel={
+              isReplay
+                ? 'Close'
+                : node.kind === 'race'
+                  ? 'Start race'
+                  : node.id === 'out-epilogue'
+                    ? 'Post-Credits'
+                    : 'Continue'
+            }
+            onComplete={finishCutsceneFlow}
+            onSkip={
+              isReplay
+                ? () => setActiveCutsceneNode(null)
+                : node.kind === 'choice'
+                  ? () => {}
+                  : finishCutsceneFlow
+            }
+          />
+        );
+      })()}
+
+      {showTrialChampionCard && (
+        <StoryCutsceneModal
+          title="Underworld Trials · Complete"
+          subtitle="All 10 Challenge Rounds Cleared"
+          lines={[
+            {
+              speaker: 'TITLE',
+              text: 'NEXT SEASON: THE CHAMPION DEFENDS.',
+              sceneMood: 'black',
+            },
+          ]}
+          variant="trial-end"
+          graphicsQuality={settings.graphicsQuality}
+          confirmLabel="Back to Paddock"
+          onComplete={() => setShowTrialChampionCard(false)}
+          onSkip={() => setShowTrialChampionCard(false)}
         />
       )}
     </div>

@@ -1,308 +1,603 @@
 import React, { useState } from 'react';
-import { BookOpen, Check, Film, Lock, Play, Radio, Trophy } from 'lucide-react';
-import { STORY_CHAPTERS } from '../../data/story';
+import { Award, BookOpen, Check, Film, Flame, Lock, Play, ShieldAlert, Star, Trophy } from 'lucide-react';
+import {
+  getStoryRaceLaps,
+  STORY_ACHIEVEMENTS,
+  STORY_CAMPAIGN_CHAPTERS,
+} from '../../data/story';
+import { UNDERWORLD_TRIALS } from '../../data/trials';
 import { getTrackById } from '../../data/tracks';
-import { FormulaCar, StoryChapter } from '../../types/game';
+import {
+  HADES_CHARACTER_PROFILE,
+  NR_CHARACTER_PROFILE,
+  RUCH_CHARACTER_PROFILE,
+} from '../../data/characters';
+import {
+  FormulaCar,
+  StoryAchievementId,
+  StoryCampaignChapter,
+  StoryChapter,
+  StoryRaceLength,
+} from '../../types/game';
+import { StoryCampaignProgress, TrialsProgress } from '../../hooks/useGameConfig';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
 import { StoryPortrait } from '../story/StoryPortrait';
 import { soundEngine } from '../../audio/soundEngine';
 
 interface StoryViewProps {
   selectedCar: FormulaCar;
-  completedChapterIds: string[];
-  bestFinishByChapter: Record<string, number>;
-  seenCutsceneKeys: string[];
-  isChapterUnlocked: (chapterId: string) => boolean;
-  onStartChapter: (chapter: StoryChapter) => void;
-  onReplayCutscene: (chapter: StoryChapter, mode: 'intro' | 'win' | 'epilogue') => void;
+  storyProgress: StoryCampaignProgress;
+  trialsProgress: TrialsProgress;
+  storyRaceLength: StoryRaceLength;
+  isStoryNodeUnlocked: (nodeId: string) => boolean;
+  isTrialUnlocked: (trialId: string) => boolean;
+  onStartStoryNode: (chapter: StoryCampaignChapter) => void;
+  onReplayStoryNode: (chapter: StoryCampaignChapter) => void;
+  onStartTrial: (trial: StoryChapter) => void;
+  onShowTrialChampionCard: () => void;
 }
 
 export const StoryView: React.FC<StoryViewProps> = ({
-  selectedCar,
-  completedChapterIds,
-  bestFinishByChapter,
-  seenCutsceneKeys,
-  isChapterUnlocked,
-  onStartChapter,
-  onReplayCutscene,
+  storyProgress,
+  trialsProgress,
+  storyRaceLength,
+  isStoryNodeUnlocked,
+  isTrialUnlocked,
+  onStartStoryNode,
+  onReplayStoryNode,
+  onStartTrial,
+  onShowTrialChampionCard,
 }) => {
+  const [activeTab, setActiveTab] = useState<'campaign' | 'achievements' | 'trials'>('campaign');
+
   const firstUnfinished =
-    STORY_CHAPTERS.find(
-      (ch) => isChapterUnlocked(ch.id) && !completedChapterIds.includes(ch.id)
-    ) ?? STORY_CHAPTERS[0];
+    STORY_CAMPAIGN_CHAPTERS.find(
+      (ch) => isStoryNodeUnlocked(ch.id) && !storyProgress.completedNodeIds.includes(ch.id)
+    ) ?? STORY_CAMPAIGN_CHAPTERS[0];
 
-  const [selectedId, setSelectedId] = useState<string>(firstUnfinished.id);
-  const activeChapter =
-    STORY_CHAPTERS.find((c) => c.id === selectedId) ?? STORY_CHAPTERS[0];
-  const track = getTrackById(activeChapter.trackId);
-  const unlocked = isChapterUnlocked(activeChapter.id);
-  const completed = completedChapterIds.includes(activeChapter.id);
-  const bestFinish = bestFinishByChapter[activeChapter.id];
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(firstUnfinished.id);
+  const activeNode =
+    STORY_CAMPAIGN_CHAPTERS.find((c) => c.id === selectedNodeId) ?? STORY_CAMPAIGN_CHAPTERS[0];
 
-  const introSeen = seenCutsceneKeys.includes(`ch-${activeChapter.chapterNumber}-intro`);
-  const winSeen = seenCutsceneKeys.includes(`ch-${activeChapter.chapterNumber}-win`);
-  const canReplayIntro = unlocked || introSeen;
+  const firstUnfinishedTrial =
+    UNDERWORLD_TRIALS.find(
+      (t) => isTrialUnlocked(t.id) && !trialsProgress.completedChapterIds.includes(t.id)
+    ) ?? UNDERWORLD_TRIALS[0];
+  const [selectedTrialId, setSelectedTrialId] = useState<string>(firstUnfinishedTrial.id);
+  const activeTrial =
+    UNDERWORLD_TRIALS.find((t) => t.id === selectedTrialId) ?? UNDERWORLD_TRIALS[0];
+
+  const nodeUnlocked = isStoryNodeUnlocked(activeNode.id);
+  const nodeDone = storyProgress.completedNodeIds.includes(activeNode.id);
+  const nodeBonusMet = storyProgress.bonusMetIds.includes(activeNode.id);
+  const nodeBest = storyProgress.bestFinishByChapter[activeNode.id];
+  const nodeTrack = getTrackById(activeNode.trackId);
+  const scaledLaps = getStoryRaceLaps(activeNode, storyRaceLength);
+
+  const trialsFinalCleared = trialsProgress.completedChapterIds.includes('ch-10-finale');
+
+  const nodeActionLabel =
+    activeNode.kind === 'race'
+      ? `Race · ${activeNode.trackDisplayName}`
+      : activeNode.kind === 'choice'
+        ? 'Enter Contract Scene'
+        : activeNode.kind === 'explorable'
+          ? 'Enter Night Before'
+          : activeNode.kind === 'prologue'
+            ? 'Watch Prologue'
+            : activeNode.kind === 'epilogue'
+              ? 'Watch Epilogue'
+              : 'Watch Post-Credits';
 
   return (
-    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-6 md:px-8 py-6">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: 6-Chapter NR vs HADES Progression */}
-        <div className="lg:col-span-5 space-y-3">
-          <div className="paddock-panel p-4 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <BookOpen className="w-4 h-4 text-[#14B8A6]" strokeWidth={1.5} />
-              <div>
-                <div className="text-xs font-medium text-[#A1A7B3]">World Championship Campaign</div>
-                <div className="text-sm font-semibold text-[#F4F5F7]">
-                  Nr vs Hades — Season Story
-                </div>
+    <div
+      data-testid="story-campaign-screen"
+      className="relative z-10 flex-1 overflow-y-auto custom-scroll px-3 sm:px-6 md:px-8 py-3 sm:py-5"
+    >
+      <div className="max-w-7xl mx-auto space-y-3 sm:space-y-4">
+        {/* Top Sub-Navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-2 paddock-panel px-3 py-2.5 sm:px-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookOpen className="w-4 h-4 text-[#C9A227] shrink-0" strokeWidth={1.6} />
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#8E95A3] truncate">
+                Formula Narrative Campaign
               </div>
-            </div>
-            <div className="font-mono-tech text-xs text-[#F4F5F7] px-2.5 py-1 rounded bg-[#14171E] border border-white/[0.08]">
-              {completedChapterIds.length}/{STORY_CHAPTERS.length} cleared
+              <div className="font-display text-sm sm:text-base font-semibold text-[#F5F2EA] truncate">
+                Out of the Underworld — NR vs Hades
+              </div>
             </div>
           </div>
 
-          <div className="space-y-2">
-            {STORY_CHAPTERS.map((chapter) => {
-              const chUnlocked = isChapterUnlocked(chapter.id);
-              const chDone = completedChapterIds.includes(chapter.id);
-              const chBest = bestFinishByChapter[chapter.id];
-              const isSelected = chapter.id === activeChapter.id;
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              data-testid="story-tab-campaign"
+              onClick={() => {
+                soundEngine.playClick();
+                setActiveTab('campaign');
+              }}
+              className={`min-h-[38px] px-3 rounded-md border text-xs font-semibold cursor-pointer transition-colors ${
+                activeTab === 'campaign'
+                  ? 'bg-[#C9A227] text-[#111216] border-[#C9A227]'
+                  : 'bg-[#14171E] text-[#D1D5DB] border-white/10 hover:border-white/25'
+              }`}
+            >
+              Story ({storyProgress.completedNodeIds.length}/{STORY_CAMPAIGN_CHAPTERS.length})
+            </button>
 
-              return (
-                <button
-                  key={chapter.id}
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    setSelectedId(chapter.id);
-                  }}
-                  onMouseEnter={() => soundEngine.playHover()}
-                  className={`w-full p-3.5 rounded-md border text-left transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#181B22] border-[#E10600]'
-                      : chUnlocked
-                        ? 'bg-[#12141A]/90 border-white/[0.07] hover:border-white/[0.16]'
-                        : 'bg-[#101218]/70 border-white/[0.05] opacity-75'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-mono-tech text-[11px] text-[#8E95A3] shrink-0">
-                        Chapter {String(chapter.chapterNumber).padStart(2, '0')} · {chapter.difficulty}
-                      </span>
-                      {chapter.hardAi && (
-                        <span className="px-1.5 py-0.5 rounded bg-[#E10600]/20 border border-[#E10600]/45 text-[#FCA5A5] text-[9px] font-mono-tech font-bold uppercase tracking-wider shrink-0">
-                          Story Hard
+            <button
+              type="button"
+              data-testid="story-tab-achievements"
+              onClick={() => {
+                soundEngine.playClick();
+                setActiveTab('achievements');
+              }}
+              className={`min-h-[38px] px-3 rounded-md border text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${
+                activeTab === 'achievements'
+                  ? 'bg-[#C9A227] text-[#111216] border-[#C9A227]'
+                  : 'bg-[#14171E] text-[#D1D5DB] border-white/10 hover:border-white/25'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>
+                Trophies ({storyProgress.achievements.length}/{STORY_ACHIEVEMENTS.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="story-tab-trials"
+              onClick={() => {
+                soundEngine.playClick();
+                setActiveTab('trials');
+              }}
+              className={`min-h-[38px] px-3 rounded-md border text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 ${
+                activeTab === 'trials'
+                  ? 'bg-[#B3261E] text-white border-[#B3261E]'
+                  : 'bg-[#14171E] text-[#D1D5DB] border-white/10 hover:border-white/25'
+              }`}
+            >
+              {!storyProgress.trialsUnlocked && <Lock className="w-3 h-3 text-[#8E95A3]" />}
+              <Flame className="w-3.5 h-3.5" />
+              <span>
+                Underworld Trials ({trialsProgress.completedChapterIds.length}/{UNDERWORLD_TRIALS.length})
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* CAMPAIGN TAB */}
+        {activeTab === 'campaign' && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-5 items-start">
+            {/* Chapter Progression List */}
+            <div className="md:col-span-5 space-y-1.5">
+              {STORY_CAMPAIGN_CHAPTERS.map((node) => {
+                const unlocked = isStoryNodeUnlocked(node.id);
+                const done = storyProgress.completedNodeIds.includes(node.id);
+                const bonusMet = storyProgress.bonusMetIds.includes(node.id);
+                const best = storyProgress.bestFinishByChapter[node.id];
+                const isSelected = node.id === activeNode.id;
+
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    data-testid={`story-node-${node.id}`}
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setSelectedNodeId(node.id);
+                    }}
+                    className={`w-full px-3 py-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#181B22] border-[#C9A227]'
+                        : unlocked
+                          ? 'bg-[#12141A]/90 border-white/[0.07] hover:border-white/[0.18]'
+                          : 'bg-[#101218]/70 border-white/[0.04] opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-center gap-2">
+                        <span
+                          className={`text-[10px] font-mono-tech px-1.5 py-0.5 rounded shrink-0 ${
+                            isSelected
+                              ? 'bg-[#C9A227] text-[#111216] font-bold'
+                              : 'bg-white/[0.06] text-[#9CA3AF]'
+                          }`}
+                        >
+                          {node.code}
+                        </span>
+                        <span className="text-xs sm:text-sm font-semibold text-[#F5F2EA] truncate">
+                          {node.title}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {bonusMet && (
+                          <span title="Bonus achieved" className="text-[#C9A227]">
+                            <Star className="w-3.5 h-3.5 fill-[#C9A227]" />
+                          </span>
+                        )}
+                        {typeof best === 'number' && (
+                          <span className="text-[10px] font-mono-tech text-[#C9A227]">
+                            Best P{best}
+                          </span>
+                        )}
+                        {done ? (
+                          <span className="w-4 h-4 rounded-full bg-[#10B981]/20 border border-[#10B981] flex items-center justify-center text-[#34D399]">
+                            <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                          </span>
+                        ) : !unlocked ? (
+                          <Lock className="w-3.5 h-3.5 text-[#6E7685]" />
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#8E95A3]">
+                      <span className="truncate">{node.trackDisplayName}</span>
+                      {node.bonusRs > 0 && (
+                        <span className="font-mono-tech text-[#C9A227] shrink-0">
+                          Rs {node.bonusRs.toLocaleString()}
                         </span>
                       )}
                     </div>
+                  </button>
+                );
+              })}
+            </div>
 
-                    {chDone ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
-                        <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        Cleared{typeof chBest === 'number' ? ` (P${chBest})` : ''}
+            {/* Active Story Node Detail */}
+            <div className="md:col-span-7 paddock-panel p-4 sm:p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#C9A227]">
+                      {activeNode.code} · {activeNode.subtitle}
+                    </span>
+                    {nodeDone && (
+                      <span className="text-[10px] font-mono-tech uppercase px-2 py-0.5 rounded bg-[#10B981]/15 border border-[#10B981]/40 text-[#34D399]">
+                        Cleared
                       </span>
-                    ) : !chUnlocked ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono-tech text-[#8E95A3]">
-                        <Lock className="w-3 h-3" strokeWidth={1.5} />
-                        Locked
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-mono-tech text-[#E10600]">
-                        Target P{chapter.targetPosition}
+                    )}
+                  </div>
+                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F2EA] mt-0.5">
+                    {activeNode.title}
+                  </h2>
+                </div>
+
+                {/* Character Cast Duo Preview */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <StoryPortrait
+                    speaker="NR"
+                    expression={activeNode.id === 'out-epilogue' ? 'tearful-smile' : 'warm'}
+                    attire={activeNode.kind === 'choice' || activeNode.kind === 'explorable' ? 'offtrack' : 'track'}
+                    size="sm"
+                  />
+                  <StoryPortrait
+                    speaker="HADES"
+                    expression={activeNode.id === 'out-epilogue' || activeNode.id === 'out-post-credits' ? 'epilogue-smile' : 'blank'}
+                    attire={activeNode.kind === 'explorable' || activeNode.kind === 'post-credits' ? 'offtrack' : 'track'}
+                    size="sm"
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs sm:text-sm text-[#D1D5DB] leading-relaxed">
+                {activeNode.briefing}
+              </p>
+
+              {activeNode.kind === 'race' && (
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3 rounded-lg bg-[#12151D] border border-white/[0.08]">
+                  <div className="sm:col-span-4 flex justify-center">
+                    <TrackPreviewSvg track={nodeTrack} className="w-full max-w-[140px] h-20" />
+                  </div>
+                  <div className="sm:col-span-8 grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Circuit</div>
+                      <div className="font-semibold text-[#F5F2EA]">{activeNode.trackDisplayName}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Distance ({storyRaceLength})</div>
+                      <div className="font-semibold text-[#F5F2EA]">
+                        {scaledLaps} Laps {storyRaceLength !== 'Full' ? `(Script ${activeNode.scriptLaps})` : ''}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Objective</div>
+                      <div className="font-semibold text-[#C9A227]">{activeNode.objectiveSummary}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Reward</div>
+                      <div className="font-semibold text-[#34D399]">
+                        Rs {activeNode.bonusRs.toLocaleString()}
+                      </div>
+                    </div>
+                    {activeNode.bonusObjectiveLabel && (
+                      <div className="col-span-2 pt-1 border-t border-white/[0.06] flex items-center gap-1.5 text-[11px] text-[#C9A227]">
+                        <Star className={`w-3.5 h-3.5 ${nodeBonusMet ? 'fill-[#C9A227]' : ''}`} />
+                        <span>
+                          Bonus: {activeNode.bonusObjectiveLabel}
+                          {nodeBonusMet ? ' (Achieved)' : ''}
+                        </span>
+                      </div>
+                    )}
+                    {typeof nodeBest === 'number' && (
+                      <div className="col-span-2 text-[11px] text-[#9CA3AF]">
+                        Best classification finish: <strong className="text-[#F5F2EA]">P{nodeBest}</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  data-testid="story-launch-btn"
+                  disabled={!nodeUnlocked}
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onStartStoryNode(activeNode);
+                  }}
+                  className={`min-h-[46px] px-5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                    nodeUnlocked
+                      ? 'bg-[#C9A227] hover:bg-[#B8921F] text-[#111216]'
+                      : 'bg-[#1D202A] text-[#6E7685] cursor-not-allowed'
+                  }`}
+                >
+                  {nodeUnlocked ? <Play className="w-4 h-4 fill-current" /> : <Lock className="w-4 h-4" />}
+                  <span>{nodeUnlocked ? nodeActionLabel : 'Complete previous chapter first'}</span>
+                </button>
+
+                {nodeUnlocked && activeNode.kind === 'race' && (
+                  <button
+                    type="button"
+                    data-testid="story-replay-cutscene-btn"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onReplayStoryNode(activeNode);
+                    }}
+                    className="min-h-[46px] px-4 rounded-lg bg-[#151821] hover:bg-[#1E222E] border border-white/15 text-xs font-semibold text-[#D1D5DB] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Film className="w-4 h-4 text-[#C9A227]" />
+                    <span>Replay Cutscene</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ACHIEVEMENTS & CAST PROFILES TAB */}
+        {activeTab === 'achievements' && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-7 space-y-2.5">
+              {STORY_ACHIEVEMENTS.map((ach) => {
+                const unlocked = storyProgress.achievements.includes(ach.id as StoryAchievementId);
+                return (
+                  <div
+                    key={ach.id}
+                    data-testid={`achievement-${ach.id}`}
+                    className={`paddock-panel p-4 flex items-center justify-between gap-3 border ${
+                      unlocked ? 'border-[#C9A227]/60 bg-[#1B1810]' : 'border-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                          unlocked
+                            ? 'bg-[#C9A227] text-[#111216]'
+                            : 'bg-white/[0.05] text-[#6E7685]'
+                        }`}
+                      >
+                        <Trophy className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display text-sm sm:text-base font-bold text-[#F5F2EA]">
+                          {ach.title}
+                        </div>
+                        <div className="text-xs text-[#9CA3AF]">{ach.description}</div>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] font-mono-tech uppercase px-2.5 py-1 rounded shrink-0 ${
+                        unlocked
+                          ? 'bg-[#10B981]/20 border border-[#10B981]/45 text-[#34D399]'
+                          : 'bg-white/[0.05] text-[#6E7685]'
+                      }`}
+                    >
+                      {unlocked ? 'Unlocked' : 'Locked'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="md:col-span-5 paddock-panel p-4 space-y-3">
+              <div className="text-xs font-mono-tech uppercase tracking-wider text-[#C9A227]">
+                Lead Cast Designs
+              </div>
+              {[
+                { speaker: 'NR' as const, prof: NR_CHARACTER_PROFILE, sub: 'Solaris Racing · Pearl & Gold' },
+                { speaker: 'HADES' as const, prof: HADES_CHARACTER_PROFILE, sub: 'Erebus Motorsport · Obsidian & Ember' },
+                { speaker: 'RUCH' as const, prof: RUCH_CHARACTER_PROFILE, sub: 'Grandstand C · Denim & Cream' },
+              ].map((item) => (
+                <div key={item.speaker} className="flex items-center gap-3 p-2.5 rounded-lg bg-[#12151C] border border-white/[0.06]">
+                  <StoryPortrait speaker={item.speaker} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#F5F2EA]">{item.prof.name}</div>
+                    <div className="text-[11px] text-[#C9A227]">{item.sub}</div>
+                    <div className="text-[11px] text-[#8E95A3] line-clamp-2">{item.prof.subtitle}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* UNDERWORLD TRIALS TAB (Legacy 10-Chapter Hard Challenge Mode) */}
+        {activeTab === 'trials' && (
+          <div data-testid="underworld-trials-panel" className="space-y-3">
+            {!storyProgress.trialsUnlocked ? (
+              <div className="paddock-panel p-6 sm:p-8 text-center max-w-2xl mx-auto space-y-3 border border-[#B3261E]/40">
+                <Lock className="w-8 h-8 text-[#B3261E] mx-auto" />
+                <h2 className="font-display text-xl font-bold text-[#F5F2EA]">
+                  Underworld Trials Locked
+                </h2>
+                <p className="text-xs sm:text-sm text-[#9CA3AF]">
+                  Complete Chapter 6 (&ldquo;Valdora&rdquo;) of Out of the Underworld to unlock the
+                  10-round Underworld Trials gauntlet against the Hades ghost car.
+                  {trialsProgress.completedChapterIds.length > 0 &&
+                    ` Your ${trialsProgress.completedChapterIds.length} previously cleared Trials are safely preserved and ready once unlocked.`}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-5 items-start">
+                <div className="md:col-span-5 space-y-1.5">
+                  {UNDERWORLD_TRIALS.map((trial) => {
+                    const tUnlocked = isTrialUnlocked(trial.id);
+                    const tDone = trialsProgress.completedChapterIds.includes(trial.id);
+                    const tBest = trialsProgress.bestFinishByChapter[trial.id];
+                    const selected = trial.id === activeTrial.id;
+
+                    return (
+                      <button
+                        key={trial.id}
+                        type="button"
+                        data-testid={`trial-node-${trial.id}`}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          setSelectedTrialId(trial.id);
+                        }}
+                        className={`w-full px-3 py-2 rounded-md border text-left cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-[#1B1316] border-[#B3261E]'
+                            : tUnlocked
+                              ? 'bg-[#12141A] border-white/[0.07] hover:border-white/20'
+                              : 'bg-[#101218]/65 border-white/[0.04] opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-white/[0.06] text-[#F5F2EA]">
+                              T{String(trial.chapterNumber).padStart(2, '0')}
+                            </span>
+                            <span className="text-xs font-semibold text-[#F5F2EA] truncate">
+                              {trial.title}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {trial.hardAi && (
+                              <span className="text-[9px] font-mono-tech uppercase px-1.5 py-0.5 rounded bg-[#B3261E]/25 text-[#FCA5A5]">
+                                Story Hard
+                              </span>
+                            )}
+                            {typeof tBest === 'number' && (
+                              <span className="text-[10px] font-mono-tech text-[#C9A227]">P{tBest}</span>
+                            )}
+                            {tDone ? (
+                              <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                            ) : !tUnlocked ? (
+                              <Lock className="w-3.5 h-3.5 text-[#6E7685]" />
+                            ) : null}
+                          </div>
+                        </div>
+                        {trial.conditionBadge && (
+                          <div className="text-[10px] text-[#9CA3AF] mt-0.5 truncate">
+                            {trial.conditionBadge}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="md:col-span-7 paddock-panel p-4 sm:p-5 space-y-4 border border-[#B3261E]/35">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] font-mono-tech uppercase tracking-wider text-[#FCA5A5]">
+                        Trial {String(activeTrial.chapterNumber).padStart(2, '0')} · {activeTrial.subtitle}
+                      </div>
+                      <h2 className="font-display text-xl sm:text-2xl font-bold text-[#F5F2EA]">
+                        {activeTrial.title}
+                      </h2>
+                    </div>
+                    {activeTrial.hardAi && (
+                      <span className="px-2.5 py-1 rounded bg-[#B3261E]/20 border border-[#B3261E]/50 text-[10px] font-mono-tech uppercase text-[#FCA5A5] flex items-center gap-1">
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Story Hard
                       </span>
                     )}
                   </div>
 
-                  <div className="text-sm font-semibold text-[#F4F5F7] mt-1">{chapter.title}</div>
-                  <div className="text-xs text-[#8E95A3] mt-0.5">{chapter.subtitle}</div>
-                  {chapter.conditionBadge && (
-                    <div className="mt-1.5 inline-block max-w-full truncate px-2 py-0.5 rounded bg-[#1D202A] border border-amber-400/25 text-[10px] font-mono-tech text-amber-300">
-                      {chapter.conditionBadge}
+                  {activeTrial.conditionBadge && (
+                    <div className="px-3 py-1.5 rounded bg-[#1B1214] border border-[#B3261E]/40 text-xs text-[#FDBA74]">
+                      Condition: {activeTrial.conditionBadge}
                     </div>
                   )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
-        {/* Right: Active Chapter Briefing & Characters */}
-        <div className="lg:col-span-7 paddock-panel p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-white/[0.07]">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 font-mono-tech text-xs text-[#E10600]">
-                <span>
-                  Chapter {String(activeChapter.chapterNumber).padStart(2, '0')} · {activeChapter.raceCategory}
-                </span>
-                {activeChapter.hardAi && (
-                  <span
-                    data-testid="story-hard-badge"
-                    className="px-2 py-0.5 rounded bg-[#E10600]/20 border border-[#E10600]/50 text-[#FCA5A5] text-[10px] font-bold uppercase tracking-wider"
-                  >
-                    Story Hard
-                  </span>
-                )}
-              </div>
-              <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
-                {activeChapter.title}
-              </h2>
-              <div className="text-xs text-[#8E95A3] mt-0.5">{activeChapter.subtitle}</div>
-              {activeChapter.conditionBadge && (
-                <div
-                  data-testid="story-condition-badge"
-                  className="mt-2 inline-flex items-center px-2.5 py-1 rounded bg-[#181B24] border border-amber-400/35 text-[11px] font-mono-tech text-amber-300"
-                >
-                  {activeChapter.conditionBadge}
-                </div>
-              )}
-            </div>
+                  <p className="text-xs sm:text-sm text-[#D1D5DB]">{activeTrial.briefing}</p>
 
-            <div className="text-right">
-              <div className="text-[11px] text-[#8E95A3]">Completion bonus</div>
-              <div className="font-mono-tech text-sm font-semibold text-emerald-400 mt-0.5">
-                {completed ? 'Bonus claimed' : `+Rs ${activeChapter.bonusRs.toLocaleString()}`}
-              </div>
-              {activeChapter.unlocksCarId && (
-                <div className="text-[11px] text-[#FB923C] mt-0.5 font-medium">
-                  Unlocks Hades Underworld GT
-                </div>
-              )}
-            </div>
-          </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-lg bg-[#12151C] border border-white/[0.06] text-xs">
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Target</div>
+                      <div className="font-semibold text-[#F5F2EA]">
+                        P{activeTrial.targetPosition} or better
+                        {activeTrial.requireBeatGhostLap ? ' + Beat Ghost Lap' : ''}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Distance</div>
+                      <div className="font-semibold text-[#F5F2EA]">{activeTrial.laps} Laps</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[#6E7685] uppercase">Bonus Payout</div>
+                      <div className="font-semibold text-[#C9A227]">
+                        Rs {activeTrial.bonusRs.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-            <div className="sm:col-span-5 bg-[#0B0D11] border border-white/[0.06] rounded-md p-3 h-40">
-              <TrackPreviewSvg track={track} />
-            </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="trial-launch-btn"
+                      disabled={!isTrialUnlocked(activeTrial.id)}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onStartTrial(activeTrial);
+                      }}
+                      className={`min-h-[46px] px-5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer ${
+                        isTrialUnlocked(activeTrial.id)
+                          ? 'bg-[#B3261E] hover:bg-[#991B1B] text-white'
+                          : 'bg-[#1D202A] text-[#6E7685] cursor-not-allowed'
+                      }`}
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>
+                        {isTrialUnlocked(activeTrial.id) ? 'Launch Trial' : 'Complete previous trial'}
+                      </span>
+                    </button>
 
-            <div className="sm:col-span-7 space-y-3">
-              <div className="flex items-center gap-3">
-                <StoryPortrait speaker="NR" size="sm" />
-                <div className="text-xs font-mono-tech text-[#8E95A3]">VS</div>
-                <StoryPortrait speaker="HADES" size="sm" />
-                <div className="text-xs text-[#A1A7B3] leading-snug">
-                  <span className="text-[#2DD4BF] font-semibold">Nr</span> takes on reigning champion{' '}
-                  <span className="text-[#FB923C] font-semibold">Hades</span>
+                    {trialsFinalCleared && (
+                      <button
+                        type="button"
+                        data-testid="trial-champion-card-btn"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onShowTrialChampionCard();
+                        }}
+                        className="min-h-[46px] px-4 rounded-lg bg-[#171820] border border-[#C9A227]/50 text-xs font-semibold text-[#C9A227] cursor-pointer"
+                      >
+                        View Finale Card
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-
-              <p className="text-sm text-[#D1D5DB] leading-relaxed">{activeChapter.briefing}</p>
-
-              <div className="p-3 rounded-md bg-[#14171E] border border-white/[0.07] border-l-2 border-l-[#14B8A6]">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#A1A7B3]">
-                  <Radio className="w-3.5 h-3.5 text-[#14B8A6]" strokeWidth={1.5} />
-                  <span>Pit Wall to Nr</span>
-                </div>
-                <p className="text-xs text-[#F4F5F7] mt-1 italic">
-                  &ldquo;{activeChapter.radioLines.start}&rdquo;
-                </p>
-              </div>
-            </div>
+            )}
           </div>
-
-          {/* Chapter Specs Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-white/[0.07]">
-            <div className="paddock-card p-3">
-              <div className="text-[11px] text-[#6E7685]">Circuit</div>
-              <div className="text-xs font-medium text-[#F4F5F7] mt-1 truncate">{track.name}</div>
-            </div>
-            <div className="paddock-card p-3">
-              <div className="text-[11px] text-[#6E7685]">Conditions</div>
-              <div className="font-mono-tech text-xs font-medium text-[#F4F5F7] mt-1">
-                {activeChapter.laps}L · {activeChapter.timeOfDay}
-                {activeChapter.weather === 'wet' ? ' · Wet' : ''}
-              </div>
-            </div>
-            <div className="paddock-card p-3">
-              <div className="text-[11px] text-[#6E7685]">Key rival</div>
-              <div className="text-xs font-medium text-[#F4F5F7] mt-1 truncate">
-                {activeChapter.rivalName}
-              </div>
-            </div>
-            <div className="paddock-card p-3">
-              <div className="flex items-center gap-1 text-[11px] text-[#6E7685]">
-                <Trophy className="w-3 h-3 text-[#E10600]" strokeWidth={1.5} />
-                <span>Objective</span>
-              </div>
-              <div className="font-mono-tech text-xs font-semibold text-[#F4F5F7] mt-1">
-                {activeChapter.requireBeatGhostLap
-                  ? `Top ${activeChapter.targetPosition} + Beat Ghost Lap`
-                  : `Finish P${activeChapter.targetPosition} or better`}
-              </div>
-            </div>
-          </div>
-
-          {/* Footer Actions */}
-          <div className="pt-4 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-[#8E95A3]">
-              Active car: <span className="text-[#F4F5F7] font-medium">{selectedCar.name}</span>
-              {typeof bestFinish === 'number' && (
-                <span className="ml-2 font-mono-tech text-[#A1A7B3]">· Best: P{bestFinish}</span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5">
-              {canReplayIntro && (
-                <button
-                  type="button"
-                  data-testid="replay-cutscene-btn"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    onReplayCutscene(activeChapter, 'intro');
-                  }}
-                  className="flex items-center gap-1.5 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.1] text-[#D1D5DB] text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  <Film className="w-3.5 h-3.5 text-[#14B8A6]" strokeWidth={1.6} />
-                  <span>Replay cutscene</span>
-                </button>
-              )}
-
-              {(completed || winSeen) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    onReplayCutscene(
-                      activeChapter,
-                      activeChapter.chapterNumber === 10 ? 'epilogue' : 'win'
-                    );
-                  }}
-                  className="flex items-center gap-1.5 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.1] text-[#D1D5DB] text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  <Trophy className="w-3.5 h-3.5 text-[#F97316]" strokeWidth={1.6} />
-                  <span>{activeChapter.chapterNumber === 10 ? 'Epilogue' : 'Win scene'}</span>
-                </button>
-              )}
-
-              {unlocked ? (
-                <button
-                  type="button"
-                  data-testid="launch-chapter-btn"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    onStartChapter(activeChapter);
-                  }}
-                  className="flex items-center gap-2 h-10 px-6 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
-                >
-                  <Play className="w-4 h-4 fill-current" strokeWidth={1.5} />
-                  <span>{completed ? 'Replay chapter' : 'Launch chapter'}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled
-                  className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#181B22] border border-white/[0.08] text-[#8E95A3] text-sm font-medium cursor-not-allowed"
-                >
-                  <Lock className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Clear Chapter 0{activeChapter.chapterNumber - 1} first</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

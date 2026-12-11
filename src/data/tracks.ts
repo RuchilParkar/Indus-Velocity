@@ -220,3 +220,14 @@ export const CIRCUIT_TRACKS: CircuitTrack[] = [
 export function getTrackById(id: string): CircuitTrack {
   return CIRCUIT_TRACKS.find((t) => t.id === id) ?? CIRCUIT_TRACKS[0];
 }
+
+export const STORY_TRACK_DISPLAY_NAMES: Record<string, string> = {
+  'islamabad-margalla': 'Ashford Park',
+  'gwadar-cliffs': 'Port Saline',
+  'lahore-marina': 'Kirin Ring',
+  'thar-speedring': 'Valdora Circuit',
+};
+
+export function getStoryTrackDisplayName(trackId: string): string {
+  return STORY_TRACK_DISPLAY_NAMES[trackId] ?? getTrackById(trackId).name;
+}

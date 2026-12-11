@@ -27,12 +27,18 @@ import {
   HelmetConfig,
   RaceConfig,
   RaceResultEntry,
+  StoryCampaignChapter,
   StoryChapter,
-  StoryRadioTrigger,
   StoryResultSummary,
+  StorySpeaker,
   TyreCompound,
 } from '../../types/game';
-import { RaceHUD, RaceTelemetry } from '../race/RaceHUD';
+import {
+  RaceHUD,
+  RaceTelemetry,
+  RadioToastMessage,
+  StoryEventUiState,
+} from '../race/RaceHUD';
 import { TouchDriveState } from '../race/MobileControls';
 
 interface RaceSceneProps {
@@ -40,13 +46,26 @@ interface RaceSceneProps {
   carUpgrades: CarUpgrades;
   settings: GameSettings;
   driverName: string;
-  storyChapter?: StoryChapter | null;
+  storyChapter?: StoryCampaignChapter | null;
+  trialChapter?: StoryChapter | null;
   helmetConfig?: HelmetConfig;
   onUpdateCameraMode: (mode: CameraMode) => void;
   onAutoDowngradeQuality?: (quality: GraphicsQuality) => void;
   onRaceComplete: (creditsEarned: number) => void;
   onStoryComplete?: (
     chapterId: string,
+    finishPosition: number,
+    extra?: {
+      ledLap?: boolean;
+      scriptedCompleted?: boolean;
+      savedJun?: boolean;
+      hadesAhead?: boolean;
+      photoFinishGapSec?: number | null;
+      isStyxPassWin?: boolean;
+    }
+  ) => StoryResultSummary | null;
+  onTrialComplete?: (
+    trialId: string,
     finishPosition: number,
     beatGhost?: boolean,
     extra?: {
@@ -166,11 +185,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   settings,
   driverName,
   storyChapter = null,
+  trialChapter = null,
   helmetConfig,
   onUpdateCameraMode,
   onAutoDowngradeQuality,
   onRaceComplete,
   onStoryComplete,
+  onTrialComplete,
   onMarkCutsceneSeen,
   onLaunchStoryChapter,
   onOpenGarageCar,
@@ -184,11 +205,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const [storyResult, setStoryResult] = useState<StoryResultSummary | null>(null);
   const [countdownLights, setCountdownLights] = useState<number>(0); // 1..5 lights, 0 = off/racing, -1 = waiting
   const [goBanner, setGoBanner] = useState(false);
-  const [radioToast, setRadioToast] = useState<{ text: string; key: number } | null>(null);
+  const [radioToast, setRadioToast] = useState<RadioToastMessage | null>(null);
+  const [storyEventUi, setStoryEventUi] = useState<StoryEventUiState>({
+    ch4HoldStopActive: false,
+    ch4HoldStopProgress: 0,
+    ch4RescuedNotice: false,
+    ch6StrategyChoiceVisible: false,
+    ch6StrategyChosen: null,
+    ch6ErsFaultActive: false,
+    ch6ErsChargesRemaining: 1,
+    ch6StyxPhase: 'none',
+    ch6StyxOutsideProgress: 0,
+  });
 
   const driverNameRef = useRef(driverName);
   const storyChapterRef = useRef(storyChapter);
+  const trialChapterRef = useRef(trialChapter);
   const onStoryCompleteRef = useRef(onStoryComplete);
+  const onTrialCompleteRef = useRef(onTrialComplete);
   const onUpdateCameraModeRef = useRef(onUpdateCameraMode);
   const onAutoDowngradeQualityRef = useRef(onAutoDowngradeQuality);
   const onRaceCompleteRef = useRef(onRaceComplete);
@@ -202,8 +236,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   }, [storyChapter]);
 
   useEffect(() => {
+    trialChapterRef.current = trialChapter;
+  }, [trialChapter]);
+
+  useEffect(() => {
     onStoryCompleteRef.current = onStoryComplete;
   }, [onStoryComplete]);
+
+  useEffect(() => {
+    onTrialCompleteRef.current = onTrialComplete;
+  }, [onTrialComplete]);
 
   useEffect(() => {
     onUpdateCameraModeRef.current = onUpdateCameraMode;
@@ -265,13 +307,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   });
   const quickPitTriggerRef = useRef<(() => void) | null>(null);
   const resetCarTriggerRef = useRef<(() => void) | null>(null);
+  const storyHoldStopBtnRef = useRef(false);
+  const storyStyxOutsideBtnRef = useRef(false);
+  const storyStrategyHandlerRef = useRef<((choice: 'undercut' | 'overcut') => void) | null>(null);
+  const storyStyxDeployHandlerRef = useRef<(() => void) | null>(null);
   const pendingRestartPenaltyMsRef = useRef(0);
   const currentPlayerLapRef = useRef(1);
 
   useEffect(() => {
     pendingRestartPenaltyMsRef.current = 0;
     currentPlayerLapRef.current = 1;
-  }, [storyChapter?.id]);
+  }, [storyChapter?.id, trialChapter?.id]);
 
   const isTouchDevice =
     typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -300,10 +346,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    const activeStory = storyChapterRef.current;
-    const weatherMode = activeStory?.weather ?? 'dry';
+    const activeCampaign = storyChapterRef.current;
+    const activeTrial = trialChapterRef.current;
+    const weatherMode = activeCampaign?.weather ?? activeTrial?.weather ?? 'dry';
     const isWetWeather = weatherMode === 'wet';
-    const timeOfDay = activeStory?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
+    const timeOfDay = activeCampaign?.timeOfDay ?? activeTrial?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
     const fogColor = isWetWeather
       ? 0x3b4554
       : timeOfDay === 'Evening'
@@ -479,21 +526,28 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     );
     const hyperBossCar = FORMULA_CARS.find((c) => c.design.isHyperPrototype);
     const hadesBossCar = FORMULA_CARS.find((c) => c.design.isHadesPrototype);
-    const isStoryFinale = Boolean(activeStory && activeStory.chapterNumber === 10);
-    const isHardStoryAi = Boolean(activeStory?.hardAi);
+    const isStoryCampaign = Boolean(activeCampaign);
+    const isStoryFinale = Boolean(activeTrial && activeTrial.chapterNumber === 10);
+    const isHardStoryAi = Boolean(
+      activeTrial?.hardAi || activeCampaign?.id === 'out-ch1' || activeCampaign?.id === 'out-ch6'
+    );
+    const isAggressiveBrakingAi = Boolean(
+      activeCampaign?.id === 'out-ch1' || activeCampaign?.id === 'out-ch6'
+    );
     const weatherGripMult = isWetWeather ? 0.8 : 1.0;
-    const powerMult = activeStory?.powerMultiplier ?? 1.0;
-    const steeringPenaltyMult = activeStory?.steeringMultiplier ?? 1.0;
-    const restartPenaltyMsPerHit = (activeStory?.restartPenaltyAfterLap1Sec ?? 0) * 1000;
+    const powerMult = activeTrial?.powerMultiplier ?? 1.0;
+    const steeringPenaltyMult = activeTrial?.steeringMultiplier ?? 1.0;
+    const restartPenaltyMsPerHit = (activeTrial?.restartPenaltyAfterLap1Sec ?? 0) * 1000;
     let resetPenaltyMs = pendingRestartPenaltyMsRef.current;
     pendingRestartPenaltyMsRef.current = 0;
 
     const showVisualGhost = settingsRef.current.showHadesGhost !== false;
     const hasStoryGhost = Boolean(
-      activeStory &&
-        activeStory.chapterNumber < 10 &&
+      !activeCampaign &&
+        activeTrial &&
+        activeTrial.chapterNumber < 10 &&
         hadesBossCar &&
-        (showVisualGhost || activeStory.requireBeatGhostLap)
+        (showVisualGhost || activeTrial.requireBeatGhostLap)
     );
     const customHelmetShell = helmetConfig ? getHelmetColors(helmetConfig).shell : undefined;
     const racers: RacerState[] = [];
@@ -524,15 +578,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     ) => {
       const rig = buildFormulaCar(carDef, {
         castShadow: !isLow && !isMobileScreen,
-        liveryOverride: isPlayer && activeStory ? NR_CHARACTER_PROFILE.livery : undefined,
+        liveryOverride: isPlayer && isStoryCampaign ? NR_CHARACTER_PROFILE.livery : undefined,
         helmetColorOverride: isPlayer
-          ? activeStory
+          ? isStoryCampaign
             ? NR_CHARACTER_PROFILE.livery?.helmet
             : customHelmetShell
           : undefined,
+        carNumberOverride: isPlayer && isStoryCampaign ? 27 : undefined,
+        cockpitCraneColor: isPlayer ? activeCampaign?.cockpitCraneColor : undefined,
         quality: qualityPreset,
         anisotropy: carAniso,
-        driverLabel: isPlayer ? (activeStory ? 'NR' : driverNameRef.current || 'Racer') : undefined,
+        driverLabel: isPlayer ? (isStoryCampaign ? 'NR' : driverNameRef.current || 'Racer') : undefined,
         tyreCompound: isPlayer ? raceConfig.startingTyre ?? 'Medium' : 'Medium',
       });
       scene.add(rig.group);
@@ -616,33 +672,46 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       });
     };
 
-    // AI start ahead of player for overtakes (Chapter 10 deploys solid Hades Underworld GT as main rival)
+    // Player grid slot & AI placement: Story Ch1 & Ch6 place #1 Hades P1, #27 NR P2; Ch3/Ch4 NR P3
+    const playerGridSlot = isStoryCampaign
+      ? activeCampaign?.id === 'out-ch1' || activeCampaign?.id === 'out-ch6'
+        ? 1
+        : 2
+      : activeTrial?.startAtBack
+        ? raceConfig.aiCount + 1
+        : raceConfig.aiCount;
+
     for (let i = 0; i < raceConfig.aiCount; i++) {
-      const isSolidHadesSlot = Boolean(isStoryFinale && i === 0);
+      const isSolidHadesSlot = Boolean((isStoryCampaign || isStoryFinale) && i === 0);
       const aiCar =
         isSolidHadesSlot && hadesBossCar && hadesBossCar.id !== playerCar.id
           ? hadesBossCar
-          : isExtreme && !activeStory && i === 0 && hyperBossCar && hyperBossCar.id !== playerCar.id
+          : isExtreme && !isStoryCampaign && !activeTrial && i === 0 && hyperBossCar && hyperBossCar.id !== playerCar.id
             ? hyperBossCar
             : standardAiPool[i % standardAiPool.length];
-      const aiPace = isHardStoryAi
-        ? difficultyBase + (i === 0 ? 0.065 : -i * 0.014)
-        : difficultyBase + (i === 0 ? 0.04 : -i * 0.025);
+      const aiPace = isStoryCampaign
+        ? i === 0
+          ? activeCampaign?.id === 'out-ch6'
+            ? difficultyBase + 0.035
+            : difficultyBase + 0.015
+          : difficultyBase - 0.018 - i * 0.016
+        : isHardStoryAi
+          ? difficultyBase + (i === 0 ? 0.065 : -i * 0.014)
+          : difficultyBase + (i === 0 ? 0.04 : -i * 0.025);
+      const aiSlot = i < playerGridSlot ? i : i + 1;
       spawnRacer(
         `ai-${i}`,
         isSolidHadesSlot ? 'Hades' : `Driver #${aiCar.number}`,
         aiCar,
         false,
-        i,
+        aiSlot,
         aiPace
       );
     }
 
-    // Player starts P4 (or extra row back in Ch 7 back-of-grid penalty); hero is always Nr in Story Mode
-    const playerGridSlot = activeStory?.startAtBack ? raceConfig.aiCount + 1 : raceConfig.aiCount;
     spawnRacer(
       'player',
-      activeStory ? NR_CHARACTER_PROFILE.name : driverNameRef.current || 'Racer',
+      isStoryCampaign ? NR_CHARACTER_PROFILE.name : driverNameRef.current || 'Racer',
       playerCar,
       true,
       playerGridSlot,
@@ -667,7 +736,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       normal: THREE.Vector3;
       prevNormal: THREE.Vector3;
     } | null = null;
-    if (hasStoryGhost && hadesBossCar && activeStory) {
+    if (hasStoryGhost && hadesBossCar && activeTrial) {
       const ghostRig = buildFormulaCar(hadesBossCar, {
         castShadow: false,
         ghost: true,
@@ -691,7 +760,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         prevArcS: 0,
         totalMeters: 0,
         speed: 0,
-        paceFactor: activeStory.ghostPaceFactor,
+        paceFactor: activeTrial.ghostPaceFactor,
         lapStartMs: 0,
         bestLapMs: null,
         expectedLapMs: 0,
@@ -702,6 +771,32 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         normal: gFrame0.normal.clone(),
         prevNormal: gFrame0.normal.clone(),
       };
+    }
+
+    // Ch4 Kirin Ring: Spawn static wrecked #2 Jun Sato Erebus car off-line near Turn 9 (~92.2% spline)
+    let junWreckPos: THREE.Vector3 | null = null;
+    if (activeCampaign?.scriptedEvent === 'ch4-kirin-rescue') {
+      const junCarDef = FORMULA_CARS.find((c) => c.id === 'erebus-v10') ?? standardAiPool[1] ?? playerCar;
+      const junRig = buildFormulaCar(junCarDef, {
+        castShadow: !isLow && !isMobileScreen,
+        driverLabel: 'JUN',
+        carNumberOverride: 2,
+        quality: qualityPreset,
+        anisotropy: carAniso,
+      });
+      const wFrame = builtTrack.sampleAtArcLength(builtTrack.totalLength * 0.922);
+      const wLat = -builtTrack.halfWidth * 0.56;
+      const wPos = wFrame.point
+        .clone()
+        .addScaledVector(wFrame.binormal, wLat)
+        .addScaledVector(
+          wFrame.normal,
+          builtTrack.surfaceOffset + junRig.groundOffset + VISUAL_GROUND_CLEARANCE
+        );
+      junRig.group.position.copy(wPos);
+      applyCarSurfaceOrientation(junRig.group, Math.atan2(wFrame.tangent.x, wFrame.tangent.z) - 0.72, wFrame.normal);
+      scene.add(junRig.group);
+      junWreckPos = wPos;
     }
 
     // Rain particle curtain for Wet mode ONLY on Medium and High (disabled completely on Low preset)
@@ -874,12 +969,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         if (sampleDelta <= pitQuickSamples && pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94)) {
           startPitStop(station);
         }
-      } else if (isPitting && code === 'Digit1') {
+      } else if (code === 'Digit1' && isPitting) {
         nextPitTyreRef.current = 'Soft';
-      } else if (isPitting && code === 'Digit2') {
+      } else if (code === 'Digit2' && isPitting) {
         nextPitTyreRef.current = 'Medium';
-      } else if (isPitting && code === 'Digit3') {
+      } else if (code === 'Digit3' && isPitting) {
         nextPitTyreRef.current = 'Hard';
+      } else if (code === 'Digit1') {
+        storyStrategyHandlerRef.current?.('undercut');
+      } else if (code === 'Digit2') {
+        storyStrategyHandlerRef.current?.('overcut');
+      } else if (code === 'Space') {
+        storyStyxDeployHandlerRef.current?.();
       } else if (code === 'KeyR' && !pausedRef.current && !isPitting) {
         applyInRaceResetPenalty();
         resetRacerToTrackSample(playerState, playerState.sampleIdx, 0);
@@ -1060,19 +1161,99 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let lastHudSync = 0;
     let goBannerTimeout: number | null = null;
     let radioTimeout: number | null = null;
-    const firedRadioTriggers = new Set<StoryRadioTrigger>();
+    const firedRadioKeys = new Set<string>();
     setRadioToast(null);
-    const fireStoryRadio = (trigger: StoryRadioTrigger) => {
-      const ch = storyChapterRef.current;
-      if (!ch || firedRadioTriggers.has(trigger)) return;
-      const line = ch.radioLines[trigger];
-      if (!line) return;
-      firedRadioTriggers.add(trigger);
-      setRadioToast({ text: line, key: Date.now() });
+
+    const showRadioLine = (speaker: StorySpeaker, text: string, keyId?: string) => {
+      if (!text) return;
+      if (keyId && firedRadioKeys.has(keyId)) return;
+      if (keyId) firedRadioKeys.add(keyId);
+      setRadioToast({ speaker, text, key: Date.now() });
       if (radioTimeout !== null) window.clearTimeout(radioTimeout);
       radioTimeout = window.setTimeout(() => {
         setRadioToast(null);
-      }, 3200);
+      }, 3400);
+    };
+
+    const fireCampaignRadio = (slot: 'start' | 'teoMid' | 'vexMid' | 'finalLap') => {
+      const camp = storyChapterRef.current;
+      if (!camp?.radioLines) return;
+      const speaker: StorySpeaker = slot === 'vexMid' ? 'VEX' : 'TEO';
+      const line = camp.radioLines[slot];
+      if (line) {
+        showRadioLine(speaker, line, slot);
+      }
+    };
+
+    // Scripted Story Event State (Out of the Underworld Ch1, Ch3, Ch4, Ch6)
+    let playerLedAnyLap = false;
+    let ch3CrashTriggered = false;
+    let ch3CrashTimer = 0;
+    let ch4PromptTriggered = false;
+    let ch4HoldStopActive = false;
+    let ch4HoldStopProgress = 0;
+    let ch4RescuedJun = false;
+    let ch4RescuedNotice = false;
+    let ch6StrategyPromptShown = false;
+    let ch6StrategyChosen: 'undercut' | 'overcut' | null = null;
+    let ch6ErsFaultTriggered = false;
+    let ch6ErsChargesRemaining = 1;
+    let ch6ErsActiveBoostTimer = 0;
+    let ch6StyxPhase: 'none' | 'outside' | 'deploy' = 'none';
+    let ch6StyxTriggered = false;
+    let ch6StyxResolved = false;
+    let ch6StyxOutsideProgress = 0;
+    let ch6StyxDeployWindow = 0;
+    let ch6StyxPassWin = false;
+    let activeTimeScale = 1.0;
+
+    setStoryEventUi({
+      ch4HoldStopActive: false,
+      ch4HoldStopProgress: 0,
+      ch4RescuedNotice: false,
+      ch6StrategyChoiceVisible: false,
+      ch6StrategyChosen: null,
+      ch6ErsFaultActive: false,
+      ch6ErsChargesRemaining: 1,
+      ch6StyxPhase: 'none',
+      ch6StyxOutsideProgress: 0,
+    });
+
+    storyStrategyHandlerRef.current = (choice) => {
+      if (!ch6StrategyPromptShown || ch6StrategyChosen !== null) return;
+      ch6StrategyChosen = choice;
+      if (choice === 'undercut') {
+        activeTyre = 'Soft';
+        tyrePct = 100;
+        syncTyreRingColor(playerState.rig, 'Soft');
+        showRadioLine('TEO', 'Box complete, fresh Softs. Push on the out-lap!', 'ch6-strat');
+      } else {
+        showRadioLine('TEO', 'Stay out, track position is ours. Save the tyres.', 'ch6-strat');
+      }
+      setStoryEventUi((prev) => ({
+        ...prev,
+        ch6StrategyChoiceVisible: false,
+        ch6StrategyChosen: choice,
+      }));
+    };
+
+    storyStyxDeployHandlerRef.current = () => {
+      if (ch6StyxPhase !== 'deploy') return;
+      ch6StyxPhase = 'none';
+      ch6StyxResolved = true;
+      activeTimeScale = 1.0;
+      if (ch6ErsChargesRemaining > 0) {
+        ch6ErsChargesRemaining = 0;
+        ch6ErsActiveBoostTimer = 3.2;
+        ch6StyxPassWin = true;
+        soundEngine.playStorySting('photo-finish');
+        showRadioLine('NR', 'Now.', 'ch6-styx-deploy');
+      }
+      setStoryEventUi((prev) => ({
+        ...prev,
+        ch6StyxPhase: 'none',
+        ch6ErsChargesRemaining,
+      }));
     };
     const nearStartThreshold = Math.max(
       14,
@@ -1417,7 +1598,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const curTan = builtTrack.tangents[r.sampleIdx];
         const farTan = builtTrack.tangents[farIdx];
         const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
-        const aggressiveAi = isExtreme || isHardStoryAi;
+        const aggressiveAi = isExtreme || isHardStoryAi || (isAggressiveBrakingAi && r.name === 'Hades');
         const wetAiCorner = isWetWeather ? 0.91 : 1.0;
         const cornerMultiplier =
           Math.max(
@@ -1610,7 +1791,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (!raceStarted) {
         countdownElapsed += frameDt;
         if (countdownElapsed >= 0.65) {
-          fireStoryRadio('start');
+          fireCampaignRadio('start');
         }
         const targetLights = Math.min(5, Math.floor(countdownElapsed / 0.65) + 1);
         if (countdownElapsed < 3.55) {
@@ -1669,19 +1850,211 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       const throttle = raceStarted && !playerState.finished ? rawThrottle : 0;
       const brake = raceStarted && !playerState.finished ? rawBrake : 0;
-      const drsBoost =
-        raceStarted &&
-        !playerState.finished &&
-        (Boolean(keys['Space']) || pad.drs || touch.drs) &&
-        playerState.speed > 25
-          ? 1
-          : 0;
+      const drsRequested = Boolean(keys['Space']) || pad.drs || touch.drs;
+      let drsBoost = 0;
+      if (raceStarted && !playerState.finished && playerState.speed > 25) {
+        if (ch6ErsFaultTriggered) {
+          if (ch6ErsActiveBoostTimer > 0) {
+            ch6ErsActiveBoostTimer = Math.max(0, ch6ErsActiveBoostTimer - frameDt);
+            drsBoost = 1;
+          } else if (drsRequested && ch6ErsChargesRemaining > 0 && ch6StyxPhase === 'none') {
+            ch6ErsChargesRemaining = 0;
+            ch6ErsActiveBoostTimer = 3.2;
+            drsBoost = 1;
+            showRadioLine('TEO', 'Battery deploy used early! Nothing left for the final lap.', 'ch6-ers-spent');
+          }
+        } else if (drsRequested) {
+          drsBoost = 1;
+        }
+      }
 
-      const steerInput = THREE.MathUtils.clamp(
+      let effectiveThrottle = throttle;
+      let effectiveBrake = brake;
+      let effectiveSteer = THREE.MathUtils.clamp(
         kbSteer + pad.steer + touch.steerAnalog,
         -1,
         1
       );
+
+      // Handle interactive Story Event controls & updates
+      if (raceStarted && !playerState.finished && activeCampaign) {
+        const currentProgressSamples = getRaceProgress(playerState) - totalSamples;
+        const totalRaceSamples = totalSamples * Math.max(1, raceConfig.laps);
+        const totalFraction = THREE.MathUtils.clamp(
+          currentProgressSamples / Math.max(1, totalRaceSamples),
+          0,
+          1
+        );
+        const lapFrac = playerState.sampleIdx / Math.max(1, totalSamples);
+
+        // Ch3 Port Saline Harbour Chicane Crash (~80%)
+        if (
+          activeCampaign.scriptedEvent === 'ch3-port-saline-crash' &&
+          !ch3CrashTriggered &&
+          totalFraction >= (activeCampaign.scriptEventFraction ?? 0.8)
+        ) {
+          ch3CrashTriggered = true;
+          ch3CrashTimer = 0;
+          soundEngine.playStorySting('crash');
+          if (playerState.rig.frontWingGroup) {
+            playerState.rig.frontWingGroup.position.set(0.35, -0.06, -0.45);
+            playerState.rig.frontWingGroup.rotation.set(0.35, 0.42, -0.28);
+          }
+          if (pad.connected) triggerGamepadRumble(220, 0.65, 0.85);
+          if (showTouchControls) pulseTouchHaptic(40);
+          showRadioLine('TEO', 'NR? NR, talk to me.', 'ch3-teo-crash');
+        }
+        if (ch3CrashTriggered) {
+          ch3CrashTimer += frameDt;
+          effectiveThrottle = 0;
+          effectiveBrake = 1;
+          playerState.dyn.speedMs = Math.max(0, playerState.dyn.speedMs - 34 * frameDt);
+          playerState.speed = playerState.dyn.speedMs;
+          if (ch3CrashTimer > 0.75) {
+            showRadioLine('NR', 'I’m okay. I’m okay. The car isn’t.', 'ch3-nr-crash');
+          }
+          if (ch3CrashTimer >= 1.55) {
+            playerState.finished = true;
+            playerState.finishTimeMs = simTimeMs;
+          }
+        }
+
+        // Ch4 Kirin Ring: Yellow Flag Turn 9 + HOLD TO STOP Rescue (~91.1%)
+        if (
+          activeCampaign.scriptedEvent === 'ch4-kirin-rescue' &&
+          !ch4PromptTriggered &&
+          totalFraction >= (activeCampaign.scriptEventFraction ?? 41 / 45)
+        ) {
+          ch4PromptTriggered = true;
+          ch4HoldStopActive = true;
+          showRadioLine(
+            'TEO',
+            'Yellow flag, Turn 9. Marshals are coming. Stay out, NR. You’re leading the race.',
+            'ch4-yellow-flag'
+          );
+          if (junWreckPos) {
+            const idx3 = fxCursor * 3;
+            fxPositions[idx3] = junWreckPos.x;
+            fxPositions[idx3 + 1] = junWreckPos.y + 0.5;
+            fxPositions[idx3 + 2] = junWreckPos.z;
+            fxLife[fxCursor] = 0.8;
+            fxCursor = (fxCursor + 1) % fxCount;
+          }
+        }
+        if (ch4HoldStopActive) {
+          const isHoldingStop =
+            storyHoldStopBtnRef.current ||
+            Boolean(keys['Space'] || keys['KeyS'] || keys['ArrowDown']) ||
+            pad.brake > 0.25 ||
+            touch.brake;
+          if (isHoldingStop) {
+            ch4HoldStopProgress = Math.min(1, ch4HoldStopProgress + frameDt / 0.95);
+            effectiveThrottle = 0;
+            effectiveBrake = 1;
+            playerState.dyn.speedMs = Math.max(0, playerState.dyn.speedMs - 48 * frameDt);
+            playerState.speed = playerState.dyn.speedMs;
+          } else {
+            ch4HoldStopProgress = Math.max(0, ch4HoldStopProgress - frameDt * 0.4);
+          }
+
+          if (ch4HoldStopProgress >= 1 && !ch4RescuedJun) {
+            ch4HoldStopActive = false;
+            ch4RescuedJun = true;
+            ch4RescuedNotice = true;
+            soundEngine.playStorySting('rescue');
+            showRadioLine('NR', 'Teo. I’m sorry.', 'ch4-nr-sorry');
+            // Rejoin track last behind all AI approaching finish line (~140m from chequered flag -> finishes P9)
+            const rejoinIdx = Math.max(
+              0,
+              totalSamples - Math.max(12, Math.round((135 / builtTrack.totalLength) * totalSamples))
+            );
+            racers.forEach((aiR, aiIdx) => {
+              if (!aiR.isPlayer) {
+                aiR.lap = raceConfig.laps + 1;
+                aiR.finished = true;
+                aiR.finishTimeMs = Math.max(1000, simTimeMs - (racers.length - aiIdx) * 420);
+              }
+            });
+            playerState.lap = raceConfig.laps;
+            playerState.maxCheckpoint = 3;
+            resetRacerToTrackSample(playerState, rejoinIdx, 42);
+            camSnapRequested = true;
+          }
+        }
+
+        // Ch6 Valdora Finale: Strategy Prompt (~45%), ERS Fault (~87.3%), The Styx QTE
+        if (activeCampaign.scriptedEvent === 'ch6-valdora-finale') {
+          if (!ch6StrategyPromptShown && totalFraction >= 0.45) {
+            ch6StrategyPromptShown = true;
+            setStoryEventUi((prev) => ({ ...prev, ch6StrategyChoiceVisible: true }));
+          }
+          if (!ch6ErsFaultTriggered && totalFraction >= (activeCampaign.ersFaultFraction ?? 48 / 55)) {
+            ch6ErsFaultTriggered = true;
+            showRadioLine(
+              'TEO',
+              'NR, we’ve got an energy recovery fault. You can’t harvest anymore. You’ve got enough battery for one full deploy. One. Use it wisely.',
+              'ch6-ers-fault'
+            );
+          }
+
+          const hadesCar = racers.find((r) => !r.isPlayer && r.name === 'Hades') ?? racers[0];
+          const gapToHadesM =
+            hadesCar && !hadesCar.isPlayer
+              ? ((getRaceProgress(hadesCar) - getRaceProgress(playerState)) / totalSamples) *
+                builtTrack.totalLength
+              : 999;
+
+          if (
+            !ch6StyxTriggered &&
+            !ch6StyxResolved &&
+            playerState.lap >= raceConfig.laps &&
+            lapFrac >= 0.89 &&
+            lapFrac <= 0.97 &&
+            ch6ErsChargesRemaining > 0 &&
+            Math.abs(gapToHadesM) <= 52
+          ) {
+            ch6StyxTriggered = true;
+            ch6StyxPhase = 'outside';
+            activeTimeScale = 0.28;
+            soundEngine.playStorySting('styx-slowmo');
+            showRadioLine('TEO', 'Nobody has passed at the Styx in ten years. Inside is closed. He’s covering it.', 'ch6-styx-teo');
+          }
+
+          if (ch6StyxPhase === 'outside') {
+            activeTimeScale = 0.28;
+            const holdingOutside =
+              storyStyxOutsideBtnRef.current ||
+              Boolean(keys['KeyD'] || keys['ArrowRight']) ||
+              pad.steer < -0.25 ||
+              touch.steerRight;
+            if (holdingOutside) {
+              ch6StyxOutsideProgress = Math.min(1, ch6StyxOutsideProgress + frameDt / 0.65);
+              // Gentle outside-line assist without overriding normal physics feel
+              effectiveSteer = THREE.MathUtils.clamp(effectiveSteer - 0.35, -1, 1);
+            }
+            if (ch6StyxOutsideProgress >= 1) {
+              ch6StyxPhase = 'deploy';
+              ch6StyxDeployWindow = 2.4;
+              showRadioLine('VEX', 'Close the door. Close it. Title’s yours.', 'ch6-styx-vex');
+            }
+          } else if (ch6StyxPhase === 'deploy') {
+            activeTimeScale = 0.28;
+            ch6StyxDeployWindow -= frameDt;
+            if (pad.drs || touch.drs || Boolean(keys['Space'])) {
+              storyStyxDeployHandlerRef.current?.();
+            } else if (ch6StyxDeployWindow <= 0) {
+              ch6StyxPhase = 'none';
+              ch6StyxResolved = true;
+              activeTimeScale = 1.0;
+            }
+          }
+        }
+      }
+
+      const steerInput = effectiveSteer;
+      const physDt = frameDt * activeTimeScale;
+      const throttleStep = effectiveThrottle;
+      const brakeStep = effectiveBrake;
 
       // Throttle-reactive dark-fire exhaust glow & plume flare (works on grid rev & full race)
       const exhaustDrive = THREE.MathUtils.clamp(
@@ -1712,7 +2085,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       }
 
       if (raceStarted) {
-        physicsAccumulator += frameDt;
+        physicsAccumulator += physDt;
         let subSteps = 0;
         while (physicsAccumulator >= FIXED_DT && subSteps < 10) {
           racers.forEach((r) => {
@@ -1727,7 +2100,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             ghostState.prevHeading = ghostState.heading;
             ghostState.prevNormal.copy(ghostState.normal);
           }
-          stepPhysics(FIXED_DT, throttle, brake, steerInput, drsBoost, pad.connected);
+          stepPhysics(FIXED_DT, throttleStep, brakeStep, steerInput, drsBoost, pad.connected);
           physicsAccumulator -= FIXED_DT;
           subSteps++;
         }
@@ -1883,7 +2256,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const rawPlayerFinishMs = playerState.finishTimeMs;
           const avgLapMs = Math.max(18000, rawPlayerFinishMs / Math.max(1, raceConfig.laps));
           const playerProg = getRaceProgress(playerState);
-          const timedEntries = baseSorted.map((r) => {
+          const hadesRacer = racers.find((r) => !r.isPlayer && r.name === 'Hades');
+
+          let timedEntries = baseSorted.map((r) => {
             if (r.finished) {
               const totalTimeMs = r.isPlayer ? r.finishTimeMs + resetPenaltyMs : r.finishTimeMs;
               return { racer: r, totalTimeMs };
@@ -1897,11 +2272,37 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               ),
             };
           });
-          if (resetPenaltyMs > 0) {
+
+          // If Styx outside-line + Deploy QTE succeeded in Ch6, lock exact +0.004s photo finish ahead of Hades
+          if (ch6StyxPassWin && hadesRacer) {
+            timedEntries = timedEntries.map((entry) => {
+              if (entry.racer.isPlayer) {
+                return { racer: entry.racer, totalTimeMs: rawPlayerFinishMs };
+              }
+              if (entry.racer === hadesRacer) {
+                return { racer: entry.racer, totalTimeMs: rawPlayerFinishMs + 4 };
+              }
+              return {
+                racer: entry.racer,
+                totalTimeMs: Math.max(entry.totalTimeMs, rawPlayerFinishMs + 1200),
+              };
+            });
+            timedEntries.sort((a, b) => a.totalTimeMs - b.totalTimeMs);
+          } else if (resetPenaltyMs > 0) {
             timedEntries.sort((a, b) => a.totalTimeMs - b.totalTimeMs);
           }
 
           const playerFinishPos = timedEntries.findIndex((entry) => entry.racer.isPlayer) + 1;
+          const hadesEntry = timedEntries.find((entry) => entry.racer === hadesRacer);
+          const playerTimed = timedEntries.find((entry) => entry.racer.isPlayer);
+          const hadesAhead = Boolean(
+            hadesEntry && playerTimed && hadesEntry.totalTimeMs < playerTimed.totalTimeMs
+          );
+          const photoFinishGapSec =
+            hadesEntry && playerTimed && !hadesAhead
+              ? Math.max(0.001, (hadesEntry.totalTimeMs - playerTimed.totalTimeMs) / 1000)
+              : null;
+
           const basePrize =
             playerFinishPos === 1
               ? 55000
@@ -1926,6 +2327,25 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           }
 
           if (storyChapterRef.current && onStoryCompleteRef.current) {
+            const outcome = onStoryCompleteRef.current(
+              storyChapterRef.current.id,
+              playerFinishPos,
+              {
+                ledLap: playerLedAnyLap,
+                scriptedCompleted:
+                  storyChapterRef.current.scriptedEvent === 'ch3-port-saline-crash'
+                    ? ch3CrashTriggered
+                    : storyChapterRef.current.scriptedEvent === 'ch4-kirin-rescue'
+                      ? ch4RescuedJun
+                      : true,
+                savedJun: ch4RescuedJun,
+                hadesAhead,
+                photoFinishGapSec,
+                isStyxPassWin: ch6StyxPassWin,
+              }
+            );
+            setStoryResult(outcome);
+          } else if (trialChapterRef.current && onTrialCompleteRef.current) {
             const playerProgMeters =
               ((getRaceProgress(playerState) - totalSamples) / totalSamples) * builtTrack.totalLength;
             const beatGhost = ghostState ? playerProgMeters >= ghostState.totalMeters : false;
@@ -1939,8 +2359,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 finalPlayerBestLapMs !== null &&
                 finalPlayerBestLapMs <= finalGhostBestLapMs
             );
-            const outcome = onStoryCompleteRef.current(
-              storyChapterRef.current.id,
+            const outcome = onTrialCompleteRef.current(
+              trialChapterRef.current.id,
               playerFinishPos,
               beatGhost,
               {
@@ -2191,25 +2611,34 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           ghostGapSec = +(deltaMeters / refSpeed).toFixed(1);
         }
 
+        if (raceStarted && playerPos === 1 && simTimeMs > 1800) {
+          playerLedAnyLap = true;
+        }
         if (raceStarted && !playerState.finished && storyChapterRef.current) {
           if (playerState.lap >= raceConfig.laps) {
-            fireStoryRadio('finalLap');
+            fireCampaignRadio('finalLap');
           }
-          if (simTimeMs > 2500 && Math.abs(playerState.speed) > 10 && !firedRadioTriggers.has('rivalClose')) {
-            if (ghostGapSec !== null) {
-              if (Math.abs(ghostGapSec) <= 1.0) {
-                fireStoryRadio('rivalClose');
-              }
-            } else if (simTimeMs > 3000) {
-              const rivalCloseDist = racers.some(
-                (r) => !r.isPlayer && r.pos.distanceTo(playerState.pos) < 28
-              );
-              if (rivalCloseDist) {
-                fireStoryRadio('rivalClose');
-              }
+          if (simTimeMs > 2800 && Math.abs(playerState.speed) > 10) {
+            const rivalCloseDist = racers.some(
+              (r) => !r.isPlayer && r.pos.distanceTo(playerState.pos) < 30
+            );
+            if (rivalCloseDist) {
+              fireCampaignRadio('teoMid');
             }
           }
         }
+
+        setStoryEventUi({
+          ch4HoldStopActive,
+          ch4HoldStopProgress,
+          ch4RescuedNotice,
+          ch6StrategyChoiceVisible: ch6StrategyPromptShown && ch6StrategyChosen === null,
+          ch6StrategyChosen,
+          ch6ErsFaultActive: ch6ErsFaultTriggered,
+          ch6ErsChargesRemaining,
+          ch6StyxPhase,
+          ch6StyxOutsideProgress,
+        });
 
         const nearestPitInfo = isRealRace ? findNearestPitStation() : null;
         const nearAnyPit =
@@ -2234,9 +2663,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           gapAheadMs,
           ghostGapSec,
           ghostBestLapMs: ghostState ? ghostState.bestLapMs ?? ghostState.expectedLapMs : null,
-          ghostActive: Boolean(ghostState) && (showVisualGhost || Boolean(activeStory?.requireBeatGhostLap)),
+          ghostActive: Boolean(ghostState) && (showVisualGhost || Boolean(activeTrial?.requireBeatGhostLap)),
           resetPenaltyMs,
-          drsAvailable: raceStarted && !playerState.finished && playerState.speed > 25,
+          drsAvailable:
+            raceStarted &&
+            !playerState.finished &&
+            playerState.speed > 25 &&
+            (!ch6ErsFaultTriggered || ch6ErsChargesRemaining > 0),
           drsActive: drsBoost > 0,
           cameraMode: cameraModeRef.current,
           minimapPoints,
@@ -2306,10 +2739,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   const handleRestart = () => {
     if (
       !results &&
-      storyChapter?.restartPenaltyAfterLap1Sec &&
+      trialChapter?.restartPenaltyAfterLap1Sec &&
       currentPlayerLapRef.current >= 2
     ) {
-      pendingRestartPenaltyMsRef.current += storyChapter.restartPenaltyAfterLap1Sec * 1000;
+      pendingRestartPenaltyMsRef.current += trialChapter.restartPenaltyAfterLap1Sec * 1000;
     } else if (results) {
       pendingRestartPenaltyMsRef.current = 0;
     }
@@ -2337,17 +2770,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         countdownLights={countdownLights}
         goBanner={goBanner}
         radioToast={radioToast}
+        storyEventUi={storyChapter ? storyEventUi : undefined}
+        graphicsQuality={settings.graphicsQuality}
         isPaused={isPaused}
         results={results}
         earnedCredits={earnedCredits}
         storyChapter={storyChapter}
+        trialChapter={trialChapter}
         storyResult={storyResult}
         helmetConfig={helmetConfig}
         skipStoryDialogue={Boolean(settings.skipStoryDialogue)}
         onMarkCutsceneSeen={onMarkCutsceneSeen}
         onOpenGarageCar={onOpenGarageCar}
-        driverName={storyChapter ? NR_CHARACTER_PROFILE.name : driverName}
-        trackName={getTrackById(raceConfig.trackId).name}
+        driverName={storyChapter || trialChapter ? NR_CHARACTER_PROFILE.name : driverName}
+        trackName={storyChapter ? storyChapter.trackDisplayName : getTrackById(raceConfig.trackId).name}
         raceMeta={`${raceConfig.raceCategory} · ${raceConfig.difficulty} · ${raceConfig.laps}L`}
         onSelectPitTyre={(compound) => {
           nextPitTyreRef.current = compound;
@@ -2357,6 +2793,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         onPause={() => setIsPaused((prev) => !prev)}
         onResume={() => setIsPaused(false)}
         onRestart={handleRestart}
+        onStoryHoldStopChange={(holding) => {
+          storyHoldStopBtnRef.current = holding;
+        }}
+        onStoryStrategyChoice={(choice) => {
+          storyStrategyHandlerRef.current?.(choice);
+        }}
+        onStoryStyxOutsideChange={(holding) => {
+          storyStyxOutsideBtnRef.current = holding;
+        }}
+        onStoryStyxDeploy={() => {
+          storyStyxDeployHandlerRef.current?.();
+        }}
         onNextStoryChapter={
           storyResult?.nextChapterId && onLaunchStoryChapter
             ? () => {

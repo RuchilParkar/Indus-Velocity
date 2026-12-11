@@ -26,6 +26,8 @@ export type TouchSteeringMode = 'Buttons' | 'Slide' | 'Tilt';
 
 export type TouchControlSize = 'S' | 'M' | 'L';
 
+export type StoryRaceLength = 'Compact' | 'Medium' | 'Full';
+
 export type HandlingPreset = 'Beginner' | 'Normal' | 'Pro';
 
 export type TransmissionMode = 'Automatic' | 'Manual';
@@ -162,6 +164,7 @@ export interface GameSettings {
   touchHaptics: boolean;
   skipStoryDialogue: boolean;
   showHadesGhost: boolean;
+  storyRaceLength: StoryRaceLength;
   handlingPreset: HandlingPreset;
   transmissionMode: TransmissionMode;
   absEnabled: boolean;
@@ -192,15 +195,67 @@ export interface RaceResultEntry {
   finished: boolean;
 }
 
-export type StorySpeaker = 'NR' | 'HADES' | 'PIT WALL';
+export type StorySpeaker =
+  | 'NR'
+  | 'HADES'
+  | 'RUCH'
+  | 'TEO'
+  | 'VEX'
+  | 'INES'
+  | 'JUN'
+  | 'DANNY'
+  | 'MIRA'
+  | 'AYAAN'
+  | 'MUM'
+  | 'DAD'
+  | 'EREBUS CEO'
+  | 'REPORTER'
+  | 'LEO'
+  | 'LUCAN'
+  | 'ENGINEER'
+  | 'NARRATOR'
+  | 'TITLE'
+  | 'PIT WALL';
 
 export type StoryExpression =
+  | 'warm'
+  | 'focused'
+  | 'tearful-smile'
+  | 'blank'
+  | 'tired'
+  | 'epilogue-smile'
+  | 'easy-grin'
+  | 'worried'
+  | 'proud'
   | 'neutral'
   | 'determined'
   | 'smiling'
   | 'cold'
   | 'calm'
   | 'half-smile';
+
+export type StoryAttire = 'track' | 'offtrack';
+
+export type StoryMood = 'warm' | 'tense' | 'quiet' | 'driving' | 'calm';
+
+export type StoryAchievementId =
+  | 'always-come-back'
+  | 'kindness-is-fast'
+  | 'outside-of-the-styx';
+
+export type StoryCampaignNodeKind =
+  | 'prologue'
+  | 'race'
+  | 'choice'
+  | 'explorable'
+  | 'epilogue'
+  | 'post-credits';
+
+export type StoryScriptedEventKind =
+  | 'ch1-ashford'
+  | 'ch3-port-saline-crash'
+  | 'ch4-kirin-rescue'
+  | 'ch6-valdora-finale';
 
 export type HelmetStripeStyle = 'center' | 'twin' | 'chevron' | 'wing';
 
@@ -214,7 +269,80 @@ export type StoryRadioTrigger = 'start' | 'rivalClose' | 'finalLap';
 export interface StoryDialogueLine {
   speaker: StorySpeaker;
   text: string;
+  stage?: string;
   expression?: StoryExpression;
+  attire?: StoryAttire;
+  sceneLabel?: string;
+  sceneMood?: 'storm' | 'podium' | 'garage' | 'grid' | 'motorhome' | 'balcony' | 'street' | 'medical' | 'hotel' | 'corridor' | 'black';
+  radio?: boolean;
+  phone?: boolean;
+  craneTouch?: boolean;
+  helmetFlare?: boolean;
+}
+
+export interface StoryChoiceOption {
+  id: 'SIGN' | 'DECLINE';
+  label: string;
+  sublabel: string;
+  lines: StoryDialogueLine[];
+  returnsToChoice?: boolean;
+}
+
+export interface StoryExplorableSection {
+  id: string;
+  title: string;
+  badge: string;
+  lines: StoryDialogueLine[];
+}
+
+export interface StoryCampaignChapter {
+  id: string;
+  order: number;
+  code: string;
+  chapterNumber: number;
+  kind: StoryCampaignNodeKind;
+  title: string;
+  subtitle: string;
+  briefing: string;
+  objectiveSummary: string;
+  bonusObjectiveLabel?: string;
+  trackId: string;
+  trackDisplayName: string;
+  scriptLaps: number;
+  difficulty: Difficulty;
+  aiCount: number;
+  timeOfDay: TimeOfDay;
+  raceCategory: RaceCategory;
+  startingTyre: TyreCompound;
+  weather?: WeatherMode;
+  targetPosition?: number;
+  bonusRs: number;
+  cockpitCraneColor?: 'blue' | 'gold';
+  scriptedEvent?: StoryScriptedEventKind;
+  scriptEventFraction?: number;
+  ersFaultFraction?: number;
+  musicMood: StoryMood;
+  unlocksCarId?: string;
+  unlocksTrials?: boolean;
+  introLines: StoryDialogueLine[];
+  eventLines?: StoryDialogueLine[];
+  p2WinLines?: StoryDialogueLine[];
+  genericWinLines?: StoryDialogueLine[];
+  failLines?: StoryDialogueLine[];
+  postLines?: StoryDialogueLine[];
+  choicePrompt?: {
+    prompt: string;
+    options: StoryChoiceOption[];
+  };
+  explorableSections?: StoryExplorableSection[];
+  radioLines?: {
+    start: string;
+    teoMid?: string;
+    vexMid?: string;
+    finalLap: string;
+    fallback: string[];
+  };
+  endTitleCard?: string;
 }
 
 export type WeatherMode = 'dry' | 'wet';
@@ -258,15 +386,22 @@ export interface StoryResultSummary {
   chapterNumber: number;
   chapterTitle: string;
   targetPosition: number;
+  finishPosition?: number;
   passed: boolean;
   bonusRsAwarded: number;
+  bonusObjectiveMet?: boolean;
   nextChapterId: string | null;
   unlockedCarId?: string;
   unlockedCarName?: string;
+  unlockedTrials?: boolean;
+  newlyUnlockedAchievements?: StoryAchievementId[];
   beatGhost?: boolean;
   beatGhostLap?: boolean;
   playerBestLapMs?: number | null;
   ghostBestLapMs?: number | null;
   mandatoryPitMet?: boolean;
+  photoFinishGapSec?: number | null;
+  isStyxPassWin?: boolean;
+  isTrial?: boolean;
   failureReason?: string;
 }

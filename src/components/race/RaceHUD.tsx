@@ -17,17 +17,21 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TYRE_COMPOUNDS } from '../../data/cars';
-import { GHOST_EXTRA_WIN_LINE, STORY_EPILOGUE } from '../../data/story';
-import { NR_CHARACTER_PROFILE } from '../../data/characters';
+import { getSpeakerVisualMeta, NR_CHARACTER_PROFILE } from '../../data/characters';
 import { HelmetBadgeSvg } from '../story/HelmetBadgeSvg';
 import { StoryCutsceneModal } from '../story/StoryCutsceneModal';
 import { StoryPortrait } from '../story/StoryPortrait';
 import {
   CameraMode,
+  GraphicsQuality,
   HelmetConfig,
   RaceResultEntry,
+  StoryAchievementId,
+  StoryCampaignChapter,
   StoryChapter,
+  StoryDialogueLine,
   StoryResultSummary,
+  StorySpeaker,
   TouchControlSize,
   TouchSteeringMode,
   TyreCompound,
@@ -70,6 +74,30 @@ export interface RaceTelemetry {
   canQuickPit: boolean;
 }
 
+export interface StoryEventUiState {
+  ch4HoldStopActive: boolean;
+  ch4HoldStopProgress: number;
+  ch4RescuedNotice: boolean;
+  ch6StrategyChoiceVisible: boolean;
+  ch6StrategyChosen: 'undercut' | 'overcut' | null;
+  ch6ErsFaultActive: boolean;
+  ch6ErsChargesRemaining: number;
+  ch6StyxPhase: 'none' | 'outside' | 'deploy';
+  ch6StyxOutsideProgress: number;
+}
+
+export interface RadioToastMessage {
+  text: string;
+  speaker: StorySpeaker;
+  key: number;
+}
+
+const ACHIEVEMENT_LABELS: Record<StoryAchievementId, string> = {
+  'always-come-back': 'Always Come Back',
+  'kindness-is-fast': 'Kindness Is Fast',
+  'outside-of-the-styx': 'The Outside of the Styx',
+};
+
 interface RaceHUDProps {
   telemetry: RaceTelemetry;
   showMinimap: boolean;
@@ -82,11 +110,14 @@ interface RaceHUDProps {
   touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
   goBanner: boolean;
-  radioToast?: { text: string; key: number } | null;
+  radioToast?: RadioToastMessage | null;
+  storyEventUi?: StoryEventUiState;
+  graphicsQuality?: GraphicsQuality;
   isPaused: boolean;
   results: RaceResultEntry[] | null;
   earnedCredits: number;
-  storyChapter?: StoryChapter | null;
+  storyChapter?: StoryCampaignChapter | null;
+  trialChapter?: StoryChapter | null;
   storyResult?: StoryResultSummary | null;
   helmetConfig?: HelmetConfig;
   skipStoryDialogue?: boolean;
@@ -102,6 +133,10 @@ interface RaceHUDProps {
   onResume: () => void;
   onRestart: () => void;
   onNextStoryChapter?: () => void;
+  onStoryHoldStopChange?: (holding: boolean) => void;
+  onStoryStrategyChoice?: (choice: 'undercut' | 'overcut') => void;
+  onStoryStyxOutsideChange?: (holding: boolean) => void;
+  onStoryStyxDeploy?: () => void;
   onExitToMenu: () => void;
   onCycleCamera: () => void;
 }
@@ -119,10 +154,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   countdownLights,
   goBanner,
   radioToast = null,
+  storyEventUi,
+  graphicsQuality = 'Medium',
   isPaused,
   results,
   earnedCredits,
   storyChapter = null,
+  trialChapter = null,
   storyResult = null,
   helmetConfig,
   skipStoryDialogue = false,
@@ -138,6 +176,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onResume,
   onRestart,
   onNextStoryChapter,
+  onStoryHoldStopChange,
+  onStoryStrategyChoice,
+  onStoryStyxOutsideChange,
+  onStoryStyxDeploy,
   onExitToMenu,
   onCycleCamera,
 }) => {
@@ -153,7 +195,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
       return false;
     }
   });
-  const [postRaceStage, setPostRaceStage] = useState<'scoreboard' | 'result-cutscene' | 'epilogue'>(
+  const [postRaceStage, setPostRaceStage] = useState<'scoreboard' | 'result-cutscene' | 'trial-end'>(
     'scoreboard'
   );
   const [postCutsceneDone, setPostCutsceneDone] = useState(false);
@@ -321,7 +363,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                         : `${telemetry.ghostGapSec.toFixed(1)}s`}
                     </span>
                   </div>
-                  {storyChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
+                  {trialChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
                     <div className="text-[9px] text-[#E5E7EB] leading-tight truncate">
                       Ghost Lap {formatRaceTime(telemetry.ghostBestLapMs)}
                     </div>
@@ -355,19 +397,26 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
               </div>
 
-              {radioToast && !results && !isPaused && (
-                <div
-                  key={radioToast.key}
-                  data-testid="race-radio-toast"
-                  className="bg-[#101218]/85 backdrop-blur-md border border-white/15 border-l-2 border-l-[#14B8A6] rounded-full px-2.5 py-0.5 flex items-center gap-1.5 max-w-full shadow-lg"
-                >
-                  <Radio className="w-3 h-3 text-[#2DD4BF] shrink-0" strokeWidth={2} />
-                  <span className="font-mono-tech text-[9px] font-bold uppercase text-[#5EEAD4] shrink-0">
-                    Pit Wall
-                  </span>
-                  <span className="text-[11px] text-[#F4F5F7] truncate">{radioToast.text}</span>
-                </div>
-              )}
+              {radioToast && !results && !isPaused && (() => {
+                const rm = getSpeakerVisualMeta(radioToast.speaker);
+                return (
+                  <div
+                    key={radioToast.key}
+                    data-testid="race-radio-toast"
+                    className="bg-[#101218]/88 backdrop-blur-md border border-white/15 border-l-2 rounded-full px-2.5 py-0.5 flex items-center gap-1.5 max-w-full shadow-lg"
+                    style={{ borderLeftColor: rm.accent }}
+                  >
+                    <Radio className="w-3 h-3 shrink-0" style={{ color: rm.accent }} strokeWidth={2} />
+                    <span
+                      className="font-mono-tech text-[9px] font-bold uppercase shrink-0"
+                      style={{ color: rm.accent }}
+                    >
+                      {rm.label.split(' ')[0]}
+                    </span>
+                    <span className="text-[11px] text-[#F4F5F7] truncate">{radioToast.text}</span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Top-Right: Strictly 3 small round icon buttons (Camera, Pause, Menu) + compact Minimap below */}
@@ -637,7 +686,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       ? `+${telemetry.ghostGapSec.toFixed(1)}s`
                       : `${telemetry.ghostGapSec.toFixed(1)}s`}
                   </div>
-                  {storyChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
+                  {trialChapter?.requireBeatGhostLap && telemetry.ghostBestLapMs !== null && (
                     <div className="font-mono-tech text-[10px] text-[#A1A7B3] mt-0.5">
                       Ghost Lap {formatRaceTime(telemetry.ghostBestLapMs)}
                     </div>
@@ -706,19 +755,26 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
 
             {/* Top-Center: Pit Notices, Radio Toast & Active Pit Stop Service Bar */}
             <div className="flex flex-col items-center gap-2 max-w-md">
-              {radioToast && !results && !isPaused && (
-                <div
-                  key={radioToast.key}
-                  data-testid="race-radio-toast"
-                  className="paddock-panel border-l-2 border-l-[#14B8A6] px-3.5 py-1.5 flex items-center gap-2 max-w-md shadow-lg"
-                >
-                  <Radio className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" strokeWidth={1.8} />
-                  <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#5EEAD4] shrink-0">
-                    Pit Wall
-                  </span>
-                  <span className="text-xs text-[#F4F5F7] truncate">{radioToast.text}</span>
-                </div>
-              )}
+              {radioToast && !results && !isPaused && (() => {
+                const rm = getSpeakerVisualMeta(radioToast.speaker);
+                return (
+                  <div
+                    key={radioToast.key}
+                    data-testid="race-radio-toast"
+                    className="paddock-panel border-l-2 px-3.5 py-1.5 flex items-center gap-2 max-w-md shadow-lg"
+                    style={{ borderLeftColor: rm.accent }}
+                  >
+                    <Radio className="w-3.5 h-3.5 shrink-0" style={{ color: rm.accent }} strokeWidth={1.8} />
+                    <span
+                      className="font-mono-tech text-[10px] font-bold uppercase tracking-wider shrink-0"
+                      style={{ color: rm.accent }}
+                    >
+                      {rm.label.split(' ')[0]}
+                    </span>
+                    <span className="text-xs text-[#F4F5F7] truncate">{radioToast.text}</span>
+                  </div>
+                );
+              })()}
 
               {telemetry.isPitting && (
                 <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-80">
@@ -968,10 +1024,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
             <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
               {trackName}
             </h2>
-            {storyChapter?.restartPenaltyAfterLap1Sec && telemetry.lap >= 2 && (
+            {trialChapter?.restartPenaltyAfterLap1Sec && telemetry.lap >= 2 && (
               <div className="mt-2.5 px-3 py-2 rounded bg-[#261614] border border-amber-500/40 text-[11px] text-amber-200 leading-snug">
                 No free restarts after Lap 1: resetting or restarting adds +
-                {storyChapter.restartPenaltyAfterLap1Sec}s to your race time.
+                {trialChapter.restartPenaltyAfterLap1Sec}s to your race time.
               </div>
             )}
 
@@ -1037,7 +1093,142 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         </div>
       )}
 
-      {/* Race Scoreboard + Post-Race Story Result Cutscene & Ch6 Epilogue */}
+      {/* Interactive Story Race Events (Top-Center / Non-blocking over road & pedals) */}
+      {storyEventUi && !results && !isPaused && (
+        <div className="pointer-events-none fixed inset-x-0 top-[14%] sm:top-[16%] z-25 flex flex-col items-center gap-2 px-3">
+          {storyEventUi.ch4HoldStopActive && (
+            <div
+              data-testid="story-hold-stop-prompt"
+              className="pointer-events-auto paddock-panel border-2 border-[#B3261E] bg-[#160D0E]/92 px-4 py-2.5 rounded-xl flex items-center gap-3 shadow-2xl max-w-md"
+            >
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#FCA5A5]">
+                  Yellow Flag Turn 9 · Jun Sato Crash Ahead
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-[#F5F2EA]">
+                  Hold Stop to rescue Jun safely
+                </div>
+                <div className="mt-1 h-1.5 w-40 sm:w-48 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-[#C9A227] transition-all duration-75"
+                    style={{ width: `${Math.round(storyEventUi.ch4HoldStopProgress * 100)}%` }}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="story-hold-stop-btn"
+                onPointerDown={() => onStoryHoldStopChange?.(true)}
+                onPointerUp={() => onStoryHoldStopChange?.(false)}
+                onPointerLeave={() => onStoryHoldStopChange?.(false)}
+                onPointerCancel={() => onStoryHoldStopChange?.(false)}
+                className="touch-control min-h-[48px] px-4 rounded-lg bg-[#C9A227] hover:bg-[#B8921F] text-[#111216] text-xs font-extrabold uppercase tracking-wider shrink-0 cursor-pointer active:scale-95"
+              >
+                Hold to Stop
+              </button>
+            </div>
+          )}
+
+          {storyEventUi.ch4RescuedNotice && (
+            <div className="px-4 py-1.5 rounded-full bg-[#1C1810]/90 border border-[#C9A227] text-xs font-semibold text-[#F5F2EA]">
+              Jun pulled clear of the wreck · Rejoining track P9
+            </div>
+          )}
+
+          {storyEventUi.ch6StrategyChoiceVisible && (
+            <div
+              data-testid="story-ch6-strategy-prompt"
+              className="pointer-events-auto paddock-panel border border-[#C9A227]/60 bg-[#12151E]/92 px-3.5 py-2 rounded-xl flex items-center gap-2.5 shadow-xl"
+            >
+              <span className="text-[11px] font-mono-tech uppercase text-[#C9A227] shrink-0">
+                Teo Strategy
+              </span>
+              <button
+                type="button"
+                data-testid="story-strategy-undercut"
+                onClick={() => onStoryStrategyChoice?.('undercut')}
+                className="touch-control min-h-[40px] px-3 rounded-lg bg-[#C9A227] text-[#111216] text-xs font-bold cursor-pointer"
+              >
+                1 · Undercut (Pit)
+              </button>
+              <button
+                type="button"
+                data-testid="story-strategy-overcut"
+                onClick={() => onStoryStrategyChoice?.('overcut')}
+                className="touch-control min-h-[40px] px-3 rounded-lg bg-[#1F2430] border border-white/20 text-[#F5F2EA] text-xs font-bold cursor-pointer"
+              >
+                2 · Overcut (Stay)
+              </button>
+            </div>
+          )}
+
+          {storyEventUi.ch6ErsFaultActive && storyEventUi.ch6StyxPhase === 'none' && (
+            <div
+              data-testid="story-ch6-ers-badge"
+              className={`px-3 py-1 rounded-full text-[11px] font-mono-tech font-bold border ${
+                storyEventUi.ch6ErsChargesRemaining > 0
+                  ? 'bg-[#1D170E]/90 border-[#C9A227] text-[#FACC15]'
+                  : 'bg-[#1B1012]/90 border-[#B3261E]/60 text-[#FCA5A5]'
+              }`}
+            >
+              {storyEventUi.ch6ErsChargesRemaining > 0
+                ? 'ERS FAULT · 1 DEPLOY CHARGE SAVED'
+                : 'ERS FAULT · BATTERY DEPLETED'}
+            </div>
+          )}
+
+          {storyEventUi.ch6StyxPhase !== 'none' && (
+            <div
+              data-testid="story-styx-qte"
+              className="pointer-events-auto paddock-panel border-2 border-[#C9A227] bg-[#14110E]/92 px-4 py-2.5 rounded-xl flex items-center gap-3 shadow-[0_0_32px_rgba(201,162,39,0.35)]"
+            >
+              <div>
+                <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#C9A227]">
+                  The Styx · Slow Motion Pass
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-[#F5F2EA]">
+                  {storyEventUi.ch6StyxPhase === 'outside'
+                    ? 'Hold Right / Outside Line!'
+                    : 'EXIT OPEN — HIT DEPLOY!'}
+                </div>
+                {storyEventUi.ch6StyxPhase === 'outside' && (
+                  <div className="mt-1 h-1.5 w-36 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-[#C9A227]"
+                      style={{ width: `${Math.round(storyEventUi.ch6StyxOutsideProgress * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {storyEventUi.ch6StyxPhase === 'outside' ? (
+                <button
+                  type="button"
+                  data-testid="story-styx-outside-btn"
+                  onPointerDown={() => onStoryStyxOutsideChange?.(true)}
+                  onPointerUp={() => onStoryStyxOutsideChange?.(false)}
+                  onPointerLeave={() => onStoryStyxOutsideChange?.(false)}
+                  onPointerCancel={() => onStoryStyxOutsideChange?.(false)}
+                  className="touch-control min-h-[48px] px-4 rounded-lg bg-[#C9A227] text-[#111216] text-xs font-extrabold uppercase cursor-pointer active:scale-95"
+                >
+                  Hold Outside
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="story-styx-deploy-btn"
+                  onClick={() => onStoryStyxDeploy?.()}
+                  className="touch-control min-h-[48px] px-5 rounded-lg bg-[#E10600] hover:bg-[#C90600] text-white text-xs font-extrabold uppercase animate-pulse cursor-pointer active:scale-95"
+                >
+                  Deploy!
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Race Scoreboard + Post-Race Story Cutscenes & Trial Finale Card */}
       {results &&
         (() => {
           const playerEntry = results.find((r) => r.isPlayer);
@@ -1048,80 +1239,93 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           const isWinner = pos === 1;
           const isPodium = pos <= 3;
 
+          const campaignPostLines: StoryDialogueLine[] = storyChapter && storyResult
+            ? (() => {
+                if (storyChapter.scriptedEvent === 'ch3-port-saline-crash' || storyChapter.scriptedEvent === 'ch4-kirin-rescue') {
+                  return [...(storyChapter.eventLines ?? []), ...(storyChapter.postLines ?? [])];
+                }
+                if (storyResult.passed) {
+                  if (storyChapter.id === 'out-ch1') {
+                    return pos === 2
+                      ? storyChapter.p2WinLines ?? []
+                      : storyChapter.genericWinLines ?? storyChapter.p2WinLines ?? [];
+                  }
+                  if (storyChapter.id === 'out-ch6') {
+                    return storyResult.isStyxPassWin || (typeof storyResult.photoFinishGapSec === 'number' && storyResult.photoFinishGapSec < 0.01)
+                      ? storyChapter.p2WinLines ?? []
+                      : storyChapter.genericWinLines ?? storyChapter.p2WinLines ?? [];
+                  }
+                  return storyChapter.p2WinLines ?? [];
+                }
+                return storyChapter.failLines ?? [];
+              })()
+            : [];
+
           const hasResultDialogue = Boolean(
-            storyChapter && storyResult && !skipStoryDialogue
-          );
-          const isFinaleWin = Boolean(
-            storyChapter && storyResult?.passed && storyChapter.chapterNumber === 10
+            storyChapter && storyResult && campaignPostLines.length > 0 && !skipStoryDialogue
           );
 
           if (postRaceStage === 'result-cutscene' && storyChapter && storyResult) {
-            const seenKey = `ch-${storyChapter.chapterNumber}-${storyResult.passed ? 'win' : 'fail'}`;
-            const winLines =
-              storyResult.passed && storyResult.beatGhost && storyChapter.chapterNumber < 10
-                ? [...storyChapter.winDialogue, GHOST_EXTRA_WIN_LINE]
-                : storyChapter.winDialogue;
+            const seenKey = `${storyChapter.id}-${storyResult.passed ? 'win' : 'fail'}`;
             const finishCutscene = () => {
               onMarkCutsceneSeen?.(seenKey);
-              if (storyResult.passed && storyChapter.chapterNumber === 10) {
-                setPostRaceStage('epilogue');
-              } else {
-                setPostCutsceneDone(true);
-                setPostRaceStage('scoreboard');
-              }
-            };
-            return (
-              <StoryCutsceneModal
-                title={`Chapter ${String(storyChapter.chapterNumber).padStart(2, '0')} · ${storyChapter.title}`}
-                subtitle={storyResult.passed ? 'Race objective cleared' : 'Race objective missed'}
-                lines={storyResult.passed ? winLines : storyChapter.failDialogue}
-                variant={storyResult.passed ? 'win' : 'fail'}
-                helmetConfig={helmetConfig}
-                unlockBanner={
-                  storyResult.unlockedCarName
-                    ? `Unlocked: ${storyResult.unlockedCarName}`
-                    : undefined
-                }
-                confirmLabel={isFinaleWin ? 'Epilogue' : 'Continue'}
-                onComplete={finishCutscene}
-                onSkip={() => {
-                  onMarkCutsceneSeen?.(seenKey);
-                  setPostCutsceneDone(true);
-                  setPostRaceStage('scoreboard');
-                }}
-              />
-            );
-          }
-
-          if (postRaceStage === 'epilogue' && storyChapter) {
-            const finishEpilogue = () => {
-              onMarkCutsceneSeen?.('ch-10-epilogue');
               setPostCutsceneDone(true);
               setPostRaceStage('scoreboard');
             };
             return (
               <StoryCutsceneModal
-                title="Victory Epilogue"
-                subtitle="NR · World Champion · Tokyo"
-                lines={STORY_EPILOGUE}
-                variant="epilogue"
+                title={`${storyChapter.code} · ${storyChapter.title}`}
+                subtitle={storyResult.passed ? 'Story Event Complete' : 'Retry Ready'}
+                lines={campaignPostLines}
+                variant={storyResult.passed ? 'win' : 'fail'}
                 helmetConfig={NR_CHARACTER_PROFILE.helmet}
-                unlockBanner="Hades Underworld GT unlocked in your Garage"
-                confirmLabel="Finish"
-                onComplete={finishEpilogue}
-                onSkip={finishEpilogue}
+                graphicsQuality={graphicsQuality}
+                musicMood={storyChapter.musicMood}
+                unlockBanner={
+                  storyResult.unlockedCarName
+                    ? `Unlocked: ${storyResult.unlockedCarName}`
+                    : undefined
+                }
+                confirmLabel={storyChapter.id === 'out-ch6' && storyResult.passed ? 'Scoreboard & Epilogue' : 'Scoreboard'}
+                onComplete={finishCutscene}
+                onSkip={finishCutscene}
+              />
+            );
+          }
+
+          if (postRaceStage === 'trial-end') {
+            const finishTrialCard = () => {
+              setPostCutsceneDone(true);
+              setPostRaceStage('scoreboard');
+            };
+            return (
+              <StoryCutsceneModal
+                title="Underworld Trials · Complete"
+                subtitle="10/10 Hard Challenges Cleared"
+                lines={[
+                  {
+                    speaker: 'TITLE',
+                    text: 'NEXT SEASON: THE CHAMPION DEFENDS.',
+                    sceneMood: 'black',
+                  },
+                ]}
+                variant="trial-end"
+                graphicsQuality={graphicsQuality}
+                confirmLabel="Continue"
+                onComplete={finishTrialCard}
+                onSkip={finishTrialCard}
               />
             );
           }
 
           return (
-            <div className="pointer-events-auto fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
-              <div className="paddock-panel w-full max-w-3xl p-6 border-t-2 border-t-[#E10600] max-h-[92vh] flex flex-col">
+            <div className="pointer-events-auto fixed inset-0 z-40 bg-black/85 flex items-center justify-center p-2 sm:p-4">
+              <div className="paddock-panel w-full max-w-3xl p-4 sm:p-6 border-t-2 border-t-[#E10600] max-h-[94vh] flex flex-col">
                 {/* Congratulation / Podium Celebration Banner */}
                 <div
-                  className={`mb-4 px-4 py-3.5 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                  className={`mb-3 px-3.5 py-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 shrink-0 ${
                     isWinner
-                      ? 'bg-[#211A0E] border-[#FACC15]/45'
+                      ? 'bg-[#211A0E] border-[#C9A227]/55'
                       : isPodium
                         ? 'bg-[#17211A] border-emerald-500/35'
                         : 'bg-[#14171E] border-white/[0.08]'
@@ -1131,15 +1335,15 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     {storyChapter ? (
                       <StoryPortrait
                         speaker="NR"
-                        expression={isWinner || storyResult?.passed ? 'smiling' : 'determined'}
-                        helmetConfig={NR_CHARACTER_PROFILE.helmet}
+                        expression={isWinner || storyResult?.passed ? 'tearful-smile' : 'focused'}
+                        playerHelmet={NR_CHARACTER_PROFILE.helmet}
                         size="sm"
                       />
                     ) : (
                       <div
                         className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 ${
                           isWinner
-                            ? 'bg-[#FACC15] text-[#0A0B0E]'
+                            ? 'bg-[#C9A227] text-[#0A0B0E]'
                             : isPodium
                               ? 'bg-emerald-500/20 text-emerald-400'
                               : 'bg-[#1C2029] text-[#A1A7B3]'
@@ -1149,13 +1353,17 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       </div>
                     )}
                     <div>
-                      <div className="font-display text-lg md:text-xl font-semibold text-[#F4F5F7] flex items-center gap-2">
+                      <div className="font-display text-base md:text-xl font-semibold text-[#F4F5F7] flex items-center gap-2">
                         <span>
-                          {isWinner
-                            ? `Congratulations, ${driverName}! Grand Prix Victory`
-                            : isPodium
-                              ? `Congratulations, ${driverName}! Podium Finish (P${pos})`
-                              : `Chequered Flag, ${driverName} — Finished P${pos}`}
+                          {storyChapter?.id === 'out-ch3'
+                            ? 'Port Saline · Harbour Chicane Incident'
+                            : storyChapter?.id === 'out-ch4'
+                              ? 'Kirin Ring · P9 (Rescued Jun Sato)'
+                              : isWinner
+                                ? `Congratulations, ${driverName}! Grand Prix Victory`
+                                : isPodium
+                                  ? `Congratulations, ${driverName}! Podium Finish (P${pos})`
+                                  : `Chequered Flag, ${driverName} — Finished P${pos}`}
                         </span>
                         <HelmetBadgeSvg
                           helmet={
@@ -1163,21 +1371,24 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                               ? NR_CHARACTER_PROFILE.helmet
                               : helmetConfig ?? NR_CHARACTER_PROFILE.helmet
                           }
+                          variant={storyChapter ? 'nr' : 'auto'}
                           className="w-6 h-6 shrink-0"
                         />
                       </div>
                       <div className="text-xs text-[#A1A7B3]">
-                        {isWinner
-                          ? 'Top step of the podium · Fastest overall race run'
-                          : isPodium
-                            ? 'Strong race pace to secure championship podium silverware'
-                            : 'Official race classification recorded'}
+                        {storyResult?.isStyxPassWin
+                          ? 'Photo-finish pass at The Styx (+0.004s) · World Champion'
+                          : isWinner
+                            ? 'Top step of the podium · Fastest overall race run'
+                            : isPodium
+                              ? 'Strong race pace to secure championship podium silverware'
+                              : 'Official race classification recorded'}
                       </div>
                     </div>
                   </div>
 
                   {totalRsEarned > 0 && (
-                    <div className="px-3.5 py-2 rounded-md bg-[#12141A] border border-emerald-500/30 text-right shrink-0">
+                    <div className="px-3 py-1.5 rounded-md bg-[#12141A] border border-emerald-500/30 text-right shrink-0">
                       <div className="text-[10px] uppercase tracking-wider text-emerald-300/80">
                         Total payout
                       </div>
@@ -1189,10 +1400,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
 
                 {/* Header */}
-                <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-white/[0.08] shrink-0">
+                <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-white/[0.08] shrink-0">
                   <div>
-                    <h2 className="font-display text-xl md:text-2xl font-semibold text-[#F4F5F7]">
-                      {trackName} — Official Scoreboard
+                    <h2 className="font-display text-lg md:text-2xl font-semibold text-[#F4F5F7]">
+                      {storyChapter ? storyChapter.trackDisplayName : trackName} — Official Scoreboard
                     </h2>
                     <div className="font-mono-tech text-xs text-[#8E95A3] mt-0.5">
                       {raceMeta}
@@ -1201,19 +1412,19 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <div className="px-3 py-1.5 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
+                    <div className="px-3 py-1 rounded-md bg-[#14171E] border border-white/[0.08] text-center">
                       <div className="text-[10px] uppercase tracking-wider text-[#8E95A3]">Result</div>
-                      <div className="font-mono-tech text-base font-semibold text-[#F4F5F7]">
+                      <div className="font-mono-tech text-sm font-semibold text-[#F4F5F7]">
                         P{pos}/{results.length}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Story Objective Status (if Story Mode) */}
+                {/* Story / Trial Objective Status */}
                 {storyResult && (
                   <div
-                    className={`mt-4 px-4 py-3 rounded-md border flex flex-wrap items-center justify-between gap-3 shrink-0 ${
+                    className={`mt-3 px-3.5 py-2.5 rounded-md border flex flex-wrap items-center justify-between gap-2 shrink-0 ${
                       storyResult.passed
                         ? 'bg-[#17211A] border-emerald-500/35'
                         : 'bg-[#221214] border-[#E10600]/40'
@@ -1227,39 +1438,40 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       )}
                       <div>
                         <div className="text-xs font-semibold text-[#F4F5F7]">
-                          Chapter {storyResult.chapterNumber}: {storyResult.chapterTitle} —{' '}
-                          {storyResult.passed ? 'Objective cleared' : 'Objective missed'}
+                          {storyResult.isTrial ? `Trial ${storyResult.chapterNumber}` : `Chapter ${storyResult.chapterNumber}`}:{' '}
+                          {storyResult.chapterTitle} — {storyResult.passed ? 'Objective cleared' : 'Objective missed'}
                         </div>
                         <div className="text-[11px] text-[#A1A7B3]">
-                          Target:{' '}
-                          {storyChapter?.requireBeatGhostLap
-                            ? `Finish P${storyResult.targetPosition} + Beat Ghost Lap (${formatRaceTime(
-                                storyResult.playerBestLapMs ?? null
-                              )} vs ${formatRaceTime(storyResult.ghostBestLapMs ?? null)})`
-                            : `Finish P${storyResult.targetPosition} or better`}
+                          {storyChapter ? storyChapter.objectiveSummary : `Target: Finish P${storyResult.targetPosition} or better`}
                           {!storyResult.passed && storyResult.failureReason && (
                             <span className="ml-2 text-[#FCA5A5] font-medium">
                               · {storyResult.failureReason}
                             </span>
+                          )}
+                          {storyResult.bonusObjectiveMet && (
+                            <span className="ml-2 text-[#C9A227] font-semibold">· Bonus cleared</span>
                           )}
                           {storyResult.unlockedCarName && (
                             <span className="ml-2 text-[#FDBA74] font-semibold">
                               · Unlocked {storyResult.unlockedCarName}
                             </span>
                           )}
+                          {storyResult.newlyUnlockedAchievements && storyResult.newlyUnlockedAchievements.length > 0 && (
+                            <span className="ml-2 text-[#C9A227] font-semibold">
+                              · Trophy:{' '}
+                              {storyResult.newlyUnlockedAchievements
+                                .map((id) => ACHIEVEMENT_LABELS[id])
+                                .join(', ')}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>
-                    {storyResult.bonusRsAwarded > 0 && (
-                      <span className="font-mono-tech text-xs font-semibold text-emerald-400">
-                        +Rs {storyResult.bonusRsAwarded.toLocaleString()} story bonus
-                      </span>
-                    )}
                   </div>
                 )}
 
                 {/* Race Winner & Scoreboard Table Header */}
-                <div className="mt-4 flex items-center justify-between text-[11px] font-mono-tech text-[#8E95A3] px-3 pb-2 border-b border-white/[0.06] shrink-0">
+                <div className="mt-3 flex items-center justify-between text-[11px] font-mono-tech text-[#8E95A3] px-3 pb-1.5 border-b border-white/[0.06] shrink-0">
                   <span>
                     Winner: <strong className="text-[#F4F5F7] font-medium">{winnerEntry?.name}</strong>
                   </span>
@@ -1271,11 +1483,11 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="text-[10px] font-mono-tech uppercase tracking-wider text-[#6E7685] border-b border-white/[0.06]">
-                        <th className="py-2 px-3 w-14">Pos</th>
-                        <th className="py-2 px-2">Driver</th>
-                        <th className="py-2 px-2 hidden sm:table-cell">Chassis</th>
-                        <th className="py-2 px-2 text-right">Best lap</th>
-                        <th className="py-2 px-3 text-right">Time / Gap</th>
+                        <th className="py-1.5 px-3 w-14">Pos</th>
+                        <th className="py-1.5 px-2">Driver</th>
+                        <th className="py-1.5 px-2 hidden sm:table-cell">Chassis</th>
+                        <th className="py-1.5 px-2 text-right">Best lap</th>
+                        <th className="py-1.5 px-3 text-right">Time / Gap</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/[0.05] text-xs">
@@ -1284,15 +1496,15 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                           key={entry.id}
                           className={
                             entry.isPlayer
-                              ? 'bg-[#E10600]/15 text-[#F4F5F7]'
+                              ? 'bg-[#C9A227]/15 text-[#F4F5F7]'
                               : 'bg-transparent text-[#D1D5DB]'
                           }
                         >
-                          <td className="py-2.5 px-3 font-mono-tech font-semibold">
+                          <td className="py-2 px-3 font-mono-tech font-semibold">
                             <span
                               className={
                                 entry.position === 1
-                                  ? 'text-[#E10600]'
+                                  ? 'text-[#C9A227]'
                                   : entry.position <= 3
                                     ? 'text-[#FACC15]'
                                     : 'text-[#A1A7B3]'
@@ -1301,24 +1513,23 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                               P{entry.position}
                             </span>
                           </td>
-                          <td className="py-2.5 px-2">
+                          <td className="py-2 px-2">
                             <div className="flex items-center gap-2 font-medium text-[#F4F5F7]">
                               <span>{entry.name}</span>
                               {entry.isPlayer && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#E10600] text-[10px] font-semibold text-white">
+                                <span className="px-1.5 py-0.5 rounded bg-[#C9A227] text-[10px] font-bold text-[#111216]">
                                   YOU
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-[#8E95A3] sm:hidden">{entry.carName}</div>
                           </td>
-                          <td className="py-2.5 px-2 text-[#8E95A3] hidden sm:table-cell">
+                          <td className="py-2 px-2 text-[#8E95A3] hidden sm:table-cell">
                             {entry.carName}
                           </td>
-                          <td className="py-2.5 px-2 text-right font-mono-tech text-[#A1A7B3]">
+                          <td className="py-2 px-2 text-right font-mono-tech text-[#A1A7B3]">
                             {formatRaceTime(entry.bestLapMs)}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono-tech">
+                          <td className="py-2 px-3 text-right font-mono-tech">
                             <div className="font-medium text-[#F4F5F7]">
                               {entry.position === 1
                                 ? formatRaceTime(entry.totalTimeMs)
@@ -1332,11 +1543,12 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
 
                 {/* Footer Actions */}
-                <div className="mt-5 pt-4 border-t border-white/[0.07] flex flex-wrap gap-3 justify-end shrink-0">
+                <div className="mt-3 pt-3 border-t border-white/[0.07] flex flex-wrap gap-2.5 justify-end shrink-0">
                   <button
                     type="button"
+                    data-testid="scoreboard-retry-btn"
                     onClick={onRestart}
-                    className="flex items-center gap-2 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                    className="flex items-center gap-2 h-10 px-4 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-xs sm:text-sm font-medium transition-colors cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
                     <span>{storyResult ? 'Retry chapter' : 'Race again'}</span>
@@ -1347,10 +1559,22 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       type="button"
                       data-testid="story-continue-cutscene"
                       onClick={() => setPostRaceStage('result-cutscene')}
-                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-semibold transition-colors cursor-pointer"
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#C9A227] hover:bg-[#B8921F] text-[#111216] text-xs sm:text-sm font-bold transition-colors cursor-pointer"
                     >
                       <span>Continue story</span>
-                      <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.8} />
+                    </button>
+                  )}
+
+                  {trialChapter?.id === 'ch-10-finale' && storyResult?.passed && !postCutsceneDone && (
+                    <button
+                      type="button"
+                      data-testid="trial-finale-card-open"
+                      onClick={() => setPostRaceStage('trial-end')}
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#C9A227] text-[#111216] text-xs sm:text-sm font-bold cursor-pointer"
+                    >
+                      <span>Championship Card</span>
+                      <ArrowRight className="w-4 h-4" />
                     </button>
                   )}
 
@@ -1358,7 +1582,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenGarageCar(storyResult.unlockedCarId!)}
-                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#F97316] hover:bg-[#EA580C] text-[#0A0B0E] text-sm font-semibold transition-colors cursor-pointer"
+                      className="flex items-center gap-2 h-10 px-4 rounded-md bg-[#B3261E] hover:bg-[#991B1B] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
                     >
                       <span>Inspect {storyResult.unlockedCarName}</span>
                       <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
@@ -1368,11 +1592,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   {storyResult?.passed && onNextStoryChapter && (!hasResultDialogue || postCutsceneDone) && (
                     <button
                       type="button"
+                      data-testid="scoreboard-next-chapter"
                       onClick={onNextStoryChapter}
-                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#F4F5F7] hover:bg-white text-[#0A0B0E] text-sm font-semibold transition-colors cursor-pointer"
+                      className="flex items-center gap-2 h-10 px-5 rounded-md bg-[#C9A227] hover:bg-[#B8921F] text-[#111216] text-xs sm:text-sm font-bold transition-colors cursor-pointer"
                     >
-                      <span>Next chapter</span>
-                      <ArrowRight className="w-4 h-4" strokeWidth={1.5} />
+                      <span>
+                        {storyChapter?.id === 'out-ch6' ? 'Continue to Epilogue' : 'Next chapter'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" strokeWidth={1.8} />
                     </button>
                   )}
 
@@ -1380,7 +1607,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     type="button"
                     data-gamepad-back="true"
                     onClick={onExitToMenu}
-                    className={`flex items-center gap-2 h-10 px-5 rounded-md text-sm font-semibold transition-colors cursor-pointer ${
+                    className={`flex items-center gap-2 h-10 px-4 rounded-md text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                       hasResultDialogue && !postCutsceneDone
                         ? 'bg-transparent hover:bg-white/[0.05] border border-white/[0.08] text-[#A1A7B3]'
                         : 'bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7]'

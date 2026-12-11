@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_UPGRADES, FORMULA_CARS, getCarById, getCarUpgradeCosts } from '../data/cars';
 import { DEFAULT_HELMET_CONFIG, HELMET_PRESETS, HELMET_STRIPE_STYLES } from '../data/characters';
-import { STORY_CHAPTERS, getStoryChapterById } from '../data/story';
+import {
+  STORY_CAMPAIGN_CHAPTERS,
+  STORY_CHAPTERS,
+  getStoryCampaignNodeById,
+} from '../data/story';
+import { UNDERWORLD_TRIALS, getTrialChapterById } from '../data/trials';
 import { CIRCUIT_TRACKS } from '../data/tracks';
 import {
   CarUpgrades,
@@ -10,6 +15,8 @@ import {
   HelmetConfig,
   RaceCategory,
   RaceConfig,
+  StoryAchievementId,
+  StoryRaceLength,
   StoryResultSummary,
   TimeOfDay,
   TyreCompound,
@@ -21,7 +28,9 @@ const SETTINGS_STORAGE_KEY = 'indus_velocity_settings_v1';
 const RACE_CONFIG_STORAGE_KEY = 'indus_velocity_race_config_v1';
 const GARAGE_PROGRESS_KEY = 'indus_velocity_garage_v2';
 const DRIVER_PROFILE_KEY = 'indus_velocity_driver_v1';
-const STORY_PROGRESS_KEY = 'indus_velocity_story_v1';
+const LEGACY_STORY_PROGRESS_KEY = 'indus_velocity_story_v1';
+const STORY_CAMPAIGN_PROGRESS_KEY = 'indus_velocity_story_v2';
+const TRIALS_PROGRESS_KEY = 'indus_velocity_trials_v1';
 const HELMET_STORAGE_KEY = 'indus_velocity_helmet_v1';
 
 interface DriverProfile {
@@ -29,10 +38,19 @@ interface DriverProfile {
   onboarded: boolean;
 }
 
-interface StoryProgress {
-  completedChapterIds: string[];
+export interface StoryCampaignProgress {
+  completedNodeIds: string[];
+  bonusMetIds: string[];
   bestFinishByChapter: Record<string, number>;
   seenCutsceneKeys: string[];
+  achievements: StoryAchievementId[];
+  savedJunInCh4: boolean;
+  trialsUnlocked: boolean;
+}
+
+export interface TrialsProgress {
+  completedChapterIds: string[];
+  bestFinishByChapter: Record<string, number>;
 }
 
 const DEFAULT_DRIVER_PROFILE: DriverProfile = {
@@ -40,11 +58,22 @@ const DEFAULT_DRIVER_PROFILE: DriverProfile = {
   onboarded: false,
 };
 
-const DEFAULT_STORY_PROGRESS: StoryProgress = {
-  completedChapterIds: [],
+const DEFAULT_STORY_CAMPAIGN_PROGRESS: StoryCampaignProgress = {
+  completedNodeIds: [],
+  bonusMetIds: [],
   bestFinishByChapter: {},
   seenCutsceneKeys: [],
+  achievements: [],
+  savedJunInCh4: false,
+  trialsUnlocked: false,
 };
+
+const DEFAULT_TRIALS_PROGRESS: TrialsProgress = {
+  completedChapterIds: [],
+  bestFinishByChapter: {},
+};
+
+const STORY_RACE_NODE_IDS = ['out-ch1', 'out-ch3', 'out-ch4', 'out-ch6'] as const;
 
 function detectIsTouchDevice(): boolean {
   return (
@@ -70,6 +99,7 @@ function getDefaultSettings(): GameSettings {
     touchHaptics: true,
     skipStoryDialogue: false,
     showHadesGhost: true,
+    storyRaceLength: 'Compact',
     handlingPreset: 'Normal',
     transmissionMode: 'Automatic',
     absEnabled: true,
@@ -125,6 +155,11 @@ export function useGameConfig() {
       touchControlOpacity: Math.min(80, Math.max(25, Number(loaded.touchControlOpacity) || 45)),
       skipStoryDialogue: Boolean(loaded.skipStoryDialogue),
       showHadesGhost: loaded.showHadesGhost !== false,
+      storyRaceLength: (
+        loaded.storyRaceLength === 'Medium' || loaded.storyRaceLength === 'Full'
+          ? loaded.storyRaceLength
+          : 'Compact'
+      ) as StoryRaceLength,
       handlingPreset:
         loaded.handlingPreset === 'Beginner' || loaded.handlingPreset === 'Pro'
           ? loaded.handlingPreset
@@ -187,11 +222,19 @@ export function useGameConfig() {
     };
   });
 
-  const [storyProgress, setStoryProgress] = useState<StoryProgress>(() => {
-    const loaded = loadFromStorage(STORY_PROGRESS_KEY, DEFAULT_STORY_PROGRESS);
-    const validIds = new Set(STORY_CHAPTERS.map((c) => c.id));
-    const completed = Array.isArray(loaded.completedChapterIds)
-      ? loaded.completedChapterIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
+  const [storyProgress, setStoryProgress] = useState<StoryCampaignProgress>(() => {
+    const loaded = loadFromStorage(STORY_CAMPAIGN_PROGRESS_KEY, DEFAULT_STORY_CAMPAIGN_PROGRESS);
+    const validIds = new Set(STORY_CAMPAIGN_CHAPTERS.map((c) => c.id));
+    const validAchievements = new Set<StoryAchievementId>([
+      'always-come-back',
+      'kindness-is-fast',
+      'outside-of-the-styx',
+    ]);
+    const completed = Array.isArray(loaded.completedNodeIds)
+      ? loaded.completedNodeIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
+      : [];
+    const bonusMetIds = Array.isArray(loaded.bonusMetIds)
+      ? loaded.bonusMetIds.filter((id): id is string => typeof id === 'string' && validIds.has(id))
       : [];
     const bestMap =
       loaded.bestFinishByChapter &&
@@ -202,10 +245,61 @@ export function useGameConfig() {
     const seenCutscenes = Array.isArray(loaded.seenCutsceneKeys)
       ? loaded.seenCutsceneKeys.filter((k): k is string => typeof k === 'string')
       : [];
+    const achievements = Array.isArray(loaded.achievements)
+      ? loaded.achievements.filter(
+          (a): a is StoryAchievementId => typeof a === 'string' && validAchievements.has(a as StoryAchievementId)
+        )
+      : [];
     return {
-      completedChapterIds: completed,
+      completedNodeIds: completed,
+      bonusMetIds,
       bestFinishByChapter: bestMap,
       seenCutsceneKeys: seenCutscenes,
+      achievements,
+      savedJunInCh4: Boolean(loaded.savedJunInCh4),
+      trialsUnlocked: Boolean(loaded.trialsUnlocked) || completed.includes('out-ch6'),
+    };
+  });
+
+  const [trialsProgress, setTrialsProgress] = useState<TrialsProgress>(() => {
+    const validTrialIds = new Set(UNDERWORLD_TRIALS.map((c) => c.id));
+    let hasStoredTrials = false;
+    try {
+      hasStoredTrials = Boolean(localStorage.getItem(TRIALS_PROGRESS_KEY));
+    } catch {
+      hasStoredTrials = false;
+    }
+    if (hasStoredTrials) {
+      const loaded = loadFromStorage(TRIALS_PROGRESS_KEY, DEFAULT_TRIALS_PROGRESS);
+      return {
+        completedChapterIds: Array.isArray(loaded.completedChapterIds)
+          ? loaded.completedChapterIds.filter((id): id is string => typeof id === 'string' && validTrialIds.has(id))
+          : [],
+        bestFinishByChapter:
+          loaded.bestFinishByChapter &&
+          typeof loaded.bestFinishByChapter === 'object' &&
+          !Array.isArray(loaded.bestFinishByChapter)
+            ? loaded.bestFinishByChapter
+            : {},
+      };
+    }
+    // Migrate legacy v1 10-chapter story progress into Underworld Trials cleanly
+    const legacy = loadFromStorage<{
+      completedChapterIds?: string[];
+      bestFinishByChapter?: Record<string, number>;
+    }>(LEGACY_STORY_PROGRESS_KEY, {});
+    const migratedCompleted = Array.isArray(legacy.completedChapterIds)
+      ? legacy.completedChapterIds.filter((id): id is string => typeof id === 'string' && validTrialIds.has(id))
+      : [];
+    const migratedBest =
+      legacy.bestFinishByChapter &&
+      typeof legacy.bestFinishByChapter === 'object' &&
+      !Array.isArray(legacy.bestFinishByChapter)
+        ? legacy.bestFinishByChapter
+        : {};
+    return {
+      completedChapterIds: migratedCompleted,
+      bestFinishByChapter: migratedBest,
     };
   });
 
@@ -242,6 +336,11 @@ export function useGameConfig() {
     storyProgressRef.current = storyProgress;
   }, [storyProgress]);
 
+  const trialsProgressRef = useRef(trialsProgress);
+  useEffect(() => {
+    trialsProgressRef.current = trialsProgress;
+  }, [trialsProgress]);
+
   useEffect(() => {
     try {
       localStorage.setItem(DRIVER_PROFILE_KEY, JSON.stringify(driverProfile));
@@ -252,11 +351,19 @@ export function useGameConfig() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORY_PROGRESS_KEY, JSON.stringify(storyProgress));
+      localStorage.setItem(STORY_CAMPAIGN_PROGRESS_KEY, JSON.stringify(storyProgress));
     } catch {
       // Ignore storage quota errors
     }
   }, [storyProgress]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRIALS_PROGRESS_KEY, JSON.stringify(trialsProgress));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [trialsProgress]);
 
   useEffect(() => {
     try {
@@ -428,21 +535,21 @@ export function useGameConfig() {
     });
   }, []);
 
-  const isStoryChapterUnlocked = useCallback(
-    (chapterId: string): boolean => {
-      const idx = STORY_CHAPTERS.findIndex((c) => c.id === chapterId);
+  const isStoryNodeUnlocked = useCallback(
+    (nodeId: string): boolean => {
+      const idx = STORY_CAMPAIGN_CHAPTERS.findIndex((c) => c.id === nodeId);
       if (idx <= 0) return true;
-      const prevChapter = STORY_CHAPTERS[idx - 1];
-      return storyProgress.completedChapterIds.includes(prevChapter.id);
+      const prevNode = STORY_CAMPAIGN_CHAPTERS[idx - 1];
+      return storyProgress.completedNodeIds.includes(prevNode.id);
     },
-    [storyProgress.completedChapterIds]
+    [storyProgress.completedNodeIds]
   );
 
-  const isStoryChapterCompleted = useCallback(
-    (chapterId: string): boolean => {
-      return storyProgress.completedChapterIds.includes(chapterId);
+  const isStoryNodeCompleted = useCallback(
+    (nodeId: string): boolean => {
+      return storyProgress.completedNodeIds.includes(nodeId);
     },
-    [storyProgress.completedChapterIds]
+    [storyProgress.completedNodeIds]
   );
 
   const grantCarUnlock = useCallback((carId: string) => {
@@ -471,56 +578,137 @@ export function useGameConfig() {
     [storyProgress.seenCutsceneKeys]
   );
 
-  const recordStoryAttempt = useCallback(
+  const completeStoryCutsceneNode = useCallback(
+    (nodeId: string): { bonusRsAwarded: number; nextNodeId: string | null } => {
+      const node = getStoryCampaignNodeById(nodeId);
+      if (!node) return { bonusRsAwarded: 0, nextNodeId: null };
+      const current = storyProgressRef.current;
+      const alreadyDone = current.completedNodeIds.includes(nodeId);
+      const bonusRsAwarded = !alreadyDone && node.bonusRs > 0 ? node.bonusRs : 0;
+
+      setStoryProgress((prev) => {
+        if (prev.completedNodeIds.includes(nodeId)) return prev;
+        return {
+          ...prev,
+          completedNodeIds: [...prev.completedNodeIds, nodeId],
+        };
+      });
+
+      if (bonusRsAwarded > 0) {
+        awardCredits(bonusRsAwarded);
+      }
+
+      const idx = STORY_CHAPTERS.findIndex((c) => c.id === nodeId);
+      const nextNode = idx >= 0 && idx + 1 < STORY_CHAPTERS.length ? STORY_CHAPTERS[idx + 1] : null;
+      return { bonusRsAwarded, nextNodeId: nextNode ? nextNode.id : null };
+    },
+    [awardCredits]
+  );
+
+  const recordStoryRaceAttempt = useCallback(
     (
       chapterId: string,
       finishPosition: number,
-      beatGhost = false,
       extra?: {
-        beatGhostLap?: boolean;
-        playerBestLapMs?: number | null;
-        ghostBestLapMs?: number | null;
-        pitStopsDone?: number;
+        ledLap?: boolean;
+        scriptedCompleted?: boolean;
+        savedJun?: boolean;
+        hadesAhead?: boolean;
+        photoFinishGapSec?: number | null;
+        isStyxPassWin?: boolean;
       }
     ): StoryResultSummary | null => {
-      const chapter = getStoryChapterById(chapterId);
+      const chapter = getStoryCampaignNodeById(chapterId);
       if (!chapter) return null;
 
       const current = storyProgressRef.current;
-      const posOk = finishPosition <= chapter.targetPosition;
-      const mandatoryPitMet =
-        !chapter.mandatoryPitStops || (extra?.pitStopsDone ?? 0) >= chapter.mandatoryPitStops;
-      const beatGhostLap = chapter.requireBeatGhostLap ? Boolean(extra?.beatGhostLap) : true;
-      const passed = posOk && mandatoryPitMet && beatGhostLap;
-
+      let passed = false;
       let failureReason: string | undefined;
-      if (!posOk) {
-        failureReason = `Finished P${finishPosition} (needed P${chapter.targetPosition} or better)`;
-      } else if (!mandatoryPitMet) {
-        failureReason = `Mandatory pit stop missed (${extra?.pitStopsDone ?? 0}/${chapter.mandatoryPitStops})`;
-      } else if (!beatGhostLap) {
-        failureReason = 'Best lap slower than Hades ghost lap time';
+
+      if (chapter.scriptedEvent === 'ch3-port-saline-crash') {
+        passed = Boolean(extra?.scriptedCompleted);
+        if (!passed) {
+          failureReason = 'Harbour Chicane incident incomplete.';
+        }
+      } else if (chapter.scriptedEvent === 'ch4-kirin-rescue') {
+        passed = Boolean(extra?.scriptedCompleted && extra?.savedJun);
+        if (!passed) {
+          failureReason = 'You must stop safely to rescue Jun at Turn 9.';
+        }
+      } else if (chapter.id === 'out-ch6') {
+        const isFirst = finishPosition === 1 && !extra?.hadesAhead;
+        passed = isFirst;
+        if (!passed) {
+          failureReason = extra?.hadesAhead
+            ? `Finished P${finishPosition} behind Hades (must beat Hades for the title)`
+            : `Finished P${finishPosition} (must win Valdora to take the championship)`;
+        }
+      } else {
+        const target = chapter.targetPosition ?? 3;
+        passed = finishPosition <= target;
+        if (!passed) {
+          failureReason = `Finished P${finishPosition} (needed P${target} or better)`;
+        }
       }
 
-      const alreadyCompleted = current.completedChapterIds.includes(chapterId);
+      const bonusObjectiveMet =
+        chapter.id === 'out-ch1' ? Boolean(extra?.ledLap) : undefined;
+
+      const alreadyCompleted = current.completedNodeIds.includes(chapterId);
       const bonusRsAwarded = passed && !alreadyCompleted ? chapter.bonusRs : 0;
+
+      const nextCompletedPreview =
+        passed && !current.completedNodeIds.includes(chapterId)
+          ? [...current.completedNodeIds, chapterId]
+          : current.completedNodeIds;
+      const nextSavedJun = current.savedJunInCh4 || Boolean(chapter.id === 'out-ch4' && passed && extra?.savedJun);
+
+      const newlyUnlockedAchievements: StoryAchievementId[] = [];
+      const hasAch = (id: StoryAchievementId) =>
+        current.achievements.includes(id) || newlyUnlockedAchievements.includes(id);
+
+      if (!hasAch('always-come-back')) {
+        const allRacesDone = STORY_RACE_NODE_IDS.every((rid) => nextCompletedPreview.includes(rid));
+        if (allRacesDone) newlyUnlockedAchievements.push('always-come-back');
+      }
+      if (!hasAch('kindness-is-fast') && chapter.id === 'out-ch6' && passed && nextSavedJun) {
+        newlyUnlockedAchievements.push('kindness-is-fast');
+      }
+      if (
+        !hasAch('outside-of-the-styx') &&
+        chapter.id === 'out-ch6' &&
+        passed &&
+        typeof extra?.photoFinishGapSec === 'number' &&
+        extra.photoFinishGapSec < 0.01
+      ) {
+        newlyUnlockedAchievements.push('outside-of-the-styx');
+      }
 
       setStoryProgress((prev) => {
         const prevBest = prev.bestFinishByChapter[chapterId];
         const nextBest =
           typeof prevBest === 'number' ? Math.min(prevBest, finishPosition) : finishPosition;
         const nextCompleted =
-          passed && !prev.completedChapterIds.includes(chapterId)
-            ? [...prev.completedChapterIds, chapterId]
-            : prev.completedChapterIds;
+          passed && !prev.completedNodeIds.includes(chapterId)
+            ? [...prev.completedNodeIds, chapterId]
+            : prev.completedNodeIds;
+        const nextBonusMet =
+          bonusObjectiveMet && !prev.bonusMetIds.includes(chapterId)
+            ? [...prev.bonusMetIds, chapterId]
+            : prev.bonusMetIds;
+        const combinedAch = Array.from(new Set([...prev.achievements, ...newlyUnlockedAchievements]));
 
         return {
           ...prev,
-          completedChapterIds: nextCompleted,
+          completedNodeIds: nextCompleted,
+          bonusMetIds: nextBonusMet,
           bestFinishByChapter: {
             ...prev.bestFinishByChapter,
             [chapterId]: nextBest,
           },
+          achievements: combinedAch,
+          savedJunInCh4: prev.savedJunInCh4 || Boolean(chapter.id === 'out-ch4' && passed && extra?.savedJun),
+          trialsUnlocked: prev.trialsUnlocked || (passed && Boolean(chapter.unlocksTrials)),
         };
       });
 
@@ -543,21 +731,121 @@ export function useGameConfig() {
         chapterId: chapter.id,
         chapterNumber: chapter.chapterNumber,
         chapterTitle: chapter.title,
-        targetPosition: chapter.targetPosition,
+        targetPosition: chapter.targetPosition ?? 1,
+        finishPosition,
         passed,
         bonusRsAwarded,
+        bonusObjectiveMet,
         nextChapterId: nextChapter ? nextChapter.id : null,
         unlockedCarId,
         unlockedCarName,
-        beatGhost,
-        beatGhostLap: chapter.requireBeatGhostLap ? beatGhostLap : undefined,
-        playerBestLapMs: extra?.playerBestLapMs,
-        ghostBestLapMs: extra?.ghostBestLapMs,
-        mandatoryPitMet: chapter.mandatoryPitStops ? mandatoryPitMet : undefined,
+        unlockedTrials: passed && Boolean(chapter.unlocksTrials),
+        newlyUnlockedAchievements,
+        photoFinishGapSec: extra?.photoFinishGapSec ?? null,
+        isStyxPassWin: extra?.isStyxPassWin,
         failureReason,
       };
     },
     [awardCredits, grantCarUnlock]
+  );
+
+  const isTrialUnlocked = useCallback(
+    (trialId: string): boolean => {
+      if (!storyProgress.trialsUnlocked) return false;
+      const idx = UNDERWORLD_TRIALS.findIndex((c) => c.id === trialId);
+      if (idx <= 0) return true;
+      const prevTrial = UNDERWORLD_TRIALS[idx - 1];
+      return trialsProgress.completedChapterIds.includes(prevTrial.id);
+    },
+    [storyProgress.trialsUnlocked, trialsProgress.completedChapterIds]
+  );
+
+  const isTrialCompleted = useCallback(
+    (trialId: string): boolean => {
+      return trialsProgress.completedChapterIds.includes(trialId);
+    },
+    [trialsProgress.completedChapterIds]
+  );
+
+  const recordTrialAttempt = useCallback(
+    (
+      trialId: string,
+      finishPosition: number,
+      beatGhost = false,
+      extra?: {
+        beatGhostLap?: boolean;
+        playerBestLapMs?: number | null;
+        ghostBestLapMs?: number | null;
+        pitStopsDone?: number;
+      }
+    ): StoryResultSummary | null => {
+      const trial = getTrialChapterById(trialId);
+      if (!trial) return null;
+
+      const current = trialsProgressRef.current;
+      const posOk = finishPosition <= trial.targetPosition;
+      const mandatoryPitMet =
+        !trial.mandatoryPitStops || (extra?.pitStopsDone ?? 0) >= trial.mandatoryPitStops;
+      const beatGhostLap = trial.requireBeatGhostLap ? Boolean(extra?.beatGhostLap) : true;
+      const passed = posOk && mandatoryPitMet && beatGhostLap;
+
+      let failureReason: string | undefined;
+      if (!posOk) {
+        failureReason = `Finished P${finishPosition} (needed P${trial.targetPosition} or better)`;
+      } else if (!mandatoryPitMet) {
+        failureReason = `Mandatory pit stop missed (${extra?.pitStopsDone ?? 0}/${trial.mandatoryPitStops})`;
+      } else if (!beatGhostLap) {
+        failureReason = 'Best lap slower than Hades ghost lap time';
+      }
+
+      const alreadyCompleted = current.completedChapterIds.includes(trialId);
+      const bonusRsAwarded = passed && !alreadyCompleted ? trial.bonusRs : 0;
+
+      setTrialsProgress((prev) => {
+        const prevBest = prev.bestFinishByChapter[trialId];
+        const nextBest =
+          typeof prevBest === 'number' ? Math.min(prevBest, finishPosition) : finishPosition;
+        const nextCompleted =
+          passed && !prev.completedChapterIds.includes(trialId)
+            ? [...prev.completedChapterIds, trialId]
+            : prev.completedChapterIds;
+
+        return {
+          ...prev,
+          completedChapterIds: nextCompleted,
+          bestFinishByChapter: {
+            ...prev.bestFinishByChapter,
+            [trialId]: nextBest,
+          },
+        };
+      });
+
+      if (bonusRsAwarded > 0) {
+        awardCredits(bonusRsAwarded);
+      }
+
+      const idx = UNDERWORLD_TRIALS.findIndex((c) => c.id === trialId);
+      const nextTrial = idx >= 0 && idx + 1 < UNDERWORLD_TRIALS.length ? UNDERWORLD_TRIALS[idx + 1] : null;
+
+      return {
+        chapterId: trial.id,
+        chapterNumber: trial.chapterNumber,
+        chapterTitle: trial.title,
+        targetPosition: trial.targetPosition,
+        finishPosition,
+        passed,
+        bonusRsAwarded,
+        nextChapterId: nextTrial ? nextTrial.id : null,
+        beatGhost,
+        beatGhostLap: trial.requireBeatGhostLap ? beatGhostLap : undefined,
+        playerBestLapMs: extra?.playerBestLapMs,
+        ghostBestLapMs: extra?.ghostBestLapMs,
+        mandatoryPitMet: trial.mandatoryPitStops ? mandatoryPitMet : undefined,
+        isTrial: true,
+        failureReason,
+      };
+    },
+    [awardCredits]
   );
 
   return {
@@ -568,13 +856,20 @@ export function useGameConfig() {
     driverName: driverProfile.name,
     hasCompletedOnboarding: driverProfile.onboarded,
     storyProgress,
+    trialsProgress,
     setDriverName,
     updateHelmetConfig,
-    isStoryChapterUnlocked,
-    isStoryChapterCompleted,
+    isStoryChapterUnlocked: isStoryNodeUnlocked,
+    isStoryChapterCompleted: isStoryNodeCompleted,
+    isStoryNodeUnlocked,
+    isStoryNodeCompleted,
+    completeStoryCutsceneNode,
+    recordStoryRaceAttempt,
+    isTrialUnlocked,
+    isTrialCompleted,
+    recordTrialAttempt,
     markCutsceneSeen,
     hasSeenCutscene,
-    recordStoryAttempt,
     isCarUnlocked,
     unlockCar,
     grantCarUnlock,

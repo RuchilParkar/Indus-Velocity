@@ -488,6 +488,43 @@ export function buildTrackEnvironment(params: {
     group.add(spectatorInst);
   }
 
+  // Story Marker: Ruch + Family Watch Point in Grandstand C (Stand 0, front row)
+  let ruchSpectatorGroup: THREE.Group | null = null;
+  let ruchBaseY = 0;
+  if (standQueue.length > 0) {
+    const gc = standQueue[0];
+    const rVec = new THREE.Vector3().crossVectors(gc.tangent, up).normalize();
+    const standPos = gc.anchor.clone().addScaledVector(rVec, gc.side * (halfWidth + 10.2));
+    const yaw = Math.atan2(gc.tangent.x, gc.tangent.z) + (gc.side < 0 ? -Math.PI / 2 : Math.PI / 2);
+    ruchBaseY = 2.02;
+    ruchSpectatorGroup = new THREE.Group();
+    ruchSpectatorGroup.position.copy(standPos).addScaledVector(rVec, gc.side * -1.4);
+    ruchSpectatorGroup.position.y += ruchBaseY;
+    ruchSpectatorGroup.rotation.y = yaw;
+
+    const hoodieMat = new THREE.MeshBasicMaterial({ color: 0xefe6d8 });
+    const jacketMat = new THREE.MeshBasicMaterial({ color: 0x3e5c76 });
+    const scarfMat = new THREE.MeshBasicMaterial({ color: 0xc9a227 });
+    const lanyardMat = new THREE.MeshBasicMaterial({ color: 0xf5f2ea });
+    materialCount += 4;
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), jacketMat);
+    torso.position.y = 0.55;
+    const hoodieInner = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 0.26), hoodieMat);
+    hoodieInner.position.y = 0.55;
+    const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.28), scarfMat);
+    scarf.position.y = 0.82;
+    const lanyard = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.15), lanyardMat);
+    lanyard.position.set(0, 0.56, 0.14);
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0x8d613c })
+    );
+    head.position.y = 1.02;
+    ruchSpectatorGroup.add(torso, hoodieInner, scarf, lanyard, head);
+    group.add(ruchSpectatorGroup);
+  }
+
   // Crowd Waving Flags & Marshal Posts (animated in vertex shader on Medium & High)
   if (flagEntries.length > 0) {
     const flagGeo = new THREE.PlaneGeometry(1.1, 0.72, 4, 1);
@@ -956,6 +993,14 @@ export function buildTrackEnvironment(params: {
     for (let i = 0; i < animatedShaderUniforms.length; i++) {
       animatedShaderUniforms[i].uTime.value = elapsedSec;
       animatedShaderUniforms[i].uExcite.value = excitement;
+    }
+
+    if (ruchSpectatorGroup && !isLow) {
+      const isFinal = lap >= totalLaps;
+      const bounce = isFinal
+        ? 0.22 + Math.abs(Math.sin(elapsedSec * 5.2)) * 0.14
+        : Math.max(0, Math.sin(elapsedSec * 3.0)) * 0.05 * excitement;
+      ruchSpectatorGroup.position.y = ruchBaseY + bounce;
     }
 
     if (blimpGroup) {
