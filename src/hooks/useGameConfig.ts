@@ -105,6 +105,8 @@ function getDefaultSettings(): GameSettings {
     absEnabled: true,
     brakeBias: 56,
     cosmeticDamageEnabled: true,
+    smoothPerformance: true,
+    steeringSensitivity: 100,
   };
 }
 
@@ -168,6 +170,8 @@ export function useGameConfig() {
       absEnabled: loaded.absEnabled !== false,
       brakeBias: Math.min(66, Math.max(48, Number(loaded.brakeBias) || 56)),
       cosmeticDamageEnabled: loaded.cosmeticDamageEnabled !== false,
+      smoothPerformance: loaded.smoothPerformance !== false,
+      steeringSensitivity: Math.min(150, Math.max(50, Number(loaded.steeringSensitivity) || 100)),
     };
   });
 

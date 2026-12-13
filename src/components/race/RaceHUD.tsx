@@ -38,6 +38,12 @@ import {
 } from '../../types/game';
 import { formatRaceTime } from '../../utils/formatTime';
 import { useConnectedGamepad } from '../../input/gamepad';
+import {
+  canUseFullscreenApi,
+  isDocumentFullscreen,
+  isIosSafariBrowser,
+  toggleFullscreenSafe,
+} from '../../utils/device';
 import { MobileControls, TouchDriveState } from './MobileControls';
 
 const TOUCH_TUTORIAL_KEY = 'indus_velocity_touch_tutorial_v1';
@@ -184,9 +190,9 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onCycleCamera,
 }) => {
   const gamepad = useConnectedGamepad();
-  const [isFullscreen, setIsFullscreen] = useState(
-    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
-  );
+  const [isFullscreen, setIsFullscreen] = useState(() => isDocumentFullscreen());
+  const canFs = canUseFullscreenApi();
+  const showIosFsHint = !canFs && isIosSafariBrowser();
   const [showTutorialHint, setShowTutorialHint] = useState<boolean>(() => {
     if (!showTouchControls) return false;
     try {
@@ -207,10 +213,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      setIsFullscreen(isDocumentFullscreen());
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -236,15 +246,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   };
 
   const handleToggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen?.();
-      } else {
-        await document.exitFullscreen?.();
-      }
-    } catch {
-      // Ignore unsupported fullscreen environments
-    }
+    setIsFullscreen(await toggleFullscreenSafe());
   };
 
   const rpmSegments = 14;
@@ -1065,11 +1067,12 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <span>Restart race</span>
               </button>
 
-              {typeof document !== 'undefined' && typeof document.documentElement.requestFullscreen === 'function' && (
+              {canFs ? (
                 <button
                   type="button"
+                  data-testid="pause-fullscreen-btn"
                   onClick={handleToggleFullscreen}
-                  className="flex items-center justify-center gap-2 h-10 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
+                  className="flex items-center justify-center gap-2 h-11 rounded-md bg-[#181B22] hover:bg-[#20242E] border border-white/[0.08] text-[#F4F5F7] text-sm font-medium transition-colors cursor-pointer"
                 >
                   {isFullscreen ? (
                     <Minimize2 className="w-4 h-4" strokeWidth={1.5} />
@@ -1078,7 +1081,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   )}
                   <span>{isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}</span>
                 </button>
-              )}
+              ) : showIosFsHint ? (
+                <div
+                  data-testid="pause-ios-fullscreen-hint"
+                  className="px-3 py-2 rounded-md bg-[#181B22] border border-white/[0.08] text-[11px] text-[#A1A7B3] text-center"
+                >
+                  Add to Home Screen for fullscreen
+                </div>
+              ) : null}
 
               <button
                 type="button"

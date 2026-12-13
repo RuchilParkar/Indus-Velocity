@@ -304,13 +304,14 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
     <div
       data-testid="story-cutscene-modal"
       style={{
+        height: 'var(--app-height, 100dvh)',
         background: backdropStyle,
         paddingTop: 'max(6px, env(safe-area-inset-top))',
         paddingRight: 'max(14px, env(safe-area-inset-right))',
         paddingBottom: 'max(6px, env(safe-area-inset-bottom))',
         paddingLeft: 'max(14px, env(safe-area-inset-left))',
       }}
-      className="fixed inset-0 z-50 flex flex-col justify-between backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col justify-between backdrop-blur-md overflow-hidden"
     >
       {/* Animated atmospheric sheen on Medium/High only */}
       {!isLow && variant !== 'post-credits' && (
@@ -361,7 +362,7 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
       </div>
 
       {/* Main Content Stage */}
-      <div className="relative z-10 max-w-5xl w-full mx-auto flex-1 flex flex-col justify-center min-h-0 py-1.5 sm:py-3 gap-2">
+      <div className="relative z-10 max-w-5xl w-full mx-auto flex-1 flex flex-col justify-center min-h-0 overflow-y-auto scroll-panel py-1.5 sm:py-3 gap-2">
         {/* Chapter 5 Explorable Scene Tabs */}
         {phase === 'explorable' && explorableSections && (
           <div className="flex items-center justify-center gap-2 flex-wrap shrink-0">
@@ -631,7 +632,7 @@ export const StoryCutsceneModal: React.FC<StoryCutsceneModalProps> = ({
                     e.stopPropagation();
                     handleAdvance();
                   }}
-                  className="touch-control ml-auto min-h-[46px] sm:min-h-[48px] px-5 sm:px-6 rounded-lg bg-[#C9A227] hover:bg-[#B8921F] text-[#111216] text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer active:scale-95"
+                  className="touch-control ml-auto min-h-[52px] sm:min-h-[48px] px-5 sm:px-6 rounded-lg bg-[#C9A227] hover:bg-[#B8921F] text-[#111216] text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer active:scale-95"
                 >
                   <span>
                     {!isFinishedTyping

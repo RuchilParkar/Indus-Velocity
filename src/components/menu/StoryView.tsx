@@ -29,6 +29,8 @@ interface StoryViewProps {
   storyProgress: StoryCampaignProgress;
   trialsProgress: TrialsProgress;
   storyRaceLength: StoryRaceLength;
+  isCompact?: boolean;
+  isPortrait?: boolean;
   isStoryNodeUnlocked: (nodeId: string) => boolean;
   isTrialUnlocked: (trialId: string) => boolean;
   onStartStoryNode: (chapter: StoryCampaignChapter) => void;
@@ -41,6 +43,8 @@ export const StoryView: React.FC<StoryViewProps> = ({
   storyProgress,
   trialsProgress,
   storyRaceLength,
+  isCompact = false,
+  isPortrait = false,
   isStoryNodeUnlocked,
   isTrialUnlocked,
   onStartStoryNode,
@@ -92,11 +96,21 @@ export const StoryView: React.FC<StoryViewProps> = ({
   return (
     <div
       data-testid="story-campaign-screen"
-      className="relative z-10 flex-1 overflow-y-auto custom-scroll px-3 sm:px-6 md:px-8 py-3 sm:py-5"
+      className={`relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden ${
+        isCompact ? 'px-2.5 py-2' : 'px-3 sm:px-6 md:px-8 py-3 sm:py-5 overflow-y-auto custom-scroll'
+      }`}
     >
-      <div className="max-w-7xl mx-auto space-y-3 sm:space-y-4">
+      <div
+        className={`max-w-7xl w-full mx-auto flex flex-col ${
+          isCompact ? 'flex-1 min-h-0 gap-2' : 'space-y-3 sm:space-y-4'
+        }`}
+      >
         {/* Top Sub-Navigation */}
-        <div className="flex flex-wrap items-center justify-between gap-2 paddock-panel px-3 py-2.5 sm:px-4">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 paddock-panel shrink-0 ${
+            isCompact ? 'px-2.5 py-1.5' : 'px-3 py-2.5 sm:px-4'
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-[#C9A227] shrink-0" strokeWidth={1.6} />
             <div className="min-w-0">
@@ -169,9 +183,23 @@ export const StoryView: React.FC<StoryViewProps> = ({
 
         {/* CAMPAIGN TAB */}
         {activeTab === 'campaign' && (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-5 items-start">
+          <div
+            className={
+              isCompact
+                ? `flex-1 min-h-0 flex ${isPortrait ? 'flex-col gap-2' : 'flex-row gap-2.5'}`
+                : 'grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-5 items-start'
+            }
+          >
             {/* Chapter Progression List */}
-            <div className="md:col-span-5 space-y-1.5">
+            <div
+              className={
+                isCompact
+                  ? isPortrait
+                    ? 'max-h-[32%] scroll-panel custom-scroll space-y-1.5 shrink-0 pr-0.5'
+                    : 'w-[42%] h-full min-h-0 scroll-panel custom-scroll space-y-1.5 shrink-0 pr-1'
+                  : 'md:col-span-5 space-y-1.5'
+              }
+            >
               {STORY_CAMPAIGN_CHAPTERS.map((node) => {
                 const unlocked = isStoryNodeUnlocked(node.id);
                 const done = storyProgress.completedNodeIds.includes(node.id);
@@ -246,8 +274,14 @@ export const StoryView: React.FC<StoryViewProps> = ({
             </div>
 
             {/* Active Story Node Detail */}
-            <div className="md:col-span-7 paddock-panel p-4 sm:p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
+            <div
+              className={`paddock-panel flex flex-col justify-between ${
+                isCompact
+                  ? 'flex-1 min-h-0 h-full p-3 gap-2'
+                  : 'md:col-span-7 p-4 sm:p-5 space-y-4'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3 shrink-0">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[11px] font-mono-tech uppercase tracking-wider text-[#C9A227]">
@@ -281,13 +315,14 @@ export const StoryView: React.FC<StoryViewProps> = ({
                 </div>
               </div>
 
+              <div className={isCompact ? 'flex-1 min-h-0 scroll-panel custom-scroll space-y-2.5 pr-0.5' : 'space-y-4'}>
               <p className="text-xs sm:text-sm text-[#D1D5DB] leading-relaxed">
                 {activeNode.briefing}
               </p>
 
               {activeNode.kind === 'race' && (
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center p-3 rounded-lg bg-[#12151D] border border-white/[0.08]">
-                  <div className="sm:col-span-4 flex justify-center">
+                  <div className={`sm:col-span-4 justify-center ${isCompact ? 'hidden sm:flex' : 'flex'}`}>
                     <TrackPreviewSvg track={nodeTrack} className="w-full max-w-[140px] h-20" />
                   </div>
                   <div className="sm:col-span-8 grid grid-cols-2 gap-2 text-xs">
@@ -328,9 +363,10 @@ export const StoryView: React.FC<StoryViewProps> = ({
                   </div>
                 </div>
               )}
+              </div>
 
               {/* Actions */}
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-2.5 pt-1 shrink-0">
                 <button
                   type="button"
                   data-testid="story-launch-btn"
@@ -339,7 +375,7 @@ export const StoryView: React.FC<StoryViewProps> = ({
                     soundEngine.playClick();
                     onStartStoryNode(activeNode);
                   }}
-                  className={`min-h-[46px] px-5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition-colors ${
+                  className={`${isCompact ? 'min-h-[56px] flex-1 justify-center' : 'min-h-[46px]'} px-5 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition-colors ${
                     nodeUnlocked
                       ? 'bg-[#C9A227] hover:bg-[#B8921F] text-[#111216]'
                       : 'bg-[#1D202A] text-[#6E7685] cursor-not-allowed'
@@ -357,7 +393,7 @@ export const StoryView: React.FC<StoryViewProps> = ({
                       soundEngine.playClick();
                       onReplayStoryNode(activeNode);
                     }}
-                    className="min-h-[46px] px-4 rounded-lg bg-[#151821] hover:bg-[#1E222E] border border-white/15 text-xs font-semibold text-[#D1D5DB] flex items-center gap-2 cursor-pointer"
+                    className={`${isCompact ? 'min-h-[56px]' : 'min-h-[46px]'} px-4 rounded-lg bg-[#151821] hover:bg-[#1E222E] border border-white/15 text-xs font-semibold text-[#D1D5DB] flex items-center gap-2 cursor-pointer`}
                   >
                     <Film className="w-4 h-4 text-[#C9A227]" />
                     <span>Replay Cutscene</span>
@@ -370,7 +406,7 @@ export const StoryView: React.FC<StoryViewProps> = ({
 
         {/* ACHIEVEMENTS & CAST PROFILES TAB */}
         {activeTab === 'achievements' && (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className={isCompact ? 'flex-1 min-h-0 scroll-panel custom-scroll pr-0.5 grid grid-cols-1 md:grid-cols-12 gap-3' : 'grid grid-cols-1 md:grid-cols-12 gap-4'}>
             <div className="md:col-span-7 space-y-2.5">
               {STORY_ACHIEVEMENTS.map((ach) => {
                 const unlocked = storyProgress.achievements.includes(ach.id as StoryAchievementId);
@@ -437,7 +473,10 @@ export const StoryView: React.FC<StoryViewProps> = ({
 
         {/* UNDERWORLD TRIALS TAB (Legacy 10-Chapter Hard Challenge Mode) */}
         {activeTab === 'trials' && (
-          <div data-testid="underworld-trials-panel" className="space-y-3">
+          <div
+            data-testid="underworld-trials-panel"
+            className={isCompact ? 'flex-1 min-h-0 scroll-panel custom-scroll space-y-3 pr-0.5' : 'space-y-3'}
+          >
             {!storyProgress.trialsUnlocked ? (
               <div className="paddock-panel p-6 sm:p-8 text-center max-w-2xl mx-auto space-y-3 border border-[#B3261E]/40">
                 <Lock className="w-8 h-8 text-[#B3261E] mx-auto" />

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CircuitTrack, GraphicsQuality, TimeOfDay, WeatherMode } from '../types/game';
+import { buildSpatialChunkedGroup, SpatialChunkHandle, SpatialMeshPiece } from './meshBatcher';
 import {
   getCatchFenceTexture,
   getGravelTextures,
@@ -21,7 +22,8 @@ export interface TrackEnvironmentController {
     excitement: number,
     lap: number,
     totalLaps: number,
-    speedKmh: number
+    speedKmh: number,
+    raceFinished?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -137,7 +139,43 @@ export function buildTrackEnvironment(params: {
   const dummy = new THREE.Object3D();
   const colorObj = new THREE.Color();
   const localTextures: THREE.Texture[] = [];
-  const animatedShaderUniforms: Array<{ uTime: { value: number }; uExcite: { value: number } }> = [];
+  const animatedShaderUniforms: Array<{
+    uTime: { value: number };
+    uExcite: { value: number };
+    uWavePhase: { value: number };
+    uPlayerPos: { value: THREE.Vector3 };
+  }> = [];
+  const staticChunkPieces: SpatialMeshPiece[] = [];
+  const _pieceMatrix = new THREE.Matrix4();
+  const _pieceQuat = new THREE.Quaternion();
+  const _pieceScale = new THREE.Vector3();
+  const _piecePos = new THREE.Vector3();
+  const _eulerTmp = new THREE.Euler();
+  const pushPiece = (
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+    sx = 1,
+    sy = 1,
+    sz = 1
+  ) => {
+    _piecePos.set(x, y, z);
+    _eulerTmp.set(rx, ry, rz);
+    _pieceQuat.setFromEuler(_eulerTmp);
+    _pieceScale.set(sx, sy, sz);
+    _pieceMatrix.compose(_piecePos, _pieceQuat, _pieceScale);
+    staticChunkPieces.push({
+      geometry,
+      material,
+      matrix: _pieceMatrix.clone(),
+      center: _piecePos.clone(),
+    });
+  };
   let materialCount = 0;
 
   // Track which outer segments sit on heavy corner exits -> Gravel Traps (grip 0.4, heavy drag)
@@ -288,22 +326,62 @@ export function buildTrackEnvironment(params: {
   });
   materialCount++;
 
-  // Grandstands, Animated Spectators, Far Crowd Billboards, Big Screens, Sponsor Boards & Marshal Posts
+  // Grandstands, Tiered Seating, Aisles, Support Columns, Glass Fronts, LED Boards, Pit Crew & Celebrations
   const standPositions: THREE.Vector3[] = [];
   const straightIdx = Math.max(4, Math.round((22 / totalLength) * sampleCount)) % sampleCount;
   const straightCenter = samples[straightIdx];
   const straightTan = tangents[straightIdx];
   const straightRight = binormals[straightIdx];
 
-  const tierMat = new THREE.MeshStandardMaterial({ color: 0x323a4a, roughness: 0.66 });
+  const tierMat = new THREE.MeshStandardMaterial({ color: 0x2d3544, roughness: 0.68 });
+  const stairMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.36, metalness: 0.6 });
+  const columnMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.4, metalness: 0.75 });
+  const glassFrontMat = new THREE.MeshStandardMaterial({
+    color: 0x60a5fa,
+    roughness: 0.12,
+    metalness: 0.7,
+    transparent: true,
+    opacity: 0.42,
+  });
   const standTrimMat = new THREE.MeshBasicMaterial({ color: 0xe10600 });
-  materialCount += 3;
+  const standWarmInteriorMat = new THREE.MeshBasicMaterial({
+    color: timeOfDay === 'Evening' ? 0xfde68a : 0x374151,
+  });
+  materialCount += 7;
+
+  // Animated LED Fascia & Ad Board Strip Texture
+  const ledCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  let ledCtx: CanvasRenderingContext2D | null = null;
+  let ledTex: THREE.Texture;
+  if (ledCanvas) {
+    ledCanvas.width = 512;
+    ledCanvas.height = 64;
+    ledCtx = ledCanvas.getContext('2d');
+    if (ledCtx) {
+      ledCtx.fillStyle = '#0f172a';
+      ledCtx.fillRect(0, 0, 512, 64);
+      ledCtx.fillStyle = '#c9a227';
+      ledCtx.font = 'bold 28px monospace';
+      ledCtx.fillText('SOLARIS GP  ·  EREBUS MOTORSPORT  ·  INDUS VELOCITY', 16, 42);
+    }
+    ledTex = new THREE.CanvasTexture(ledCanvas);
+    ledTex.wrapS = THREE.RepeatWrapping;
+    ledTex.colorSpace = THREE.SRGBColorSpace;
+  } else {
+    ledTex = getSponsorBannerTexture(0, quality, anisotropy);
+  }
+  localTextures.push(ledTex);
+  const ledMat = new THREE.MeshBasicMaterial({ map: ledTex });
+  materialCount++;
 
   const targetSpectators = isHigh ? 6000 : quality === 'Medium' ? 2500 : 800;
   const spectatorEntries: Array<{ pos: THREE.Vector3; yaw: number; colorHex: number; heightScale: number; phase: number }> = [];
   const flagEntries: Array<{ pos: THREE.Vector3; yaw: number; colorHex: number; phase: number }> = [];
-  const jerseyPalette = [0xff1e1e, 0xffffff, 0x3b82f6, 0xfacc15, 0x22c55e, 0xf97316, 0xe5e7eb, 0x14b8a6];
+  const flashPoints: THREE.Vector3[] = [];
+  const solarisColors = [0xf5f2ea, 0xc9a227, 0xfef3c7, 0xd4af37];
+  const erebusColors = [0x1b1b22, 0xb3261e, 0x3f3f46, 0xdc2626];
+  const neutralColors = [0xe5e7eb, 0x3b82f6, 0x14b8a6, 0xfacc15, 0x22c55e];
 
   const standQueue: Array<{
     anchor: THREE.Vector3;
@@ -312,25 +390,29 @@ export function buildTrackEnvironment(params: {
     length: number;
     tiers: number;
     hasRoof: boolean;
+    teamBlock: 'solaris' | 'erebus' | 'mixed';
   }> = [
     {
       anchor: straightCenter,
       tangent: straightTan,
       side: -1,
-      length: 76,
+      length: 78,
       tiers: 6,
       hasRoof: true,
+      teamBlock: 'solaris',
     },
   ];
 
   const bleacherStep = isLow
-    ? Math.max(20, Math.round((240 / totalLength) * sampleCount))
-    : Math.max(12, Math.round((115 / totalLength) * sampleCount));
+    ? Math.max(22, Math.round((250 / totalLength) * sampleCount))
+    : Math.max(12, Math.round((125 / totalLength) * sampleCount));
   for (let sIdx = bleacherStep; sIdx < sampleCount - Math.floor(bleacherStep * 0.6); sIdx += bleacherStep) {
     const p = samples[sIdx];
     const t = tangents[sIdx];
     const rVec = binormals[sIdx];
     const major = (sIdx / bleacherStep) % 2 === 0;
+    const tb: 'solaris' | 'erebus' | 'mixed' =
+      (sIdx / bleacherStep) % 3 === 0 ? 'erebus' : (sIdx / bleacherStep) % 3 === 1 ? 'solaris' : 'mixed';
     [-1, 1].forEach((side) => {
       const testPt = p.clone().addScaledVector(rVec, side * (halfWidth + 14));
       if (isClearOfTrack(testPt.x, testPt.z, halfWidth + 9)) {
@@ -338,25 +420,61 @@ export function buildTrackEnvironment(params: {
           anchor: p,
           tangent: t,
           side,
-          length: major ? 44 : 30,
+          length: major ? 46 : 32,
           tiers: major ? 5 : 4,
           hasRoof: major,
+          teamBlock: tb,
         });
       }
     });
   }
 
-  // Distribute targetSpectators evenly across queued stands so High ~6000, Med ~2500, Low ~800
   const perStandCap = Math.max(14, Math.ceil(targetSpectators / Math.max(1, standQueue.length)));
-  const fenceGeo = new THREE.PlaneGeometry(54, 2.35);
-  const crowdLodMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    side: THREE.DoubleSide,
-  });
+  const crowdLodMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
   materialCount++;
 
-  // Reusable tier geometry scaled cleanly per stand
-  const unitTierGeo = new THREE.BoxGeometry(1, 1, 1);
+  const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const unitColGeo = new THREE.CylinderGeometry(0.16, 0.2, 1, 6);
+  const fenceGeo = new THREE.PlaneGeometry(54, 2.35);
+
+  const standDummy = new THREE.Object3D();
+  const childLocalMat = new THREE.Matrix4();
+  const standWorldMat = new THREE.Matrix4();
+
+  const pushStandPart = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    standPos: THREE.Vector3,
+    yaw: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    sx: number,
+    sy: number,
+    sz: number
+  ) => {
+    standDummy.position.copy(standPos);
+    standDummy.rotation.set(0, yaw, 0);
+    standDummy.scale.set(1, 1, 1);
+    standDummy.updateMatrix();
+    standWorldMat.copy(standDummy.matrix);
+
+    standDummy.position.set(lx, ly, lz);
+    standDummy.rotation.set(rx, ry, rz);
+    standDummy.scale.set(sx, sy, sz);
+    standDummy.updateMatrix();
+    childLocalMat.multiplyMatrices(standWorldMat, standDummy.matrix);
+
+    staticChunkPieces.push({
+      geometry: geo,
+      material: mat,
+      matrix: childLocalMat.clone(),
+      center: standPos.clone(),
+    });
+  };
 
   standQueue.forEach((cfg, standIdx) => {
     const rVec = new THREE.Vector3().crossVectors(cfg.tangent, up).normalize();
@@ -364,44 +482,56 @@ export function buildTrackEnvironment(params: {
     const yaw = Math.atan2(cfg.tangent.x, cfg.tangent.z);
     standPositions.push(standPos);
 
-    const stand = new THREE.Group();
-    stand.position.copy(standPos);
-    stand.rotation.y = yaw;
-
     const stepDir = -cfg.side;
     for (let t = 0; t < cfg.tiers; t++) {
       const h = 0.95 + t * 1.02;
-      const tier = new THREE.Mesh(unitTierGeo, tierMat);
-      tier.scale.set(2.1, h, cfg.length);
-      tier.position.set(stepDir * (t * 1.95), h / 2, 0);
-      stand.add(tier);
+      pushStandPart(unitBoxGeo, tierMat, standPos, yaw, stepDir * (t * 1.95), h / 2, 0, 0, 0, 0, 2.1, h, cfg.length);
+      if (!isLow && t > 0) {
+        // Seating bench lip per row
+        pushStandPart(unitBoxGeo, stairMat, standPos, yaw, stepDir * (t * 1.95) - stepDir * 0.7, h + 0.14, 0, 0, 0, 0, 0.45, 0.24, cfg.length - 1);
+      }
     }
+
+    // Stairways at stand ends
+    [-0.42, 0.42].forEach((zFrac) => {
+      pushStandPart(
+        unitBoxGeo,
+        stairMat,
+        standPos,
+        yaw,
+        stepDir * (cfg.tiers * 0.85),
+        cfg.tiers * 0.52,
+        zFrac * cfg.length,
+        0,
+        0,
+        stepDir * 0.44,
+        cfg.tiers * 2.1,
+        0.22,
+        1.5
+      );
+    });
+
+    // Track-facing glass balustrade + LED fascia
+    pushStandPart(unitBoxGeo, glassFrontMat, standPos, yaw, -stepDir * 1.12, 1.35, 0, 0, 0, 0, 0.12, 0.85, cfg.length);
+    pushStandPart(unitBoxGeo, ledMat, standPos, yaw, -stepDir * 1.15, 0.52, 0, 0, 0, 0, 0.14, 0.56, cfg.length);
 
     if (cfg.hasRoof) {
-      const roof = new THREE.Mesh(unitTierGeo, canopyMat);
-      roof.scale.set(11.4, 0.38, cfg.length + 2);
-      roof.position.set(stepDir * (cfg.tiers * 0.95), 1.4 + cfg.tiers * 1.05 + 1.8, 0);
-      roof.rotation.z = stepDir * -0.14;
-      stand.add(roof);
-
-      const trim = new THREE.Mesh(unitTierGeo, standTrimMat);
-      trim.scale.set(0.24, 0.34, cfg.length + 2);
-      trim.position.set(-stepDir * 1.8, 1.4 + cfg.tiers * 1.05 + 1.0, 0);
-      stand.add(trim);
+      const roofH = 1.4 + cfg.tiers * 1.05 + 1.8;
+      pushStandPart(unitBoxGeo, canopyMat, standPos, yaw, stepDir * (cfg.tiers * 0.95), roofH, 0, 0, 0, stepDir * -0.14, 11.4, 0.38, cfg.length + 2);
+      pushStandPart(unitBoxGeo, standTrimMat, standPos, yaw, -stepDir * 1.8, roofH - 0.8, 0, 0, 0, 0, 0.24, 0.34, cfg.length + 2);
+      // Warm interior light bar under roof
+      pushStandPart(unitBoxGeo, standWarmInteriorMat, standPos, yaw, stepDir * 1.2, roofH - 0.42, 0, 0, 0, 0, 0.45, 0.14, cfg.length - 4);
+      // Support columns
+      [-0.44, 0, 0.44].forEach((zf) => {
+        pushStandPart(unitColGeo, columnMat, standPos, yaw, stepDir * (cfg.tiers * 1.7), roofH / 2, zf * cfg.length, 0, 0, 0, 1, roofH, 1);
+      });
     }
 
-    // Add catch-fence panel in front of main straight & major stands
     if (standIdx === 0 || (!isLow && standIdx % 3 === 0)) {
-      const fMesh = new THREE.Mesh(fenceGeo, fenceMat);
-      fMesh.scale.set(cfg.length / 54, 1, 1);
-      fMesh.position.set(-stepDir * 5.2, 2.25, 0);
-      fMesh.rotation.y = Math.PI / 2;
-      stand.add(fMesh);
+      pushStandPart(fenceGeo, fenceMat, standPos, yaw, -stepDir * 5.2, 2.25, 0, 0, Math.PI / 2, 0, cfg.length / 54, 1, 1);
     }
 
-    group.add(stand);
-
-    // Fill spectators on this stand up to budget
+    // Team-colored Spectator Blocks + Camera Flash spots
     if (spectatorEntries.length < targetSpectators) {
       const cols = Math.max(8, Math.round(Math.sqrt((perStandCap / cfg.tiers) * 2.2) * cfg.tiers * 0.35));
       const zCols = Math.max(6, Math.ceil(perStandCap / cfg.tiers));
@@ -409,12 +539,27 @@ export function buildTrackEnvironment(params: {
         const h = 0.95 + t * 1.02;
         for (let c = 0; c < Math.max(cols, zCols) && spectatorEntries.length < targetSpectators; c++) {
           const frac = (c + 0.5) / Math.max(cols, zCols);
-          const localZ = (frac - 0.5) * (cfg.length - 1.8) + (Math.sin(c * 9.1 + t) * 0.25);
-          const localX = stepDir * (t * 1.95) + Math.cos(c * 4.3 + t) * 0.25;
+          const localZ = (frac - 0.5) * (cfg.length - 1.8) + Math.sin(c * 9.1 + t) * 0.22;
+          const localX = stepDir * (t * 1.95) + Math.cos(c * 4.3 + t) * 0.22;
           const worldPt = new THREE.Vector3(localX, h + 0.02, localZ)
             .applyAxisAngle(up, yaw)
             .add(standPos);
-          const colorHex = jerseyPalette[(c * 13 + t * 7 + standIdx) % jerseyPalette.length];
+
+          const pal =
+            cfg.teamBlock === 'solaris'
+              ? c % 5 === 0
+                ? neutralColors
+                : solarisColors
+              : cfg.teamBlock === 'erebus'
+                ? c % 5 === 0
+                  ? neutralColors
+                  : erebusColors
+                : frac < 0.35
+                  ? solarisColors
+                  : frac > 0.65
+                    ? erebusColors
+                    : neutralColors;
+          const colorHex = pal[(c * 13 + t * 7 + standIdx) % pal.length];
           const heightScale = 0.88 + ((c * 17 + t * 5) % 9) * 0.032;
           const phase = (c * 0.73 + t * 1.19 + standIdx * 0.5) % (Math.PI * 2);
           spectatorEntries.push({
@@ -424,15 +569,18 @@ export function buildTrackEnvironment(params: {
             heightScale,
             phase,
           });
-          if (spectatorEntries.length % 28 === 0) {
+          if (spectatorEntries.length % 26 === 0) {
             flagEntries.push({ pos: worldPt, yaw, colorHex, phase });
+          }
+          if (!isLow && (standIdx < 4 || t === cfg.tiers - 1) && c % 14 === 0 && flashPoints.length < 28) {
+            flashPoints.push(worldPt.clone().add(new THREE.Vector3(0, 1.35, 0)));
           }
         }
       }
     }
   });
 
-  // Render Animated Spectators via 1 single merged InstancedMesh (Low = static 800, Med ~2500, High ~6000)
+  // Render Animated Spectators via 1 InstancedMesh (Mexican Wave + Proximity + Final Lap stand in vertex shader!)
   let spectatorInst: THREE.InstancedMesh | null = null;
   if (spectatorEntries.length > 0) {
     const specGeo = createMergedSpectatorGeometry();
@@ -446,26 +594,40 @@ export function buildTrackEnvironment(params: {
       metalness: 0.04,
     });
     if (!isLow) {
-      const uniforms = { uTime: { value: 0 }, uExcite: { value: 0.25 } };
+      const uniforms = {
+        uTime: { value: 0 },
+        uExcite: { value: 0.25 },
+        uWavePhase: { value: -1 },
+        uPlayerPos: { value: new THREE.Vector3() },
+      };
       animatedShaderUniforms.push(uniforms);
       specMat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = uniforms.uTime;
         shader.uniforms.uExcite = uniforms.uExcite;
+        shader.uniforms.uWavePhase = uniforms.uWavePhase;
+        shader.uniforms.uPlayerPos = uniforms.uPlayerPos;
         shader.vertexShader = shader.vertexShader
           .replace(
             '#include <common>',
             `#include <common>
             attribute vec2 aSeed;
             uniform float uTime;
-            uniform float uExcite;`
+            uniform float uExcite;
+            uniform float uWavePhase;
+            uniform vec3 uPlayerPos;`
           )
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
-            float animAmp = (0.04 + 0.14 * uExcite) * clamp(position.y, 0.0, 1.2);
-            float hop = max(0.0, sin(uTime * (4.2 + aSeed.x * 2.1) + aSeed.y)) * animAmp;
+            vec3 instWorld = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            float pDist = distance(instWorld, uPlayerPos);
+            float nearBoost = smoothstep(55.0, 8.0, pDist);
+            float exciteNow = clamp(uExcite + nearBoost * 0.48, 0.1, 1.25);
+            float mexWave = uWavePhase >= 0.0 ? max(0.0, sin((aSeed.y * 1.4 - uWavePhase) * 2.4)) * 0.34 : 0.0;
+            float animAmp = (0.04 + 0.16 * exciteNow) * clamp(position.y, 0.0, 1.2);
+            float hop = max(0.0, sin(uTime * (4.4 + aSeed.x * 2.4 + nearBoost * 3.0) + aSeed.y)) * animAmp + mexWave * clamp(position.y, 0.0, 1.0);
             transformed.y = transformed.y * (0.88 + aSeed.x * 0.24) + hop;
-            transformed.x += sin(uTime * 3.1 + aSeed.y) * 0.04 * uExcite * clamp(position.y, 0.0, 1.0);`
+            transformed.x += sin(uTime * 3.4 + aSeed.y) * 0.05 * exciteNow * clamp(position.y, 0.0, 1.0);`
           );
       };
     }
@@ -525,13 +687,18 @@ export function buildTrackEnvironment(params: {
     group.add(ruchSpectatorGroup);
   }
 
-  // Crowd Waving Flags & Marshal Posts (animated in vertex shader on Medium & High)
+  // Crowd Waving Flags (Solaris & Erebus team banners + national colors)
   if (flagEntries.length > 0) {
-    const flagGeo = new THREE.PlaneGeometry(1.1, 0.72, 4, 1);
-    flagGeo.translate(0.55, 0, 0);
+    const flagGeo = new THREE.PlaneGeometry(1.15, 0.76, 4, 1);
+    flagGeo.translate(0.57, 0, 0);
     const flagMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     if (!isLow) {
-      const fUniforms = { uTime: { value: 0 }, uExcite: { value: 0.3 } };
+      const fUniforms = {
+        uTime: { value: 0 },
+        uExcite: { value: 0.3 },
+        uWavePhase: { value: -1 },
+        uPlayerPos: { value: new THREE.Vector3() },
+      };
       animatedShaderUniforms.push(fUniforms);
       flagMat.onBeforeCompile = (shader) => {
         shader.uniforms.uTime = fUniforms.uTime;
@@ -541,7 +708,7 @@ export function buildTrackEnvironment(params: {
           .replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
-            transformed.z += sin(uTime * (5.5 + uExcite * 3.5) + transformed.x * 4.5) * 0.14 * transformed.x;`
+            transformed.z += sin(uTime * (5.5 + uExcite * 3.5) + transformed.x * 4.5) * 0.15 * transformed.x;`
           );
       };
     }
@@ -562,23 +729,43 @@ export function buildTrackEnvironment(params: {
 
   // Far Crowd Billboard Strip LOD along outermost rim behind main stand
   const stripTex = getSponsorBannerTexture(0, quality, anisotropy);
-  const farStrip = new THREE.Mesh(
-    new THREE.PlaneGeometry(92, 4.2),
-    crowdLodMat
-  );
+  const farStrip = new THREE.Mesh(new THREE.PlaneGeometry(92, 4.2), crowdLodMat);
   farStrip.material.map = stripTex;
   farStrip.material.needsUpdate = true;
-  farStrip.position
-    .copy(straightCenter)
-    .addScaledVector(straightRight, -(halfWidth + 24));
+  farStrip.position.copy(straightCenter).addScaledVector(straightRight, -(halfWidth + 24));
   farStrip.position.y += 4.6;
   farStrip.rotation.y = Math.atan2(straightTan.x, straightTan.z) + Math.PI / 2;
   group.add(farStrip);
 
-  // Trackside Original Sponsor Ad Boards + Marshal Posts + Looping Animated Big Screens
+  // Pit-Wall Team Crew (Solaris white/gold & Erebus black/red standing on pit wall)
+  {
+    const pwCrewCount = isLow ? 8 : 16;
+    const pwGeo = new THREE.BoxGeometry(0.42, 1.05, 0.28);
+    const pwMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    materialCount++;
+    const pwInst = new THREE.InstancedMesh(pwGeo, pwMat, pwCrewCount);
+    for (let i = 0; i < pwCrewCount; i++) {
+      const zOff = (i - pwCrewCount / 2) * 3.4;
+      const crewPos = straightCenter
+        .clone()
+        .addScaledVector(straightRight, halfWidth + 6.2)
+        .addScaledVector(straightTan, zOff);
+      dummy.position.set(crewPos.x, crewPos.y + 0.55, crewPos.z);
+      dummy.rotation.set(0, Math.atan2(straightTan.x, straightTan.z) - Math.PI / 2, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      pwInst.setMatrixAt(i, dummy.matrix);
+      pwInst.setColorAt(i, colorObj.setHex(i < pwCrewCount / 2 ? 0xc9a227 : 0xb3261e));
+    }
+    pwInst.instanceMatrix.needsUpdate = true;
+    if (pwInst.instanceColor) pwInst.instanceColor.needsUpdate = true;
+    group.add(pwInst);
+  }
+
+  // Trackside Original Sponsor Ad Boards + LED Ad Strips (batched into spatial chunks!)
   const boardGeo = new THREE.BoxGeometry(0.16, 1.45, 7.5);
   const boardStride = isLow ? 38 : 22;
-  const sponsorMats = [0, 1, 2, 3].map((v) => {
+  const sponsorMats = (isLow ? [0] : [0, 1, 2, 3]).map((v) => {
     materialCount++;
     return new THREE.MeshBasicMaterial({ map: getSponsorBannerTexture(v, quality, anisotropy) });
   });
@@ -588,59 +775,116 @@ export function buildTrackEnvironment(params: {
     const t = tangents[i];
     const rVec = binormals[i];
     const side = bIdx % 2 === 0 ? 1 : -1;
-    const board = new THREE.Mesh(boardGeo, sponsorMats[bIdx % sponsorMats.length]);
-    board.position.copy(p).addScaledVector(rVec, side * (halfWidth + 4.95));
-    board.position.y += 1.45;
-    board.rotation.y = Math.atan2(t.x, t.z);
-    group.add(board);
+    const bp = p.clone().addScaledVector(rVec, side * (halfWidth + 4.95));
+    pushPiece(boardGeo, bIdx % 3 === 0 ? ledMat : sponsorMats[bIdx % sponsorMats.length], bp.x, bp.y + 1.45, bp.z, 0, Math.atan2(t.x, t.z), 0);
   }
 
-  // Marshal Posts (6 corners around circuit)
+  // Marshal Posts (6 corners around circuit with animated marshal flags!)
   const marshalCount = 6;
   const postHutGeo = new THREE.BoxGeometry(1.6, 2.2, 1.6);
   const postHutMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.6 });
   materialCount++;
   const postHuts = new THREE.InstancedMesh(postHutGeo, postHutMat, marshalCount);
+  const marshalFlags = !isLow
+    ? new THREE.InstancedMesh(new THREE.PlaneGeometry(0.9, 0.6), new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide }), marshalCount)
+    : null;
   for (let m = 0; m < marshalCount; m++) {
     const idx = Math.floor(((m + 0.5) / marshalCount) * sampleCount) % sampleCount;
     const p = samples[idx];
     const r = binormals[idx];
     const t = tangents[idx];
     const side = m % 2 === 0 ? 1 : -1;
-    dummy.position.copy(p).addScaledVector(r, side * (halfWidth + 5.6));
-    dummy.position.y += 1.1;
+    const mp = p.clone().addScaledVector(r, side * (halfWidth + 5.6));
+    dummy.position.set(mp.x, mp.y + 1.1, mp.z);
     dummy.rotation.set(0, Math.atan2(t.x, t.z), 0);
     dummy.scale.setScalar(1);
     dummy.updateMatrix();
     postHuts.setMatrixAt(m, dummy.matrix);
+    if (marshalFlags) {
+      dummy.position.set(mp.x, mp.y + 2.55, mp.z);
+      dummy.updateMatrix();
+      marshalFlags.setMatrixAt(m, dummy.matrix);
+    }
   }
   postHuts.instanceMatrix.needsUpdate = true;
   group.add(postHuts);
+  if (marshalFlags) {
+    marshalFlags.instanceMatrix.needsUpdate = true;
+    group.add(marshalFlags);
+  }
 
   // Looping Animated Big Screens (2 Jumbotrons)
   const screenObj = createBigScreenCanvas();
   localTextures.push(screenObj.tex);
   const screenMat = new THREE.MeshBasicMaterial({ map: screenObj.tex });
   materialCount++;
-  const screenIndices = [
-    Math.floor(sampleCount * 0.06),
-    Math.floor(sampleCount * 0.54),
-  ];
+  const screenFrameGeo = new THREE.BoxGeometry(0.45, 5.4, 9.6);
+  const screenFaceGeo = new THREE.PlaneGeometry(9.0, 4.6);
+  const screenIndices = [Math.floor(sampleCount * 0.06), Math.floor(sampleCount * 0.54)];
   screenIndices.forEach((sIdx, idx) => {
     const p = samples[sIdx];
     const t = tangents[sIdx];
     const rVec = binormals[sIdx];
     const side = idx === 0 ? -1 : 1;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.4, 9.6), canopyMat);
-    frame.position.copy(p).addScaledVector(rVec, side * (halfWidth + 9.2));
-    frame.position.y += 6.2;
-    frame.rotation.y = Math.atan2(t.x, t.z);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 4.6), screenMat);
-    face.position.x = side > 0 ? -0.24 : 0.24;
-    face.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-    frame.add(face);
-    group.add(frame);
+    const yaw = Math.atan2(t.x, t.z);
+    const sp = p.clone().addScaledVector(rVec, side * (halfWidth + 9.2));
+    pushPiece(screenFrameGeo, canopyMat, sp.x, sp.y + 6.2, sp.z, 0, yaw, 0);
+    const faceOffset = side > 0 ? -0.24 : 0.24;
+    const fx = sp.x + Math.cos(yaw) * faceOffset;
+    const fz = sp.z - Math.sin(yaw) * faceOffset;
+    pushPiece(screenFaceGeo, screenMat, fx, sp.y + 6.2, fz, 0, yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2), 0);
   });
+
+  // Pooled Night/Dusk Camera Flashes + Start Smoke Flares + Podium Confetti/Fireworks (Med/High only!)
+  let flashInst: THREE.InstancedMesh | null = null;
+  if (!isLow && flashPoints.length > 0 && timeOfDay === 'Evening') {
+    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    materialCount++;
+    flashInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), flashMat, flashPoints.length);
+    group.add(flashInst);
+  }
+
+  let flareInst: THREE.InstancedMesh | null = null;
+  const flarePositions: THREE.Vector3[] = [];
+  if (!isLow && standQueue.length > 0) {
+    const gc = standQueue[0];
+    const rVec = new THREE.Vector3().crossVectors(gc.tangent, up).normalize();
+    const standPos = gc.anchor.clone().addScaledVector(rVec, gc.side * (halfWidth + 14.5));
+    for (let f = 0; f < 6; f++) {
+      flarePositions.push(standPos.clone().addScaledVector(gc.tangent, (f - 2.5) * 11));
+    }
+    flareInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.55, 1.4, 5.5, 6),
+      new THREE.MeshBasicMaterial({ color: 0xc9a227, transparent: true, opacity: 0.42, depthWrite: false }),
+      flarePositions.length
+    );
+    materialCount++;
+    group.add(flareInst);
+  }
+
+  const confettiCount = !isLow ? (isHigh ? 90 : 48) : 0;
+  let confettiInst: THREE.InstancedMesh | null = null;
+  const confettiState: Array<{ x: number; y: number; z: number; vx: number; vy: number; vz: number }> = [];
+  if (confettiCount > 0) {
+    const cMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    materialCount++;
+    confettiInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.32, 0.22), cMat, confettiCount);
+    const cfColors = [0xc9a227, 0xf5f2ea, 0xe10600, 0x38bdf8, 0xfacc15];
+    for (let c = 0; c < confettiCount; c++) {
+      confettiState.push({
+        x: straightCenter.x + ((c * 37) % 18) - 9,
+        y: straightCenter.y + 6 + (c % 10) * 1.1,
+        z: straightCenter.z + ((c * 53) % 18) - 9,
+        vx: (((c * 19) % 11) - 5) * 0.85,
+        vy: 3.5 + (c % 6) * 0.9,
+        vz: (((c * 29) % 11) - 5) * 0.85,
+      });
+      confettiInst.setColorAt(c, colorObj.setHex(cfColors[c % cfColors.length]));
+    }
+    if (confettiInst.instanceColor) confettiInst.instanceColor.needsUpdate = true;
+    confettiInst.visible = false;
+    group.add(confettiInst);
+  }
 
   // Biome-Specific Scenery + Vegetation InstancedMesh & Far Billboard LOD + Night Cones
   const biomeMult = isLow ? 0.45 : isHigh ? 1.15 : 0.85;
@@ -852,26 +1096,21 @@ export function buildTrackEnvironment(params: {
     blocks.instanceMatrix.needsUpdate = true;
     group.add(blocks);
 
-    // Monaco Tunnel Section (series of glowing overhead concrete arches around 68% lap)
+    // Monaco Tunnel Section (merged into static chunks!)
     const tunStart = Math.floor(sampleCount * 0.65);
     const tunLen = Math.max(8, Math.round((85 / totalLength) * sampleCount));
     const archMat = new THREE.MeshStandardMaterial({ color: 0x1e2430, roughness: 0.7 });
     const stripLightMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7 });
+    const archGeo = new THREE.BoxGeometry(track.trackWidth + 9.2, 0.75, 5.4);
+    const lampGeo = new THREE.BoxGeometry(2.6, 0.14, 3.8);
     materialCount += 2;
     for (let k = 0; k < tunLen; k += 2) {
       const idx = (tunStart + k) % sampleCount;
       const p = samples[idx];
       const t = tangents[idx];
-      const arch = new THREE.Mesh(
-        new THREE.BoxGeometry(track.trackWidth + 9.2, 0.75, 5.4),
-        archMat
-      );
-      arch.position.set(p.x, p.y + 6.4, p.z);
-      arch.rotation.y = Math.atan2(t.x, t.z);
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 3.8), stripLightMat);
-      lamp.position.y = -0.4;
-      arch.add(lamp);
-      group.add(arch);
+      const yaw = Math.atan2(t.x, t.z);
+      pushPiece(archGeo, archMat, p.x, p.y + 6.4, p.z, 0, yaw, 0);
+      pushPiece(lampGeo, stripLightMat, p.x, p.y + 6.0, p.z, 0, yaw, 0);
     }
     addTreesAndBillboards(55, maxRadius + 115, 0x2a4e2b);
   } else if (track.biome === 'desert') {
@@ -955,6 +1194,16 @@ export function buildTrackEnvironment(params: {
     addTreesAndBillboards(105, maxRadius + 85, 0x2e5e2b);
   }
 
+  // Build spatially chunked static geometry groups (low draw calls + fast distance culling)
+  const chunkHandles: SpatialChunkHandle[] = buildSpatialChunkedGroup(
+    group,
+    staticChunkPieces,
+    trackCenterX,
+    trackCenterZ,
+    isLow ? 3 : 5,
+    isLow ? 250 : 440
+  );
+
   // Atmosphere: Sky Blimp (High only) & Flocking Sky Birds (Medium & High)
   let blimpGroup: THREE.Group | null = null;
   if (isHigh) {
@@ -982,25 +1231,118 @@ export function buildTrackEnvironment(params: {
   }
 
   let lastScreenDrawSec = -10;
+  let lastLedDrawSec = -10;
+  const _centerTmp = new THREE.Vector3();
   const updateEnvironment = (
     elapsedSec: number,
     playerPos: THREE.Vector3,
     excitement: number,
     lap: number,
     totalLaps: number,
-    speedKmh: number
+    speedKmh: number,
+    raceFinished = false
   ) => {
+    const distFromMainStand = playerPos.distanceTo(straightCenter);
+    const waveActive = distFromMainStand < 65 ? (elapsedSec * 1.8) % 6.28 : -1;
+
     for (let i = 0; i < animatedShaderUniforms.length; i++) {
       animatedShaderUniforms[i].uTime.value = elapsedSec;
       animatedShaderUniforms[i].uExcite.value = excitement;
+      animatedShaderUniforms[i].uWavePhase.value = waveActive;
+      animatedShaderUniforms[i].uPlayerPos.value.copy(playerPos);
+    }
+
+    // Chunk distance culling around player camera/car
+    for (let c = 0; c < chunkHandles.length; c++) {
+      const ch = chunkHandles[c];
+      const dx = ch.center.x - playerPos.x;
+      const dz = ch.center.z - playerPos.z;
+      ch.group.visible = dx * dx + dz * dz <= ch.cullRadiusSq;
     }
 
     if (ruchSpectatorGroup && !isLow) {
-      const isFinal = lap >= totalLaps;
+      const isFinal = lap >= totalLaps || raceFinished;
       const bounce = isFinal
         ? 0.22 + Math.abs(Math.sin(elapsedSec * 5.2)) * 0.14
         : Math.max(0, Math.sin(elapsedSec * 3.0)) * 0.05 * excitement;
       ruchSpectatorGroup.position.y = ruchBaseY + bounce;
+    }
+
+    if (flareInst) {
+      if (elapsedSec < 9.5) {
+        flareInst.visible = true;
+        const fade = Math.max(0, 1 - elapsedSec / 9.5);
+        (flareInst.material as THREE.MeshBasicMaterial).opacity = 0.42 * fade;
+        for (let f = 0; f < flarePositions.length; f++) {
+          const fp = flarePositions[f];
+          const sc = 0.8 + Math.sin(elapsedSec * 4 + f) * 0.18 + (elapsedSec / 9.5) * 0.9;
+          dummy.position.set(fp.x, fp.y + 3.2 + elapsedSec * 0.35, fp.z);
+          dummy.rotation.set(0, elapsedSec + f, 0);
+          dummy.scale.set(sc, sc, sc);
+          dummy.updateMatrix();
+          flareInst.setMatrixAt(f, dummy.matrix);
+        }
+        flareInst.instanceMatrix.needsUpdate = true;
+      } else {
+        flareInst.visible = false;
+      }
+    }
+
+    if (flashInst && flashPoints.length > 0) {
+      for (let f = 0; f < flashPoints.length; f++) {
+        const fp = flashPoints[f];
+        const pulse = Math.sin(elapsedSec * (9.5 + (f % 5) * 2.1) + f * 3.7);
+        const lit = pulse > 0.92;
+        dummy.position.copy(fp);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(lit ? 1.0 : 0.001);
+        dummy.updateMatrix();
+        flashInst.setMatrixAt(f, dummy.matrix);
+      }
+      flashInst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (confettiInst) {
+      confettiInst.visible = raceFinished;
+      if (raceFinished) {
+        for (let c = 0; c < confettiCount; c++) {
+          const cs = confettiState[c];
+          const t = (elapsedSec * 1.4 + c * 0.13) % 4.0;
+          dummy.position.set(
+            cs.x + cs.vx * t,
+            cs.y + Math.sin(t * Math.PI) * cs.vy * 1.8 - t * 1.2,
+            cs.z + cs.vz * t
+          );
+          dummy.rotation.set(elapsedSec * 4 + c, elapsedSec * 3, c);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          confettiInst.setMatrixAt(c, dummy.matrix);
+        }
+        confettiInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    if (marshalFlags && !isLow) {
+      const mPhase = elapsedSec * (4.5 + excitement * 3.0);
+      for (let m = 0; m < marshalCount; m++) {
+        const idx = Math.floor(((m + 0.5) / marshalCount) * sampleCount) % sampleCount;
+        const p = samples[idx];
+        const r = binormals[idx];
+        const t = tangents[idx];
+        const side = m % 2 === 0 ? 1 : -1;
+        _centerTmp.copy(p).addScaledVector(r, side * (halfWidth + 5.6));
+        dummy.position.set(_centerTmp.x, _centerTmp.y + 2.55, _centerTmp.z);
+        dummy.rotation.set(0, Math.atan2(t.x, t.z), Math.sin(mPhase + m) * 0.35);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        marshalFlags.setMatrixAt(m, dummy.matrix);
+      }
+      marshalFlags.instanceMatrix.needsUpdate = true;
+    }
+
+    if (!isLow && ledCtx && elapsedSec - lastLedDrawSec > 0.18) {
+      lastLedDrawSec = elapsedSec;
+      ledTex.offset.x = (elapsedSec * 0.09) % 1;
     }
 
     if (blimpGroup) {
@@ -1031,11 +1373,10 @@ export function buildTrackEnvironment(params: {
       birdsInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Distance-based LOD toggle for far billboard vs 3D crowd & Big Screen animated telemetry canvas (Med/High)
     if (spectatorInst) {
       farStrip.visible = playerPos.distanceTo(farStrip.position) > 95;
     }
-    if (!isLow && screenObj.ctx && elapsedSec - lastScreenDrawSec > 0.45) {
+    if (!isLow && screenObj.ctx && elapsedSec - lastScreenDrawSec > 0.35) {
       lastScreenDrawSec = elapsedSec;
       const ctx = screenObj.ctx;
       ctx.fillStyle = '#090d16';
@@ -1043,14 +1384,25 @@ export function buildTrackEnvironment(params: {
       ctx.fillStyle = '#e10600';
       ctx.fillRect(0, 0, 256, 22);
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 13px monospace';
-      ctx.fillText('INDUS VELOCITY LIVE', 12, 15);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 28px monospace';
-      ctx.fillText(`LAP ${lap}/${totalLaps}`, 14, 62);
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText('LIVE TIMING · GRANDSTAND CAM', 10, 15);
+      ctx.fillStyle = '#c9a227';
+      ctx.font = 'bold 26px monospace';
+      ctx.fillText(`LAP ${lap}/${totalLaps}`, 14, 58);
       ctx.fillStyle = '#f8fafc';
-      ctx.font = 'bold 22px monospace';
-      ctx.fillText(`${Math.round(speedKmh)} KM/H`, 14, 102);
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(`${Math.round(speedKmh)} KM/H`, 14, 92);
+      // Animated racing replay ribbon on right half of big screen
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(202, 76, 36, 22, 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+      const dotAng = (elapsedSec * 0.9) % (Math.PI * 2);
+      ctx.fillStyle = '#c9a227';
+      ctx.beginPath();
+      ctx.arc(202 + Math.cos(dotAng) * 36, 76 + Math.sin(dotAng) * 22, 4.5, 0, Math.PI * 2);
+      ctx.fill();
       screenObj.tex.needsUpdate = true;
     }
   };

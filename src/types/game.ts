@@ -14,7 +14,8 @@ export type EngineSoundProfile =
   | 'v10-screamer'
   | 'electric-formula'
   | 'twin-exhaust-gt'
-  | 'hyper-v12';
+  | 'hyper-v12'
+  | 'aurora-turbine';
 
 export type GraphicsQuality = 'Low' | 'Medium' | 'High';
 
@@ -87,6 +88,7 @@ export interface CarDesign {
   hasNoseCanards?: boolean;
   isHyperPrototype?: boolean;
   isHadesPrototype?: boolean;
+  isAuroraSignature?: boolean;
 }
 
 export interface FormulaCar {
@@ -170,6 +172,8 @@ export interface GameSettings {
   absEnabled: boolean;
   brakeBias: number; // 48..66 (% front)
   cosmeticDamageEnabled: boolean;
+  smoothPerformance: boolean;
+  steeringSensitivity: number; // 50..150 (%)
 }
 
 export interface RaceConfig {

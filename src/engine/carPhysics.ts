@@ -32,6 +32,8 @@ export interface CarDynamicState {
   slipAngleDeg: number;
   kerbIntensity: number;
   smokeStrength: number;
+  rearSmokeStrength: number;
+  frontSmokeStrength: number;
   bottomingSparkStrength: number;
   brakeGlow: number;
   absActive: boolean;
@@ -63,6 +65,7 @@ export interface CarAssistTuning {
   transmissionMode: TransmissionMode;
   absEnabled: boolean;
   brakeBiasPct: number; // 48..66 (% front)
+  steeringSensitivity?: number; // 50..150 (%)
 }
 
 export const SURFACE_PROPERTIES: Record<
@@ -80,9 +83,9 @@ const ASSIST_PRESET_TUNING: Record<
   HandlingPreset,
   { tc: number; stability: number; steerAssist: number }
 > = {
-  Beginner: { tc: 0.86, stability: 0.74, steerAssist: 0.34 },
-  Normal: { tc: 0.44, stability: 0.36, steerAssist: 0.12 },
-  Pro: { tc: 0.0, stability: 0.0, steerAssist: 0.0 },
+  Beginner: { tc: 0.9, stability: 0.82, steerAssist: 0.44 },
+  Normal: { tc: 0.52, stability: 0.48, steerAssist: 0.24 },
+  Pro: { tc: 0.0, stability: 0.02, steerAssist: 0.0 },
 };
 
 export function createInitialCarDynamicState(
@@ -111,6 +114,8 @@ export function createInitialCarDynamicState(
     slipAngleDeg: 0,
     kerbIntensity: 0,
     smokeStrength: 0,
+    rearSmokeStrength: 0,
+    frontSmokeStrength: 0,
     bottomingSparkStrength: 0,
     brakeGlow: 0,
     absActive: false,
@@ -123,15 +128,55 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Pacejka-lite magic formula curve returning signed normalised lateral force factor [-1..1]
- * with progressive falloff past the peak slip angle (~8-9 deg).
+ * Applies deadzone, response curve, rate limiting & return-to-center filtering
+ * for keyboard, gamepad and touch steering inputs so lock never snaps abruptly.
+ */
+export function shapeSteeringInput(
+  prevSmoothed: number,
+  rawInput: number,
+  inputMode: 'keyboard' | 'gamepad' | 'touch-buttons' | 'touch-analog',
+  speedRatioTop: number,
+  sensitivityPct: number,
+  dt: number
+): number {
+  let target = clamp(rawInput, -1, 1);
+  if (inputMode === 'gamepad') {
+    const abs = Math.abs(target);
+    if (abs < 0.06) target = 0;
+    else {
+      const scaled = (abs - 0.06) / 0.94;
+      target = Math.sign(target) * Math.pow(scaled, 1.35);
+    }
+  }
+  const sensScale = clamp(sensitivityPct / 100, 0.5, 1.5);
+  target = clamp(target * sensScale, -1, 1);
+
+  const isReturning =
+    Math.abs(target) < 0.04 || Math.sign(target) !== Math.sign(prevSmoothed);
+  const rampRate =
+    inputMode === 'keyboard'
+      ? 3.1 - 1.15 * speedRatioTop
+      : inputMode === 'touch-buttons'
+        ? 3.6 - 1.2 * speedRatioTop
+        : 9.5;
+  const centerRate = inputMode === 'gamepad' || inputMode === 'touch-analog' ? 12.0 : 7.8;
+  const rate = isReturning ? centerRate : rampRate;
+  const step = rate * Math.min(0.05, Math.max(0.001, dt));
+  const diff = target - prevSmoothed;
+  if (Math.abs(diff) <= step) return target;
+  return prevSmoothed + Math.sign(diff) * step;
+}
+
+/**
+ * Pacejka-lite magic formula curve with wider peak grip (~10.5 deg) and softer,
+ * progressive falloff past saturation so limit handling is smooth and catchable.
  */
 function pacejkaLateralNorm(slipRad: number): number {
   const absA = Math.abs(slipRad);
   if (absA < 1e-5) return 0;
-  const B = 7.4;
-  const C = 1.44;
-  const E = 0.36;
+  const B = 6.35;
+  const C = 1.28;
+  const E = -0.18;
   const x = B * absA;
   const y = Math.sin(C * Math.atan(x - E * (x - Math.atan(x))));
   return Math.sign(slipRad) * y;
@@ -335,17 +380,17 @@ export function stepCarDynamics(
     controls.throttle === 0 && state.speedMs > 2 ? 950 * (0.35 + state.rpmRatio * 0.65) : 0;
   const rollingDragN = (280 + 18 * absSpeed) * surf.rollingDragMult * Math.sign(state.speedMs);
 
-  // 6. Slip Angles & Pacejka-Lite Lateral Forces
-  // Remember in scene heading coords: +steerInput = LEFT turn (+yaw), so target steering angle rotates heading +steer
+  // 6. Speed-Sensitive Steering Lock, Slip Angles & Pacejka-Lite Lateral Forces
   const speedRatioTop = clamp(absSpeed / Math.max(40, specs.maxSpeedKmh / 3.6), 0, 1);
-  const maxSteerAngle = (0.34 - 0.16 * speedRatioTop) * steerDamageMult;
-  const targetSteer = controls.steerInput * maxSteerAngle;
-  const steerRateDamp = 1 - Math.exp(-15 * safeDt);
+  const sensitivityMult = clamp((tuning.steeringSensitivity ?? 100) / 100, 0.5, 1.5);
+  // Speed-sensitive lock: tight low-speed hairpins (0.42 rad), ideal apex bite, calm high-speed sweepers (0.165 rad)
+  const maxSteerAngle =
+    (0.42 - 0.255 * Math.pow(speedRatioTop, 0.58)) * steerDamageMult * sensitivityMult;
+  const targetSteer = clamp(controls.steerInput, -1, 1) * maxSteerAngle;
+  const steerRateDamp = 1 - Math.exp(-15.5 * safeDt);
   state.steerAngle += (targetSteer - state.steerAngle) * steerRateDamp;
 
   const effSpeed = Math.max(4.5, absSpeed);
-  // In car local frame where +heading = yaw LEFT (CCW around +Y -> +yawRate turns forward (+Z) toward +X (left)):
-  // vLat (+right, -left): turning left swings nose left -> local right velocity at front is negative (-lf * yawRate)
   const alphaFront =
     Math.atan2(state.vLat + lf * state.yawRate, effSpeed) - state.steerAngle;
   const alphaRear = Math.atan2(state.vLat - lr * state.yawRate, effSpeed);
@@ -362,28 +407,43 @@ export function stepCarDynamics(
       ? clamp(rearBrakeDemand / Math.max(1, fzRear * totalGripCoef * 1.1), 0, 0.94)
       : 0;
 
-  const frontAvail = Math.sqrt(Math.max(0.18, 1 - frontBrakeShare * frontBrakeShare));
+  const frontAvail = Math.sqrt(Math.max(0.22, 1 - frontBrakeShare * frontBrakeShare * 0.92));
   const rearAvail = Math.sqrt(
-    Math.max(0.16, 1 - Math.max(rearDriveShare, rearBrakeShare) ** 2 * physics.oversteerTendency * 0.78)
+    Math.max(0.2, 1 - Math.max(rearDriveShare, rearBrakeShare) ** 2 * physics.oversteerTendency * 0.72)
   );
 
-  // Non-linear vertical load sensitivity (Fz^0.94 normalized around 4000N per axle)
-  const dfFront = fzFront * totalGripCoef * frontAvail * 0.96;
-  const dfRear = fzRear * totalGripCoef * rearAvail * 0.98;
+  // Non-linear vertical load sensitivity & subtle turn-in help on Beginner/Normal
+  const dfFront = fzFront * totalGripCoef * frontAvail * (0.98 + assist.steerAssist * 0.14);
+  const dfRear = fzRear * totalGripCoef * rearAvail * 1.0;
 
   const fyFront = -dfFront * pacejkaLateralNorm(alphaFront);
   const fyRear = -dfRear * pacejkaLateralNorm(alphaRear);
 
-  // Assist damping & gentle stability counter-control
-  const assistYawDamp = -state.yawRate * assist.stability * 4200;
+  // Gentle self-aligning pneumatic torque + light counter-steer assist when rear steps out
+  const rearStepOutRad = Math.max(0, Math.abs(alphaRear) - Math.abs(alphaFront) - 0.035);
+  const selfAlignMoment = -Math.atan2(state.vLat, effSpeed) * 680;
+  const counterSteerMoment =
+    absSpeed > 10 && rearStepOutRad > 0
+      ? Math.sign(alphaRear) * rearStepOutRad * assist.steerAssist * 5600
+      : 0;
+  // Kinematic reference yaw rate capped by lateral grip so stability helps cornering instead of fighting turn-in
+  const maxGripYaw = (totalGripCoef * 12.2) / Math.max(8, absSpeed);
+  const desiredTurnYaw = clamp(
+    (absSpeed / wheelBase) * Math.tan(state.steerAngle) * 0.96,
+    -maxGripYaw,
+    maxGripYaw
+  );
+  const excessYawRate = state.yawRate - desiredTurnYaw * (0.78 + assist.steerAssist * 0.45);
+  const assistYawDamp = -excessYawRate * assist.stability * 2600;
   const steerVelocityAssist =
     absSpeed > 12 ? -Math.atan2(state.vLat, absSpeed) * assist.steerAssist * 3200 : 0;
 
   // 7. Integrate Linear & Angular Accelerations
   const fxNet = fxDrive - fxBrake - engineBrakeN - dragN - rollingDragN;
   const ax = fxNet / mass;
-  const yawInertia = mass * 1.48;
-  const yawMoment = fyFront * lf - fyRear * lr + assistYawDamp + steerVelocityAssist;
+  const yawInertia = mass * 1.44;
+  const yawMoment =
+    fyFront * lf - fyRear * lr + assistYawDamp + steerVelocityAssist + selfAlignMoment + counterSteerMoment;
 
   state.lastAx = ax;
   state.lastAy = (fyFront + fyRear) / mass;
@@ -394,18 +454,12 @@ export function stepCarDynamics(
   }
   if (state.speedMs < -18) state.speedMs = -18;
 
-  // Centrifugal term (-yawRate * vLong in car local frame where +yaw is left and +vLat is right -> Wait: check sign cleanly!)
-  // Wait: in RaceScene world coords: pos.x += sin(heading)*vLong*dt, pos.z += cos(heading)*vLong*dt!
-  // Check right-hand vector of heading: forward=(sin(h), 0, cos(h)); LEFT=(cos(h), 0, -sin(h))? Wait:
-  // If heading h=0 -> forward=(0,0,1). Increasing h (positive steerLeft) turns toward +X -> (+X is LEFT in screen view when looking +Z?! Wait: X right, Z forward -> Wait: forward x UP = right! Cross((0,0,1), (0,1,0)) = (-1, 0, 0)!)
-  // Therefore +X is LEFT when facing +Z! So +steerInput (left) increases heading -> turns toward +X (LEFT)! And RIGHT vector is (-cos(h), 0, sin(h))!
-  // Let's keep sign consistent cleanly: +yawRate turns forward toward +LEFT, so local vLat (+LEFT) rotates opposite (-vLong * yawRate)!
   state.vLat += ((fyFront + fyRear) / mass - state.speedMs * state.yawRate) * safeDt;
-  state.vLat *= Math.exp(-3.4 * safeDt);
+  state.vLat *= Math.exp(-2.1 * safeDt);
   if (absSpeed < 1.5) state.vLat *= Math.exp(-12 * safeDt);
 
   state.yawRate += (yawMoment / yawInertia) * safeDt;
-  state.yawRate *= Math.exp(-(2.4 + assist.stability * 4.5) * safeDt);
+  state.yawRate *= Math.exp(-(0.75 + assist.stability * 0.95) * safeDt);
   if (absSpeed < 1.2) state.yawRate *= Math.exp(-10 * safeDt);
   state.yaw += state.yawRate * safeDt;
 
@@ -433,13 +487,36 @@ export function stepCarDynamics(
   state.bodyBounce += (kerbBump - state.bodyBounce) * damp;
 
   state.kerbIntensity = absSpeed > 3 ? surf.rumbleAmp * clamp(absSpeed / 30, 0, 1) : 0;
-  state.smokeStrength = clamp(
-    (excessSlide > 2 ? (excessSlide - 2) / 14 : 0) + (state.absActive ? 0.25 : 0),
+
+  // Emit smoke strictly on real slip past grip saturation (never on crisp normal grip cornering)
+  const frontSlipDeg = (Math.abs(alphaFront) * 180) / Math.PI;
+  const rearSlipDeg = (Math.abs(alphaRear) * 180) / Math.PI;
+  const speedScaleSmoke = clamp(absSpeed / 22, 0.25, 1.0);
+  const tempSmokeMult = clamp(0.65 + (state.tyreTempC - 75) / 55, 0.65, 1.35);
+  const frontLockSmoke = !tuning.absEnabled && frontBrakeShare > 0.85 ? 0.55 : 0;
+  const rearSpinSmoke = rearDriveShare > 0.84 && assist.tc < 0.3 ? (rearDriveShare - 0.84) * 3.2 : 0;
+  const offRoadDust = (env.surface === 'gravel' || env.surface === 'grass') && absSpeed > 6 ? 0.65 * speedScaleSmoke : 0;
+
+  state.frontSmokeStrength = clamp(
+    ((frontSlipDeg > 11.8 ? (frontSlipDeg - 11.8) / 14 : 0) + frontLockSmoke) *
+      speedScaleSmoke *
+      tempSmokeMult +
+      offRoadDust,
     0,
     1
   );
+  state.rearSmokeStrength = clamp(
+    ((rearSlipDeg > 11.5 ? (rearSlipDeg - 11.5) / 13.5 : 0) + rearSpinSmoke) *
+      speedScaleSmoke *
+      tempSmokeMult +
+      offRoadDust,
+    0,
+    1
+  );
+  state.smokeStrength = Math.max(state.frontSmokeStrength, state.rearSmokeStrength);
+
   state.bottomingSparkStrength =
-    speedRatioTop > 0.78 && surf.rumbleAmp > 0.2 ? clamp((speedRatioTop - 0.75) * 3.5, 0, 1) : 0;
+    speedRatioTop > 0.82 && surf.rumbleAmp > 0.35 ? clamp((speedRatioTop - 0.8) * 3.8, 0, 1) : 0;
   const targetBrakeGlow = controls.brake > 0.25 && absSpeed > 12 ? controls.brake : 0;
   state.brakeGlow += (targetBrakeGlow - state.brakeGlow) * (1 - Math.exp(-(controls.brake > 0 ? 8 : 2.5) * safeDt));
 }

@@ -7,17 +7,129 @@ import { soundEngine } from '../../audio/soundEngine';
 
 interface TrackSelectionViewProps {
   selectedTrackId: string;
+  isCompact?: boolean;
+  isPortrait?: boolean;
   onSelectTrack: (trackId: string) => void;
 }
 
 export const TrackSelectionView: React.FC<TrackSelectionViewProps> = ({
   selectedTrackId,
+  isCompact = false,
+  isPortrait = false,
   onSelectTrack,
 }) => {
   const [inspectedId, setInspectedId] = useState<string>(selectedTrackId);
   const inspectedTrack: CircuitTrack =
     CIRCUIT_TRACKS.find((t) => t.id === inspectedId) ?? CIRCUIT_TRACKS[0];
   const isSelected = inspectedTrack.id === selectedTrackId;
+
+  if (isCompact) {
+    return (
+      <div
+        data-testid="tracks-mobile-layout"
+        className={`relative z-10 flex-1 min-h-0 overflow-hidden px-3 py-2 flex ${
+          isPortrait ? 'flex-col gap-2' : 'flex-row gap-2.5'
+        }`}
+      >
+        <div
+          className={`flex flex-col min-h-0 shrink-0 ${
+            isPortrait ? 'max-h-[30%]' : 'w-[42%] h-full'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-[#A1A7B3] mb-1 shrink-0">
+            Circuits ({CIRCUIT_TRACKS.length})
+          </div>
+          <div className="flex-1 min-h-0 scroll-panel custom-scroll pr-1 space-y-1.5">
+            {CIRCUIT_TRACKS.map((track, idx) => {
+              const activeInGame = track.id === selectedTrackId;
+              const viewing = track.id === inspectedId;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setInspectedId(track.id);
+                  }}
+                  className={`w-full px-3 py-2 min-h-[56px] rounded-md border text-left flex items-center gap-2.5 cursor-pointer ${
+                    viewing ? 'bg-[#181B22] border-[#E10600]' : 'bg-[#12141A]/90 border-white/[0.07]'
+                  }`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-mono-tech text-[#8E95A3]">
+                      <span>0{idx + 1} · {track.city}</span>
+                      {activeInGame && <span className="text-[#E10600] font-semibold">Selected</span>}
+                    </div>
+                    <div className="text-xs font-semibold text-[#F4F5F7] truncate">{track.name}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex-1 min-h-0 paddock-panel p-3 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2 shrink-0">
+            <div className="min-w-0">
+              <div className="text-[11px] text-[#A1A7B3] truncate">
+                {inspectedTrack.city}, {inspectedTrack.country}
+              </div>
+              <h2 className="font-display text-[clamp(1rem,2.6vw,1.35rem)] font-semibold text-[#F4F5F7] truncate">
+                {inspectedTrack.name}
+              </h2>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-[#181B22] border border-white/[0.07] text-[10px] text-[#A1A7B3] shrink-0">
+              {inspectedTrack.difficultyLabel}
+            </span>
+          </div>
+
+          <div className="flex-1 min-h-0 scroll-panel custom-scroll space-y-2 pr-0.5">
+            <div className="rounded-md bg-[#0B0D11] border border-white/[0.06] p-2 h-28 sm:h-32 relative">
+              <TrackPreviewSvg track={inspectedTrack} />
+            </div>
+            <p className="text-xs text-[#A1A7B3] leading-snug">{inspectedTrack.description}</p>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="paddock-card p-2">
+                <div className="text-[10px] text-[#6E7685]">Length</div>
+                <div className="font-mono-tech font-semibold text-[#F4F5F7]">{inspectedTrack.lengthKm} km</div>
+              </div>
+              <div className="paddock-card p-2">
+                <div className="text-[10px] text-[#6E7685]">Turns</div>
+                <div className="font-mono-tech font-semibold text-[#F4F5F7]">{inspectedTrack.corners}</div>
+              </div>
+              <div className="paddock-card p-2">
+                <div className="text-[10px] text-[#6E7685]">Record</div>
+                <div className="font-mono-tech font-semibold text-[#F4F5F7]">{inspectedTrack.lapRecord}</div>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isSelected}
+            onClick={() => {
+              soundEngine.playClick();
+              onSelectTrack(inspectedTrack.id);
+            }}
+            className={`w-full min-h-[56px] px-4 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 shrink-0 ${
+              isSelected
+                ? 'bg-[#17211A] text-emerald-400 border border-emerald-500/30 cursor-default'
+                : 'bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] cursor-pointer'
+            }`}
+          >
+            {isSelected ? (
+              <>
+                <Check className="w-4 h-4" strokeWidth={1.6} />
+                <span>Circuit selected</span>
+              </>
+            ) : (
+              <span>Select circuit</span>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-3.5 sm:px-6 md:px-8 py-4 sm:py-6">

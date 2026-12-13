@@ -8,6 +8,7 @@ import {
   getGrassDetailTexture,
 } from './proceduralTextures';
 import { buildTrackEnvironment, TrackEnvironmentController } from './trackEnvironment';
+import { mergeStaticChildMeshes } from './meshBatcher';
 
 export interface PitStation {
   id: number;
@@ -52,7 +53,8 @@ export interface BuiltTrack {
     excitement: number,
     lap: number,
     totalLaps: number,
-    speedKmh: number
+    speedKmh: number,
+    raceFinished?: boolean
   ) => void;
   sampleAtArcLength: (s: number) => TrackFrameSample;
   dispose: () => void;
@@ -1288,6 +1290,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   const slotFrontGeo = new THREE.PlaneGeometry(2.1, 0.18);
   slotFrontGeo.rotateX(-Math.PI / 2);
 
+  const gridSlotsGroup = new THREE.Group();
   const gridStep = Math.max(1, Math.round((8.0 / totalLength) * sampleCount));
   for (let g = 0; g < 8; g++) {
     const backIdx = (sampleCount - (g + 1) * gridStep) % sampleCount;
@@ -1310,8 +1313,10 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     rightEdge.position.set(1.0, 0, 0);
 
     slotGroup.add(frontLine, leftEdge, rightEdge);
-    group.add(slotGroup);
+    gridSlotsGroup.add(slotGroup);
   }
+  mergeStaticChildMeshes(gridSlotsGroup);
+  group.add(gridSlotsGroup);
 
   // Trackside Floodlight Towers (outside the safety barrier, lighter density on mobile)
   const poleCount = isMobile
@@ -1455,6 +1460,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     '50': new THREE.MeshBasicMaterial({ map: signTexMap['50'] }),
   };
 
+  const brakingSignsGroup = new THREE.Group();
   brakingSigns.slice(0, 30).forEach((s) => {
     const signGroup = new THREE.Group();
     signGroup.position.set(s.pos.x, s.pos.y, s.pos.z);
@@ -1465,8 +1471,10 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     const board = new THREE.Mesh(signBoardGeo, signBoardMatMap[s.dist]);
     board.position.y = 1.6;
     signGroup.add(post, board);
-    group.add(signGroup);
+    brakingSignsGroup.add(signGroup);
   });
+  mergeStaticChildMeshes(brakingSignsGroup);
+  group.add(brakingSignsGroup);
 
   // Overhead Sponsor Arch Bridge at Mid-Lap
   const midIdx = Math.floor(sampleCount * 0.48);
@@ -1489,6 +1497,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   );
   bSpan.position.set(0, 5.9, 0);
   bridgeGroup.add(bLeft, bRight, bSpan);
+  mergeStaticChildMeshes(bridgeGroup);
   group.add(bridgeGroup);
 
   // Track Environment: Gravel Traps, Tyre Stacks, Catch Fencing, Animated Crowds, Screens, Marshals & Biome Scenery
@@ -1571,6 +1580,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   );
   paddockRoofAccent.position.y = 6.25;
   paddock.add(paddockRoofAccent);
+  mergeStaticChildMeshes(paddock);
   group.add(paddock);
 
   // 7 Accurate Pit Stop Stations distributed evenly around the scaled circuit
@@ -1621,6 +1631,28 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
 
   const pitApronTex = showPitBox ? createPitApronTexture() : null;
   if (pitApronTex) pitTextures.push(pitApronTex);
+  const sharedPitApronMat = pitApronTex
+    ? new THREE.MeshStandardMaterial({
+        map: pitApronTex,
+        roughness: 0.65,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    : null;
+  const sharedSpeedTex = showPitBox ? createBrakingSignTexture('50') : null;
+  if (sharedSpeedTex) pitTextures.push(sharedSpeedTex);
+  const sharedSpeedMat = sharedSpeedTex
+    ? new THREE.MeshBasicMaterial({ map: sharedSpeedTex })
+    : null;
+  const sharedPitSignTex = showPitBox && isMobile ? createBannerTexture('PIT LANE · SERVICE') : null;
+  if (sharedPitSignTex) pitTextures.push(sharedPitSignTex);
+  const sharedPitSignMat = sharedPitSignTex
+    ? new THREE.MeshBasicMaterial({ map: sharedPitSignTex })
+    : null;
+  const allPitMeshesGroup = new THREE.Group();
 
   const crewTransforms: Array<{ pos: THREE.Vector3; yaw: number }> = [];
 
@@ -1652,26 +1684,15 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
       heading,
     });
 
-    if (showPitBox && pitApronTex) {
+    if (showPitBox && sharedPitApronMat && sharedSpeedMat) {
       const pitGroup = new THREE.Group();
       pitGroup.position.copy(pos);
       pitGroup.rotation.y = heading;
 
       // Dedicated Asphalt Pit Lane + Painted Pit Box Stall (flush outside kerb)
-      const apron = new THREE.Mesh(
-        new THREE.PlaneGeometry(2.6, 24),
-        new THREE.MeshStandardMaterial({
-          map: pitApronTex,
-          roughness: 0.65,
-          metalness: 0.08,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -1,
-        })
-      );
+      const apron = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 24), sharedPitApronMat);
       apron.rotation.x = -Math.PI / 2;
       apron.position.y = ROAD_SURFACE_OFFSET;
-      // Flip apron UVs if mounted on left side so dashed line stays facing track
       if (side < 0) apron.scale.x = -1;
       pitGroup.add(apron);
 
@@ -1691,28 +1712,24 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
       redTrim.position.set(side * 2.55, 2.85, 0);
       shelter.add(redTrim);
 
-      // Overhead Pit Number & Status Signboard
-      const signTex = createBannerTexture(`PIT 0${idx + 1} · SERVICE`);
-      pitTextures.push(signTex);
-      const signBoard = new THREE.Mesh(
-        new THREE.BoxGeometry(2.8, 0.56, 0.14),
-        new THREE.MeshBasicMaterial({ map: signTex })
-      );
+      // Overhead Pit Number & Status Signboard (shared on Low to maximize merge batching)
+      let signMat = sharedPitSignMat;
+      if (!signMat) {
+        const signTex = createBannerTexture(`PIT 0${idx + 1} · SERVICE`);
+        pitTextures.push(signTex);
+        signMat = new THREE.MeshBasicMaterial({ map: signTex });
+      }
+      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.56, 0.14), signMat);
       signBoard.position.set(side * 2.55, 3.35, 1.5);
       shelter.add(signBoard);
 
       // Pit Speed Limit "50" Board at Pit Entry
-      const speedTex = createBrakingSignTexture('50');
-      pitTextures.push(speedTex);
-      const speedBoard = new THREE.Mesh(
-        new THREE.BoxGeometry(0.85, 0.85, 0.08),
-        new THREE.MeshBasicMaterial({ map: speedTex })
-      );
+      const speedBoard = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.08), sharedSpeedMat);
       speedBoard.position.set(side * 1.1, 1.8, -10.5);
       shelter.add(speedBoard);
 
       pitGroup.add(shelter);
-      group.add(pitGroup);
+      allPitMeshesGroup.add(pitGroup);
 
       // 4 Pit Crew Mechanics standing beside the pit box ready with wheel guns
       const crewOffsets = [
@@ -1732,6 +1749,10 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
       });
     }
   });
+  if (showPitBox) {
+    mergeStaticChildMeshes(allPitMeshesGroup);
+    group.add(allPitMeshesGroup);
+  }
 
   // Render all 28 Pit Crew Mechanics across all 7 stations in 2 InstancedMesh draw calls
   if (crewTransforms.length > 0) {
@@ -1830,6 +1851,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     startLights.push(lightBulb);
   }
 
+  mergeStaticChildMeshes(gantryGroup, { skipObjects: new Set(startLights) });
   group.add(gantryGroup);
 
   const classifySurface = (sIdx: number, lateralSigned: number): TrackSurfaceType => {

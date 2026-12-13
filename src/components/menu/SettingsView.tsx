@@ -1,5 +1,20 @@
 import React, { useState } from 'react';
-import { Camera, Check, Compass, Gamepad2, Keyboard, Monitor, Music, RotateCcw, Smartphone, User, Volume2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  Compass,
+  Gamepad2,
+  Keyboard,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Music,
+  RotateCcw,
+  Smartphone,
+  User,
+  Volume2,
+} from 'lucide-react';
 import {
   CameraMode,
   GameSettings,
@@ -10,10 +25,19 @@ import {
 } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { useConnectedGamepad } from '../../input/gamepad';
+import {
+  canUseFullscreenApi,
+  detectPrimaryTouchDevice,
+  isDocumentFullscreen,
+  isIosSafariBrowser,
+  toggleFullscreenSafe,
+} from '../../utils/device';
 
 interface SettingsViewProps {
   driverName: string;
   settings: GameSettings;
+  isCompact?: boolean;
+  onBack?: () => void;
   onSetDriverName: (name: string) => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onResetSettings: () => void;
@@ -82,13 +106,17 @@ const CONTROL_SIZES: TouchControlSize[] = ['S', 'M', 'L'];
 export const SettingsView: React.FC<SettingsViewProps> = ({
   driverName,
   settings,
+  isCompact = false,
+  onBack,
   onSetDriverName,
   onUpdateSettings,
   onResetSettings,
 }) => {
   const gamepad = useConnectedGamepad();
-  const isTouchDevice =
-    typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+  const [isFullscreen, setIsFullscreen] = useState(() => isDocumentFullscreen());
+  const canFs = canUseFullscreenApi();
+  const showIosFsHint = !canFs && isIosSafariBrowser();
+  const isTouchDevice = detectPrimaryTouchDevice();
   const [controlTab, setControlTab] = useState<'keyboard' | 'controller' | 'touch'>(
     gamepad.connected ? 'controller' : isTouchDevice ? 'touch' : 'keyboard'
   );
@@ -112,8 +140,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="relative z-10 flex-1 overflow-y-auto custom-scroll px-6 md:px-8 py-6">
-      <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div
+      data-testid={isCompact ? 'settings-mobile-layout' : 'settings-desktop-layout'}
+      className="relative z-10 flex-1 min-h-0 flex flex-col overflow-hidden"
+    >
+      <div
+        className={`flex-1 min-h-0 scroll-panel custom-scroll ${
+          isCompact ? 'px-3 py-3' : 'px-6 md:px-8 py-6'
+        }`}
+      >
+        <div className={`max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 items-start ${isCompact ? 'gap-3.5' : 'gap-6'}`}>
         <div className="lg:col-span-7 space-y-5">
           {/* Driver Profile */}
           <form onSubmit={handleSaveName} className="paddock-panel p-6">
@@ -178,6 +214,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2.5 text-xs text-[#A1A7B3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="smooth-performance-toggle"
+                  checked={settings.smoothPerformance !== false}
+                  onChange={(e) => onUpdateSettings({ smoothPerformance: e.target.checked })}
+                  className="accent-[#E10600] w-4 h-4 cursor-pointer"
+                />
+                <span>
+                  Smooth performance (dynamic resolution scale 0.70–1.00 when frame time spikes)
+                </span>
+              </label>
             </div>
           </div>
 
@@ -429,6 +480,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </label>
                 </div>
               </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-[#A1A7B3]">Steering sensitivity</span>
+                  <span className="font-mono-tech font-medium text-[#F4F5F7]">
+                    {settings.steeringSensitivity ?? 100}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  data-testid="steering-sensitivity-slider"
+                  min={50}
+                  max={150}
+                  step={5}
+                  value={settings.steeringSensitivity ?? 100}
+                  onChange={(e) => onUpdateSettings({ steeringSensitivity: Number(e.target.value) })}
+                  className="racing-slider w-full"
+                  aria-label="Steering sensitivity"
+                />
+              </div>
             </div>
 
             <div className="pt-3 border-t border-white/[0.06] space-y-4">
@@ -670,6 +741,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+      </div>
+
+      {/* Sticky Bottom Back + Fullscreen Bar on Touch/Narrow Mobile */}
+      {isCompact && onBack && (
+        <div
+          data-testid="settings-sticky-footer"
+          className="shrink-0 z-20 flex items-center justify-between gap-2.5 px-3 py-2 border-t border-white/[0.1] bg-[#0A0B0E]/95 backdrop-blur-md"
+        >
+          <button
+            type="button"
+            data-testid="settings-sticky-back"
+            onClick={() => {
+              soundEngine.playClick();
+              onBack();
+            }}
+            className="flex-1 min-h-[56px] px-4 rounded-lg bg-[#E10600] hover:bg-[#C90600] text-[#F4F5F7] text-sm font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
+          >
+            <ArrowLeft className="w-4 h-4" strokeWidth={1.8} />
+            <span>Back to menu</span>
+          </button>
+
+          {canFs ? (
+            <button
+              type="button"
+              onClick={async () => {
+                soundEngine.playClick();
+                setIsFullscreen(await toggleFullscreenSafe());
+              }}
+              className="min-h-[56px] px-4 rounded-lg bg-[#14171E] border border-white/[0.12] text-xs font-semibold text-[#F4F5F7] flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              <span>{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
+            </button>
+          ) : showIosFsHint ? (
+            <div className="px-3 py-2 rounded-lg bg-[#14171E] border border-white/10 text-[11px] text-[#A1A7B3] max-w-[170px] leading-tight">
+              Add to Home Screen for fullscreen
+            </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 };

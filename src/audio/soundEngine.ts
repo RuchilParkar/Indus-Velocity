@@ -107,6 +107,21 @@ const PROFILE_TUNING: Record<EngineSoundProfile, ProfileTuning> = {
     whineSpanHz: 3200,
     whineGain: 0.026,
   },
+  'aurora-turbine': {
+    osc1Type: 'triangle',
+    osc2Type: 'sawtooth',
+    osc3Type: 'sine',
+    baseHz: 132,
+    spanHz: 375,
+    ratio2: 1.5,
+    ratio3: 2.0,
+    filterBaseHz: 780,
+    filterSpanHz: 4400,
+    filterQ: 3.4,
+    whineBaseHz: 2150,
+    whineSpanHz: 3600,
+    whineGain: 0.042,
+  },
 };
 
 class SoundEngine {

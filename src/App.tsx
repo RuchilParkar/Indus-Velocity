@@ -30,6 +30,12 @@ import { TrackSelectionView } from './components/menu/TrackSelectionView';
 import { SettingsView } from './components/menu/SettingsView';
 import { DriverNameModal } from './components/menu/DriverNameModal';
 import { StoryCutsceneModal } from './components/story/StoryCutsceneModal';
+import {
+  requestImmersiveRaceMode,
+  syncAppHeightVar,
+  tryHideAddressBar,
+  useDeviceMode,
+} from './utils/device';
 
 export function App() {
   const {
@@ -80,6 +86,12 @@ export function App() {
 
   const selectedCar = getCarById(raceConfig.carId);
   const selectedTrack = getTrackById(raceConfig.trackId);
+  const { isTouchDevice, isCompactUi, isPortrait } = useDeviceMode();
+
+  useEffect(() => {
+    syncAppHeightVar();
+    tryHideAddressBar();
+  }, []);
 
   useMenuGamepadNavigation(!isRacing && !activeCutsceneNode && !showTrialChampionCard);
 
@@ -171,6 +183,7 @@ export function App() {
     setShowTrialChampionCard(false);
     if (node.kind === 'race' && !isReplay) {
       if (settings.skipStoryDialogue) {
+        if (isTouchDevice) void requestImmersiveRaceMode();
         markCutsceneSeen(`${node.id}-intro`);
         setActiveCutsceneNode(null);
         setActiveTrialChapter(null);
@@ -185,6 +198,7 @@ export function App() {
   };
 
   const handleLaunchTrial = (trial: StoryChapter) => {
+    if (isTouchDevice) void requestImmersiveRaceMode();
     setActiveCutsceneNode(null);
     setActiveStoryChapter(null);
     setActiveTrialChapter(trial);
@@ -245,18 +259,17 @@ export function App() {
   const isMuted = settings.soundVolume === 0 && settings.musicVolume === 0;
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-[#090A0C] text-white overflow-hidden">
-      <div className="rotate-device-overlay" role="status" aria-live="polite">
-        <div className="rotate-device-phone" aria-hidden="true">↻</div>
-        <strong>Rotate your device</strong>
-        <span>Landscape view gives you the best menu and garage experience.</span>
-      </div>
-
+    <div
+      style={{ height: 'var(--app-height, 100dvh)' }}
+      className="fixed inset-0 w-full flex flex-col bg-[#090A0C] text-white overflow-hidden safe-area-shell"
+    >
       <ShowroomScene
         carId={showroomCarId}
         activeScreen={activeScreen}
         graphicsQuality={settings.graphicsQuality}
         helmetColor={getHelmetColors(helmetConfig).shell}
+        isCompact={isCompactUi}
+        isPortrait={isPortrait}
       />
 
       <div
@@ -277,6 +290,8 @@ export function App() {
         selectedTrack={selectedTrack}
         credits={credits}
         isMuted={isMuted}
+        isCompact={isCompactUi}
+        isTouchDevice={isTouchDevice}
         onNavigate={handleNavigate}
         onToggleMute={handleToggleMute}
       />
@@ -289,8 +304,12 @@ export function App() {
           raceConfig={raceConfig}
           storyClearedCount={storyProgress.completedNodeIds.length}
           storyTotalCount={STORY_CAMPAIGN_CHAPTERS.length}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
+          isTouchDevice={isTouchDevice}
           onNavigate={handleNavigate}
           onQuickStartRace={() => {
+            if (isTouchDevice) void requestImmersiveRaceMode();
             setActiveStoryChapter(null);
             setActiveTrialChapter(null);
             setIsRacing(true);
@@ -304,6 +323,8 @@ export function App() {
           storyProgress={storyProgress}
           trialsProgress={trialsProgress}
           storyRaceLength={settings.storyRaceLength ?? 'Compact'}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
           isStoryNodeUnlocked={isStoryNodeUnlocked}
           isTrialUnlocked={isTrialUnlocked}
           onStartStoryNode={(node) => handleLaunchStoryNode(node, false)}
@@ -319,6 +340,8 @@ export function App() {
           carUpgrades={getCarUpgrades(selectedCar.id)}
           selectedTrack={selectedTrack}
           raceConfig={raceConfig}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
           onSetLaps={setLaps}
           onSetDifficulty={setDifficulty}
           onSetAiCount={setAiCount}
@@ -327,6 +350,7 @@ export function App() {
           onSetStartingTyre={setStartingTyre}
           onNavigate={handleNavigate}
           onStartRace={() => {
+            if (isTouchDevice) void requestImmersiveRaceMode();
             setActiveStoryChapter(null);
             setActiveTrialChapter(null);
             setIsRacing(true);
@@ -341,6 +365,9 @@ export function App() {
           credits={credits}
           helmetConfig={helmetConfig}
           brakeBias={settings.brakeBias ?? 56}
+          storyCh6Completed={storyProgress.completedNodeIds.includes('out-ch6')}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
           isCarUnlocked={isCarUnlocked}
           getCarUpgrades={getCarUpgrades}
           onPreviewCar={setGaragePreviewCarId}
@@ -359,6 +386,8 @@ export function App() {
       {activeScreen === 'tracks' && (
         <TrackSelectionView
           selectedTrackId={raceConfig.trackId}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
           onSelectTrack={selectTrack}
         />
       )}
@@ -367,6 +396,8 @@ export function App() {
         <SettingsView
           driverName={driverName}
           settings={settings}
+          isCompact={isCompactUi}
+          onBack={() => handleNavigate('home')}
           onSetDriverName={setDriverName}
           onUpdateSettings={updateSettings}
           onResetSettings={resetSettings}
@@ -386,6 +417,7 @@ export function App() {
             return;
           }
           if (node.kind === 'race') {
+            if (isTouchDevice) void requestImmersiveRaceMode();
             setActiveCutsceneNode(null);
             setActiveTrialChapter(null);
             setActiveStoryChapter(node);

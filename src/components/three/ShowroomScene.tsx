@@ -4,12 +4,15 @@ import { getCarById } from '../../data/cars';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
 import { clampAnisotropy } from '../../engine/proceduralTextures';
 import { GraphicsQuality, MenuScreen } from '../../types/game';
+import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
 
 interface ShowroomSceneProps {
   carId: string;
   activeScreen: MenuScreen;
   graphicsQuality: GraphicsQuality;
   helmetColor?: string;
+  isCompact?: boolean;
+  isPortrait?: boolean;
 }
 
 export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
@@ -17,16 +20,22 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
   activeScreen,
   graphicsQuality,
   helmetColor,
+  isCompact = false,
+  isPortrait = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<MenuScreen>(activeScreen);
   const carIdRef = useRef<string>(carId);
   const helmetColorRef = useRef<string | undefined>(helmetColor);
+  const compactRef = useRef<boolean>(isCompact);
+  const portraitRef = useRef<boolean>(isPortrait);
   const rebuildCarRef = useRef<((nextCarId: string) => void) | null>(null);
 
   useEffect(() => {
     screenRef.current = activeScreen;
-  }, [activeScreen]);
+    compactRef.current = isCompact;
+    portraitRef.current = isPortrait;
+  }, [activeScreen, isCompact, isPortrait]);
 
   useEffect(() => {
     carIdRef.current = carId;
@@ -48,6 +57,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const darkDisc = new THREE.Color(0x13161d);
     const whiteDisc = new THREE.Color(0xd5dbe6);
     const redRimColor = new THREE.Color(0xe10600);
+    const goldRimColor = new THREE.Color(0xc9a227);
     const whiteRimColor = new THREE.Color(0xffffff);
 
     const scene = new THREE.Scene();
@@ -59,15 +69,15 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
 
     const isHigh = graphicsQuality === 'High';
     const isLow = graphicsQuality === 'Low';
-    const isMobileScreen =
-      width < 768 || navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
+    const isTouchPrimary = detectPrimaryTouchDevice();
+    const isMobileScreen = width < 768 || isTouchPrimary;
     const enableShadows = !isLow && !isMobileScreen;
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 2 : 1.35;
+    const maxDpr = isTouchPrimary ? 1.5 : isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 2 : 1.35;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -245,7 +255,9 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       );
       carRig = buildFormulaCar(car, {
         castShadow: enableShadows,
-        helmetColorOverride: helmetColorRef.current,
+        helmetColorOverride: car.design.isAuroraSignature ? '#F5F2EA' : helmetColorRef.current,
+        driverLabel: car.design.isAuroraSignature ? 'NR' : undefined,
+        carNumberOverride: car.design.isAuroraSignature ? 27 : undefined,
         quality: graphicsQuality,
         anisotropy: carAniso,
       });
@@ -286,14 +298,18 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
 
     const onResize = () => {
       if (!container) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
+      syncAppHeightVar();
+      const w = container.clientWidth || window.visualViewport?.width || window.innerWidth;
+      const h = container.clientHeight || window.visualViewport?.height || window.innerHeight;
       camera.fov = w < h ? 54 : 40;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     // Animation loop
     let animId = 0;
@@ -335,14 +351,16 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         isMobileScreen ? 0.95 : 0.72,
         studioMix
       );
+      const isAurora = carIdRef.current === 'solaris-aurora-nr27';
+      redRingMat.color.copy(isAurora ? goldRimColor : redRimColor);
       keyLight.intensity = THREE.MathUtils.lerp(2.1, 2.45, studioMix);
-      rimLight.color.copy(redRimColor).lerp(whiteRimColor, studioMix);
-      rimLight.intensity = THREE.MathUtils.lerp(14, 22, studioMix);
+      rimLight.color.copy(isAurora ? goldRimColor : redRimColor).lerp(isAurora ? goldRimColor : whiteRimColor, studioMix);
+      rimLight.intensity = THREE.MathUtils.lerp(isAurora ? 20 : 14, isAurora ? 26 : 22, studioMix);
       fillLight.intensity = THREE.MathUtils.lerp(8, 18, studioMix);
       frontBounceLight.intensity = THREE.MathUtils.lerp(0, 14, studioMix);
 
       if (!isDragging) {
-        autoYaw += dt * (mode === 'garage' ? 0.22 : 0.14);
+        autoYaw += dt * (isAurora ? 0.16 : mode === 'garage' ? 0.22 : 0.14);
       }
 
       turntableGroup.rotation.y = autoYaw + manualYawOffset;
@@ -357,8 +375,18 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         targetCamPos.set(3.2, 1.35, 5.15);
         targetLookAt.set(-1.15, 0.45, 0.1);
       } else if (mode === 'garage') {
-        targetCamPos.set(4.1, 1.55, 4.4);
-        targetLookAt.set(-0.35, 0.48, 0.0);
+        if (compactRef.current) {
+          if (portraitRef.current) {
+            targetCamPos.set(4.4, 1.85, 5.3);
+            targetLookAt.set(0.0, -0.55, 0.0);
+          } else {
+            targetCamPos.set(5.0, 1.68, 5.2);
+            targetLookAt.set(1.78, 0.45, 0.0);
+          }
+        } else {
+          targetCamPos.set(4.1, 1.55, 4.4);
+          targetLookAt.set(-0.35, 0.48, 0.0);
+        }
       } else if (mode === 'play') {
         targetCamPos.set(4.9, 1.9, 5.4);
         targetLookAt.set(-0.9, 0.45, 0);
@@ -384,6 +412,8 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       envRT?.dispose();
       catcherTex.dispose();
       renderer.dispose();

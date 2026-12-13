@@ -10,6 +10,9 @@ interface HomeMenuProps {
   raceConfig: RaceConfig;
   storyClearedCount: number;
   storyTotalCount: number;
+  isCompact?: boolean;
+  isPortrait?: boolean;
+  isTouchDevice?: boolean;
   onNavigate: (screen: MenuScreen) => void;
   onQuickStartRace: () => void;
 }
@@ -28,6 +31,8 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
   raceConfig,
   storyClearedCount,
   storyTotalCount,
+  isCompact = false,
+  isPortrait = false,
   onNavigate,
   onQuickStartRace,
 }) => {
@@ -43,6 +48,98 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
     { id: 'tracks', index: '04', label: 'Track selection', icon: <Map className="w-4 h-4" strokeWidth={1.5} /> },
     { id: 'settings', index: '05', label: 'Settings', icon: <Settings className="w-4 h-4" strokeWidth={1.5} /> },
   ];
+
+  if (isCompact) {
+    return (
+      <div
+        data-testid="home-mobile-layout"
+        className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-3 py-2.5 overflow-hidden"
+      >
+        {/* Top Compact Brand + Active Entry Strip */}
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h1 className="font-display text-[clamp(1.25rem,3.6vw,1.9rem)] font-bold tracking-tight text-[#F4F5F7] leading-none">
+              Indus Velocity
+            </h1>
+            <div className="text-[clamp(0.68rem,1.8vw,0.78rem)] text-[#A1A7B3] truncate mt-0.5">
+              #{selectedCar.number} {selectedCar.name} · {selectedTrack.name} · {raceConfig.laps}L
+            </div>
+          </div>
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#12141A]/90 border border-white/10 text-[11px] font-mono-tech text-[#E5E7EB] shrink-0">
+            <span>{driverName}</span>
+            <span className="text-[#E10600]">·</span>
+            <span>{raceConfig.raceCategory}</span>
+          </div>
+        </div>
+
+        {isPortrait && (
+          <div className="my-2 paddock-panel p-3.5 border-l-2 border-l-[#E10600] shrink-0">
+            <div className="flex items-center justify-between text-[11px] text-[#A1A7B3] mb-1.5">
+              <span>Active grid entry</span>
+              <span className="font-mono-tech text-[#E10600]">#{selectedCar.number}</span>
+            </div>
+            <div className="text-sm font-semibold text-[#F4F5F7] truncate">{selectedCar.name}</div>
+            <div className="text-xs text-[#8E95A3] truncate">
+              {selectedTrack.name} · {raceConfig.raceCategory} · {raceConfig.laps}L · {raceConfig.timeOfDay}
+            </div>
+          </div>
+        )}
+
+        {/* Native Mobile 56px Minimum Tap-Target Navigation Grid (No Page Scroll) */}
+        <div
+          className={`flex-1 min-h-0 flex ${
+            isPortrait ? 'flex-col justify-end gap-2.5' : 'items-end justify-between gap-3'
+          }`}
+        >
+          <nav
+            className={`w-full grid ${isPortrait ? 'grid-cols-1 gap-2' : 'grid-cols-2 gap-2'}`}
+            aria-label="Main menu"
+          >
+            {menuItems.map((item, idx) => {
+              const isPrimary = idx === 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`home-nav-${item.id}`}
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onNavigate(item.id);
+                  }}
+                  className={`flex items-center justify-between min-h-[56px] px-3.5 rounded-lg border text-left transition-colors cursor-pointer active:scale-[0.98] ${
+                    isPrimary
+                      ? 'bg-[#E10600] hover:bg-[#C90600] border-[#E10600] text-[#F4F5F7]'
+                      : 'bg-[#12141A]/92 hover:bg-[#191C24] border-white/[0.1] text-[#F4F5F7]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="shrink-0">{item.icon}</span>
+                    <span className="text-[clamp(0.8rem,2.1vw,0.9rem)] font-semibold truncate">
+                      {item.label}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 shrink-0 opacity-80" strokeWidth={1.6} />
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              data-testid="home-quick-start-btn"
+              onClick={() => {
+                soundEngine.playClick();
+                onQuickStartRace();
+              }}
+              className="flex items-center justify-center gap-2 min-h-[56px] px-4 rounded-lg bg-[#F4F5F7] hover:bg-white text-[#0A0B0E] text-sm font-bold transition-colors cursor-pointer active:scale-[0.98]"
+            >
+              <Play className="w-4 h-4 fill-current" strokeWidth={1.6} />
+              <span>Start race</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative z-10 flex-1 flex flex-col justify-between px-6 md:px-8 py-8 overflow-y-auto custom-scroll">

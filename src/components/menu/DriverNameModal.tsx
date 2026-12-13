@@ -22,10 +22,10 @@ export const DriverNameModal: React.FC<DriverNameModalProps> = ({ initialName, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#090A0C]/90 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-[#090A0C]/90 flex items-center justify-center p-3 safe-area-shell overflow-hidden">
       <form
         onSubmit={handleSubmit}
-        className="paddock-panel w-full max-w-md p-6 border-t-2 border-t-[#E10600] space-y-5"
+        className="paddock-panel w-full max-w-md max-h-full scroll-panel p-5 sm:p-6 border-t-2 border-t-[#E10600] space-y-4 sm:space-y-5"
       >
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-[#A1A7B3]">
