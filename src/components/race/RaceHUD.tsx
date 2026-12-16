@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -262,6 +262,11 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   const tyreRingCirc = 2 * Math.PI * tyreRingRadius;
   const tyreRingDash = tyreRingCirc * (1 - telemetry.tyrePct / 100);
 
+  const minimapPolygonPoints = useMemo(
+    () => telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' '),
+    [telemetry.minimapPoints]
+  );
+
   // SVG speedometer semi-circle RPM arc (r = 40, arc length = pi * 40 ≈ 125.66)
   const rpmArcLen = Math.PI * 40;
   const rpmArcOffset = rpmArcLen * (1 - Math.min(1, Math.max(0, telemetry.rpmRatio)));
@@ -463,7 +468,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 >
                   <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
                     <polygon
-                      points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                      points={minimapPolygonPoints}
                       fill="none"
                       stroke="rgba(255,255,255,0.28)"
                       strokeWidth="0.05"
@@ -910,7 +915,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               <div className="paddock-panel p-3 w-36 h-36">
                 <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
                   <polygon
-                    points={telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                    points={minimapPolygonPoints}
                     fill="none"
                     stroke="rgba(255,255,255,0.24)"
                     strokeWidth="0.045"

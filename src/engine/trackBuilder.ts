@@ -524,7 +524,7 @@ function createRibbonGeometry(
   innerY: number,
   outerY: number,
   uvRepeatY: number,
-  groundClampY?: number,
+  groundClampY?: number | ((x: number, z: number) => number),
   uRepeatX = 1,
   macroRepeatY = 0,
   edgeVertexColors?: [THREE.Color, THREE.Color]
@@ -550,7 +550,7 @@ function createRibbonGeometry(
     pInner.copy(p).addScaledVector(b, innerOffset).addScaledVector(n, innerY);
     pOuter.copy(p).addScaledVector(b, outerOffset);
     if (groundClampY !== undefined) {
-      pOuter.y = groundClampY;
+      pOuter.y = typeof groundClampY === 'function' ? groundClampY(pOuter.x, pOuter.z) : groundClampY;
     } else {
       pOuter.addScaledVector(n, outerY);
     }
@@ -908,7 +908,75 @@ export function buildCircuitTrack(
   const halfWidth = track.trackWidth / 2;
   const up = new THREE.Vector3(0, 1, 0);
 
-  // Atmospheric Gradient Sky Dome (per track & time of day, wet-aware) + Radiant Sun Halo Disc
+  // Fast 60m spatial hash lookup so terrain smoothly conforms to road shoulders without poking through
+  const cellSize = 60;
+  const sampleGrid = new Map<string, number[]>();
+  for (let i = 0; i < sampleCount; i++) {
+    const cx = Math.floor(samples[i].x / cellSize);
+    const cz = Math.floor(samples[i].z / cellSize);
+    const k = `${cx},${cz}`;
+    let bucket = sampleGrid.get(k);
+    if (!bucket) {
+      bucket = [];
+      sampleGrid.set(k, bucket);
+    }
+    bucket.push(i);
+  }
+  const nearestRoadInfo = (wx: number, wz: number): { dist: number; y: number } => {
+    const cx = Math.floor(wx / cellSize);
+    const cz = Math.floor(wz / cellSize);
+    let bestDistSq = Infinity;
+    let bestY = groundY;
+    for (let dxCell = -2; dxCell <= 2; dxCell++) {
+      for (let dzCell = -2; dzCell <= 2; dzCell++) {
+        const bucket = sampleGrid.get(`${cx + dxCell},${cz + dzCell}`);
+        if (!bucket) continue;
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const sp = samples[bucket[bi]];
+          const dx = wx - sp.x;
+          const dz = wz - sp.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestY = sp.y;
+          }
+        }
+      }
+    }
+    return { dist: Math.sqrt(bestDistSq), y: bestY };
+  };
+
+  const isAlpineBiome = track.biome === 'alpine';
+  const parklandElevation = (wx: number, wz: number): number => {
+    const hillAmp = isAlpineBiome ? 2.4 : 0.8;
+    const h =
+      Math.sin(wx * 0.0042 + wz * 0.0028) * Math.cos(wz * 0.0036 - wx * 0.0019) * hillAmp +
+      Math.sin(wx * 0.0095 - wz * 0.008) * (hillAmp * 0.35);
+    const distCenter = Math.hypot(wx - trackCenterX, wz - trackCenterZ);
+    const rimRise =
+      isAlpineBiome && distCenter > maxRadius * 1.08
+        ? Math.min(26, ((distCenter - maxRadius * 1.08) / 850) * 14)
+        : 0;
+    return groundY + Math.max(-0.2, h * 0.5 + hillAmp * 0.38) + rimRise;
+  };
+
+  const getTerrainY = (wx: number, wz: number): number => {
+    const nr = nearestRoadInfo(wx, wz);
+    const clearDist = halfWidth + 6.0;
+    const blendOuter = halfWidth + 44.0;
+    if (nr.dist <= clearDist) {
+      return nr.y - 0.14;
+    }
+    const baseFieldY = parklandElevation(wx, wz);
+    if (nr.dist >= blendOuter) {
+      return baseFieldY;
+    }
+    const t = THREE.MathUtils.clamp((nr.dist - clearDist) / (blendOuter - clearDist), 0, 1);
+    const smooth = t * t * (3 - 2 * t);
+    return THREE.MathUtils.lerp(nr.y - 0.14, baseFieldY, smooth);
+  };
+
+  // Atmospheric Gradient Sky Dome (per track & time of day, wet-aware) + Radiant Sun Disc & Corona
   const skyTex = getGradientSkyTexture(track.id, track.biome, timeOfDay, weather, quality);
   const skyRadius = Math.max(3600, maxRadius * 3.4);
   const skyDome = new THREE.Mesh(
@@ -923,7 +991,7 @@ export function buildCircuitTrack(
     new THREE.SpriteMaterial({
       map: haloTex,
       transparent: true,
-      opacity: weather === 'wet' ? 0.25 : 0.9,
+      opacity: weather === 'wet' ? 0.22 : 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -932,32 +1000,76 @@ export function buildCircuitTrack(
   const sunDist = Math.max(1600, maxRadius * 2.1);
   if (timeOfDay === 'Evening') {
     sunHalo.position.set(trackCenterX - sunDist * 0.78, sunDist * 0.14, trackCenterZ - sunDist * 0.56);
-    sunHalo.scale.set(920, 920, 1);
+    sunHalo.scale.set(960, 960, 1);
   } else if (timeOfDay === 'Morning') {
     sunHalo.position.set(trackCenterX + sunDist * 0.72, sunDist * 0.24, trackCenterZ - sunDist * 0.45);
-    sunHalo.scale.set(660, 660, 1);
+    sunHalo.scale.set(680, 680, 1);
   } else {
     sunHalo.position.set(trackCenterX + sunDist * 0.35, sunDist * 0.72, trackCenterZ + sunDist * 0.28);
-    sunHalo.scale.set(540, 540, 1);
+    sunHalo.scale.set(560, 560, 1);
   }
   group.add(sunHalo);
 
-  // Tiled Detailed Grass / Terrain Ground Plane + Large-Scale Patch Variation
+  // Sculpted Parkland Terrain Grid (meets road shoulders smoothly without floating or piercing asphalt) + Outer Horizon Skirt
   const terrainTex = getGrassDetailTexture(track.biome, quality, anisotropy);
-  const groundSize = Math.max(6400, maxRadius * 7.2);
-  terrainTex.repeat.set(Math.round(groundSize / 36), Math.round(groundSize / 36));
-  const groundGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+  const sculptedSpan = Math.max(2500, maxRadius * 2.75);
+  terrainTex.repeat.set(Math.round(sculptedSpan / 34), Math.round(sculptedSpan / 34));
+  const terrainSegs = quality === 'Low' ? 38 : quality === 'High' ? 68 : 50;
+  const groundGeo = new THREE.PlaneGeometry(sculptedSpan, sculptedSpan, terrainSegs, terrainSegs);
   groundGeo.rotateX(-Math.PI / 2);
+  {
+    const posAttr = groundGeo.getAttribute('position') as THREE.BufferAttribute;
+    const vColors = new Float32Array(posAttr.count * 3);
+    const c = new THREE.Color();
+    for (let i = 0; i < posAttr.count; i++) {
+      const lx = posAttr.getX(i);
+      const lz = posAttr.getZ(i);
+      const wx = lx + trackCenterX;
+      const wz = lz + trackCenterZ;
+      const nr = nearestRoadInfo(wx, wz);
+      const ty = getTerrainY(wx, wz);
+      posAttr.setY(i, ty);
+      const shoulderFactor = THREE.MathUtils.clamp(
+        1 - (nr.dist - (halfWidth + 4.5)) / 36.0,
+        0,
+        1
+      );
+      const meadowPatch =
+        0.95 +
+        0.09 * Math.sin(wx * 0.017 + wz * 0.011) +
+        0.05 * Math.cos(wx * 0.031 - wz * 0.025);
+      // Warm mowed verge grass right outside barriers blending into deep parkland turf
+      const shade = THREE.MathUtils.lerp(meadowPatch, 0.88, shoulderFactor * 0.45);
+      c.setRGB(shade, shade * (1.01 - shoulderFactor * 0.03), shade * (0.94 + shoulderFactor * 0.04));
+      vColors[i * 3] = c.r;
+      vColors[i * 3 + 1] = c.g;
+      vColors[i * 3 + 2] = c.b;
+    }
+    groundGeo.setAttribute('color', new THREE.BufferAttribute(vColors, 3));
+    groundGeo.computeVertexNormals();
+  }
   const groundMat = new THREE.MeshStandardMaterial({
     map: terrainTex,
-    color: weather === 'wet' ? 0xc2ccd6 : 0xffffff,
-    roughness: weather === 'wet' ? 0.78 : 0.92,
-    metalness: 0.04,
+    color: weather === 'wet' ? 0xb4c0cb : 0xffffff,
+    roughness: weather === 'wet' ? 0.72 : 0.92,
+    metalness: 0.03,
+    vertexColors: true,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(trackCenterX, groundY, trackCenterZ);
+  ground.position.set(trackCenterX, 0, trackCenterZ);
   ground.receiveShadow = true;
   group.add(ground);
+
+  const horizonSkirtGeo = new THREE.RingGeometry(sculptedSpan * 0.47, skyRadius * 0.96, 40, 1);
+  horizonSkirtGeo.rotateX(-Math.PI / 2);
+  const horizonSkirtMat = new THREE.MeshStandardMaterial({
+    color: weather === 'wet' ? 0x1c2825 : isAlpineBiome ? 0x263a28 : 0x263326,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+  const horizonSkirt = new THREE.Mesh(horizonSkirtGeo, horizonSkirtMat);
+  horizonSkirt.position.set(trackCenterX, groundY - 0.15, trackCenterZ);
+  group.add(horizonSkirt);
 
   // Coastal Ocean Water Plane for coastal/cliffs biomes
   if (track.biome === 'coastal' || track.biome === 'cliffs') {
@@ -973,13 +1085,18 @@ export function buildCircuitTrack(
     group.add(sea);
   }
 
-  // Sculpted Terrain Embankment Shoulders (outside runoff, blends cleanly to terrain groundY)
+  // Sculpted Terrain Embankment Shoulders (outside runoff, meets sculpted terrain smoothly)
   const bankMat = new THREE.MeshStandardMaterial({
     map: terrainTex,
-    roughness: 0.92,
-    metalness: 0.04,
+    color: weather === 'wet' ? 0xb4c0cb : 0xffffff,
+    roughness: weather === 'wet' ? 0.74 : 0.92,
+    metalness: 0.03,
+    vertexColors: true,
   });
   const bankRepeat = Math.max(1, Math.round(totalLength / 42));
+  const bankInnerCol = new THREE.Color(0.84, 0.85, 0.80);
+  const bankOuterCol = new THREE.Color(0.96, 0.97, 0.93);
+  const bankClamp = (x: number, z: number) => getTerrainY(x, z) - 0.02;
   const leftBank = createRibbonGeometry(
     samples,
     normals,
@@ -987,11 +1104,14 @@ export function buildCircuitTrack(
     arcLengths,
     totalLength,
     -halfWidth - 4.35,
-    -halfWidth - 7.8,
+    -halfWidth - 6.2,
     -0.025,
     groundY,
     bankRepeat,
-    groundY
+    bankClamp,
+    1,
+    0,
+    [bankInnerCol, bankOuterCol]
   );
   const rightBank = createRibbonGeometry(
     samples,
@@ -1000,16 +1120,17 @@ export function buildCircuitTrack(
     arcLengths,
     totalLength,
     halfWidth + 4.35,
-    halfWidth + 7.8,
+    halfWidth + 6.2,
     -0.025,
     groundY,
     bankRepeat,
-    groundY
+    bankClamp,
+    1,
+    0,
+    [bankInnerCol, bankOuterCol]
   );
   const leftBankMesh = new THREE.Mesh(leftBank, bankMat);
   const rightBankMesh = new THREE.Mesh(rightBank, bankMat);
-  leftBankMesh.receiveShadow = true;
-  rightBankMesh.receiveShadow = true;
   group.add(leftBankMesh, rightBankMesh);
 
   // Layer 0: Run-Off / Gravel Aprons strictly outside kerbs with soft vertex-colour transition (no hard seam)
@@ -1061,11 +1182,10 @@ export function buildCircuitTrack(
   );
   const leftRunoffMesh = new THREE.Mesh(leftRunoff, runoffMat);
   const rightRunoffMesh = new THREE.Mesh(rightRunoff, runoffMat);
-  leftRunoffMesh.receiveShadow = true;
-  rightRunoffMesh.receiveShadow = true;
   group.add(leftRunoffMesh, rightRunoffMesh);
 
-  // Layer 1: Matte Worn Asphalt Road Surface (1024 desktop / 512 Low + 50m macro wear)
+  // Layer 1: Matte Worn Asphalt Road Surface (with realistic wet-sheen racing line in wet mode)
+  const isWet = weather === 'wet';
   const asphaltMaps = createAsphaltMaps(anisotropy, quality === 'Low' ? 512 : 1024);
   const asphaltMacroTex = createAsphaltMacroTexture(anisotropy);
   const asphaltRepeatV = Math.max(1, Math.round(totalLength / 4.0));
@@ -1074,13 +1194,14 @@ export function buildCircuitTrack(
   const asphaltMat = new THREE.MeshStandardMaterial({
     map: asphaltMaps.map,
     normalMap: asphaltMaps.normalMap,
-    normalScale: new THREE.Vector2(0.82, 0.82),
+    normalScale: new THREE.Vector2(isWet ? 0.68 : 0.82, isWet ? 0.68 : 0.82),
     roughnessMap: asphaltMaps.roughnessMap,
-    roughness: 0.92,
-    metalness: 0.0,
-    envMapIntensity: 0.18,
+    roughness: isWet ? 0.54 : 0.92,
+    metalness: isWet ? 0.08 : 0.0,
+    envMapIntensity: isWet ? (quality === 'High' ? 0.72 : 0.45) : 0.18,
+    color: isWet ? 0xd4dbe3 : 0xffffff,
   });
-  asphaltMat.customProgramCacheKey = () => 'asphalt_macro_v1';
+  asphaltMat.customProgramCacheKey = () => (isWet ? 'asphalt_macro_wet_v2' : 'asphalt_macro_v1');
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uMacroMap = { value: asphaltMacroTex };
     shader.vertexShader = shader.vertexShader
@@ -1095,6 +1216,9 @@ varying vec2 vMacroUv;`
         `#include <uv_vertex>
 vMacroUv = aMacroUv;`
       );
+    const roughnessLine = isWet
+      ? 'roughnessFactor = clamp( roughnessFactor * mix( 0.28, 0.94, macroTexel.a ), 0.16, 0.92 );'
+      : 'roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78, 1.0 );';
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <map_pars_fragment>',
@@ -1111,7 +1235,7 @@ diffuseColor.rgb *= clamp( macroTexel.rgb * 2.0, 0.72, 1.24 );`
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78, 1.0 );`
+${roughnessLine}`
       );
   };
   const roadGeo = createRibbonGeometry(
@@ -1318,16 +1442,25 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   mergeStaticChildMeshes(gridSlotsGroup);
   group.add(gridSlotsGroup);
 
-  // Trackside Floodlight Towers (outside the safety barrier, lighter density on mobile)
+  // Trackside Floodlight Masts (galvanized tapered masts + angled hooded housings + glowing LED banks)
   const poleCount = isMobile
     ? Math.max(24, Math.round(totalLength / 135))
-    : Math.max(48, Math.round(totalLength / 68));
-  const poleGeo = new THREE.BoxGeometry(0.36, 7.2, 0.36);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.45, metalness: 0.7 });
+    : Math.max(44, Math.round(totalLength / 72));
+  const poleGeo = new THREE.CylinderGeometry(0.14, 0.24, 8.2, 6);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x3b4454, roughness: 0.42, metalness: 0.75 });
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, poleCount * 2);
 
-  const headGeo = new THREE.BoxGeometry(1.6, 0.42, 0.65);
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff4d6 });
+  const armGeo = new THREE.BoxGeometry(1.15, 0.16, 0.22);
+  const hoodGeo = new THREE.BoxGeometry(0.45, 0.36, 1.85);
+  const hoodMat = new THREE.MeshStandardMaterial({ color: 0x161b24, roughness: 0.4, metalness: 0.65 });
+  const arms = new THREE.InstancedMesh(armGeo, poleMat, poleCount * 2);
+  const hoods = new THREE.InstancedMesh(hoodGeo, hoodMat, poleCount * 2);
+
+  const isFloodlit = timeOfDay === 'Evening' || track.biome === 'night-marina';
+  const headGeo = new THREE.PlaneGeometry(1.7, 0.28);
+  const headMat = isFloodlit
+    ? new THREE.MeshBasicMaterial({ color: 0xfff3d1 })
+    : new THREE.MeshStandardMaterial({ color: 0x9aa4b2, roughness: 0.25, metalness: 0.7 });
   const heads = new THREE.InstancedMesh(headGeo, headMat, poleCount * 2);
 
   const dummy = new THREE.Object3D();
@@ -1339,16 +1472,37 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     const right = new THREE.Vector3().crossVectors(t, up).normalize();
 
     [-1, 1].forEach((side) => {
-      const pos = p.clone().addScaledVector(right, side * (halfWidth + 5.3));
+      const pos = p.clone().addScaledVector(right, side * (halfWidth + 5.35));
       const yaw = Math.atan2(t.x, t.z);
+      const baseH = Math.min(pos.y, getTerrainY(pos.x, pos.z) + 0.05);
+      const poleHeight = pos.y + 8.1 - baseH;
+      const sy = Math.max(1, poleHeight / 8.2);
 
-      dummy.position.set(pos.x, pos.y + 3.5, pos.z);
+      dummy.position.set(pos.x, baseH + poleHeight * 0.5, pos.z);
       dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, sy, 1);
       dummy.updateMatrix();
       poles.setMatrixAt(instIdx, dummy.matrix);
 
-      dummy.position.set(pos.x - right.x * side * 0.45, pos.y + 7.1, pos.z - right.z * side * 0.45);
-      dummy.rotation.set(0, yaw + (side > 0 ? Math.PI / 2 : -Math.PI / 2), 0);
+      // Cantilevered mast arm pointing inward toward track
+      dummy.position.set(pos.x - right.x * side * 0.45, pos.y + 8.05, pos.z - right.z * side * 0.45);
+      dummy.rotation.set(0, yaw, side * 0.16);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      arms.setMatrixAt(instIdx, dummy.matrix);
+
+      // Floodlight dark housing angled downward
+      dummy.position.set(pos.x - right.x * side * 0.92, pos.y + 7.98, pos.z - right.z * side * 0.92);
+      dummy.rotation.set(0, yaw, side * 0.45);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      hoods.setMatrixAt(instIdx, dummy.matrix);
+
+      // Bright recessed LED face angled toward track
+      dummy.position.set(pos.x - right.x * side * 1.12, pos.y + 7.88, pos.z - right.z * side * 1.12);
+      dummy.rotation.set(0, yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2), 0);
+      dummy.rotateX(0.45);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       heads.setMatrixAt(instIdx, dummy.matrix);
 
@@ -1358,6 +1512,11 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
   poles.instanceMatrix.needsUpdate = true;
   heads.instanceMatrix.needsUpdate = true;
   group.add(poles, heads);
+  if (!isMobile && quality !== 'Low') {
+    arms.instanceMatrix.needsUpdate = true;
+    hoods.instanceMatrix.needsUpdate = true;
+    group.add(arms, hoods);
+  }
 
   // Curvature Detection: Tecpro Tire Barriers flush against outer wall + Braking Boards
   const tireWallPositions: Array<{ pos: THREE.Vector3; yaw: number; red: boolean }> = [];
@@ -1534,6 +1693,7 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     totalLength,
     halfWidth,
     groundY,
+    getTerrainY,
     maxRadius,
     trackCenterX,
     trackCenterZ,
@@ -1544,42 +1704,89 @@ roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78
     isClearOfTrack,
   });
 
-  // Pit Paddock Complex with Emissive Illuminated Garage Bays
+  // Two-Tier Autodromo Pit Building Complex, Paddock Club Deck & Race Control Timing Tower
   const paddock = new THREE.Group();
-  paddock.position
-    .copy(straightCenter)
-    .addScaledVector(straightRight, halfWidth + 14.0);
+  const paddockAnchor = straightCenter.clone().addScaledVector(straightRight, halfWidth + 14.5);
+  const paddockGround = Math.min(straightCenter.y, getTerrainY(paddockAnchor.x, paddockAnchor.z));
+  const paddockPlinthDepth = Math.max(0.5, straightCenter.y - paddockGround + 0.5);
+  paddock.position.copy(paddockAnchor);
   paddock.rotation.y = Math.atan2(straightTan.x, straightTan.z);
 
-  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(9.5, 6.2, 58), standBaseMat);
-  pitWall.position.y = 3.1;
+  // Local +X points toward the pit straight when paddock is rotated by yaw = atan2(t.x, t.z)
+  const concreteBaseMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.78, metalness: 0.15 });
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.8, paddockPlinthDepth, 86), concreteBaseMat);
+  plinth.position.set(-0.8, -paddockPlinthDepth * 0.5 + 0.08, 0);
+  paddock.add(plinth);
+
+  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(9.0, 7.6, 84), standBaseMat);
+  pitWall.position.set(-1.0, 3.8, 0);
   paddock.add(pitWall);
 
+  // Pit garage piers separating 8 brightly illuminated bays facing the pit straight (+X side)
   const bayMat = new THREE.MeshStandardMaterial({
-    color: 0x26211c,
-    emissive: new THREE.Color(0xffd28a),
-    emissiveIntensity: 0.65,
-    roughness: 0.55,
+    color: 0x3b2e1e,
+    emissive: new THREE.Color(0xffd896),
+    emissiveIntensity: 1.05,
+    roughness: 0.42,
   });
-  for (let b = -22; b <= 22; b += 7.4) {
-    const bay = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.5, 5.2), bayMat);
-    bay.position.set(-4.78, 1.25, b);
-    paddock.add(bay);
+  const bayHeaderMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  const pierGeo = new THREE.BoxGeometry(1.1, 3.35, 1.45);
+  for (let b = -36; b <= 36; b += 9.0) {
+    if (b < 36) {
+      const bz = b + 4.5;
+      const bay = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.75, 6.8), bayMat);
+      bay.position.set(3.65, 1.4, bz);
+      paddock.add(bay);
+      const header = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 7.2), bayHeaderMat);
+      header.position.set(3.75, 3.02, bz);
+      paddock.add(header);
+    }
+    const pier = new THREE.Mesh(pierGeo, canopyMat);
+    pier.position.set(3.95, 1.67, b);
+    paddock.add(pier);
   }
 
+  // Cantilevered pit-lane service overhang + upper Paddock Club smoked glass deck
+  const lowerCanopy = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 84.4), canopyMat);
+  lowerCanopy.position.set(5.1, 3.48, 0);
+  paddock.add(lowerCanopy);
+
   const glassStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(9.65, 1.6, 54),
-    new THREE.MeshStandardMaterial({ color: 0x223654, emissive: 0x102036, roughness: 0.15, metalness: 0.85 })
+    new THREE.BoxGeometry(9.4, 2.25, 80),
+    new THREE.MeshStandardMaterial({ color: 0x264469, emissive: 0x1b3759, emissiveIntensity: 0.55, roughness: 0.14, metalness: 0.82 })
   );
-  glassStrip.position.y = 4.2;
+  glassStrip.position.set(-0.95, 5.05, 0);
   paddock.add(glassStrip);
 
+  // Rooftop canopy overhang + racing red fascia
+  const upperCanopy = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.45, 85.0), canopyMat);
+  upperCanopy.position.set(-0.2, 7.75, 0);
+  paddock.add(upperCanopy);
+
   const paddockRoofAccent = new THREE.Mesh(
-    new THREE.BoxGeometry(9.9, 0.35, 58.4),
+    new THREE.BoxGeometry(0.28, 0.34, 85.2),
     standTrimMat
   );
-  paddockRoofAccent.position.y = 6.25;
+  paddockRoofAccent.position.set(5.6, 7.82, 0);
   paddock.add(paddockRoofAccent);
+
+  // Monza-style Race Control & Timing Tower facing track at pit complex south end
+  const towerBody = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.7, 17.5, 12), concreteBaseMat);
+  towerBody.position.set(1.2, 8.75, -45.5);
+  paddock.add(towerBody);
+  const towerGlassPod = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.0, 2.6, 12), glassStrip.material);
+  towerGlassPod.position.set(1.2, 14.8, -45.5);
+  paddock.add(towerGlassPod);
+  const towerCrown = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.35, 12), standTrimMat);
+  towerCrown.position.set(1.2, 16.3, -45.5);
+  paddock.add(towerCrown);
+  const towerLED = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 9.2, 1.9),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+  );
+  towerLED.position.set(4.05, 7.5, -45.5);
+  paddock.add(towerLED);
+
   mergeStaticChildMeshes(paddock);
   group.add(paddock);
 

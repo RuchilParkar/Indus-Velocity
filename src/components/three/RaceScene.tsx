@@ -353,20 +353,29 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const weatherMode = activeCampaign?.weather ?? activeTrial?.weather ?? 'dry';
     const isWetWeather = weatherMode === 'wet';
     const timeOfDay = activeCampaign?.timeOfDay ?? activeTrial?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
+    const isAlpine = trackData.biome === 'alpine';
     const fogColor = isWetWeather
       ? 0x3b4554
       : timeOfDay === 'Evening'
-        ? 0x764956
+        ? isAlpine
+          ? 0x8a5b5f
+          : 0x764956
         : timeOfDay === 'Morning'
-          ? 0x9cb9d2
-          : 0xa4c6e2;
+          ? isAlpine
+            ? 0xb8d0e3
+            : 0x9cb9d2
+          : isAlpine
+            ? 0xbcd4e6
+            : 0xa4c6e2;
     const fogDensity = isWetWeather
       ? 0.00072
       : timeOfDay === 'Evening'
-        ? 0.00042
+        ? 0.00046
         : timeOfDay === 'Morning'
-          ? 0.00038
-          : 0.00028;
+          ? 0.00042
+          : isAlpine
+            ? 0.00036
+            : 0.00028;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(fogColor);
@@ -381,15 +390,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const isMobileScreen = width < 768 || isTouchPrimary;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !isLow,
+      antialias: isHigh && !isMobileScreen,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isTouchPrimary ? 1.5 : isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 1.85 : 1.3;
+    const maxDpr = isTouchPrimary ? 1.35 : isLow ? 1 : isMobileScreen ? 1.35 : isHigh ? 1.25 : 1.0;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isWetWeather ? 0.85 : timeOfDay === 'Evening' ? 0.96 : 0.94;
+    renderer.toneMappingExposure = isWetWeather ? 0.88 : timeOfDay === 'Evening' ? 0.98 : 0.95;
     if (!isLow && !isMobileScreen) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -440,14 +449,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     }
     if (!isLow && !isMobileScreen) {
       sun.castShadow = true;
-      const shadowSize = isHigh ? 1024 : 512;
+      const shadowSize = isHigh ? 768 : 512;
       sun.shadow.mapSize.width = shadowSize;
       sun.shadow.mapSize.height = shadowSize;
       sun.shadow.camera.near = 15;
       sun.shadow.camera.far = 145;
-      sun.shadow.bias = -0.0004;
-      sun.shadow.normalBias = 0.02;
-      const d = isHigh ? 24 : 18;
+      sun.shadow.bias = -0.00028;
+      sun.shadow.normalBias = 0.015;
+      const d = isHigh ? 26 : 20;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
@@ -482,7 +491,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       pmremGenerator.compileEquirectangularShader();
       envRT = pmremGenerator.fromEquirectangular(builtTrack.skyTexture);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.22;
+      scene.environmentIntensity = isWetWeather ? 0.58 : 0.24;
       pmremGenerator.dispose();
     }
 
@@ -1806,18 +1815,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           dynResWindowSec += rawDt;
           dynResSumMs += rawDt * 1000;
           dynResSamples += 1;
-          if (dynResWindowSec >= 1.0 && dynResSamples > 0) {
+          if (dynResWindowSec >= 0.6 && dynResSamples > 0) {
             const avgFrameMs = dynResSumMs / dynResSamples;
-            const targetBudgetMs = 20.5;
+            const targetBudgetMs = isMobileScreen ? 29.0 : 14.8;
             if (avgFrameMs > targetBudgetMs) {
               dynLowStreakSec += dynResWindowSec;
               dynHighStreakSec = 0;
-              if (dynLowStreakSec >= 2.0 && dynResScale > 0.7) {
-                dynResScale = Math.max(0.7, +(dynResScale - 0.1).toFixed(2));
+              if (dynLowStreakSec >= 0.8 && dynResScale > 0.72) {
+                dynResScale = Math.max(0.72, +(dynResScale - 0.1).toFixed(2));
                 renderer.setPixelRatio(basePixelRatio * dynResScale);
                 dynLowStreakSec = 0;
               }
-            } else if (avgFrameMs < targetBudgetMs * 0.72 && dynResScale < 1.0) {
+            } else if (avgFrameMs < targetBudgetMs * 0.78 && dynResScale < 1.0) {
               dynHighStreakSec += dynResWindowSec;
               dynLowStreakSec = 0;
               if (dynHighStreakSec >= 3.0) {
@@ -1843,7 +1852,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           fpsWindowSec += rawDt;
           if (fpsWindowSec >= 1.0) {
             const avgFps = fpsFrames / fpsWindowSec;
-            if (avgFps < 40) {
+            if (avgFps < 34) {
               lowFpsStreakSec += 1;
               if (lowFpsStreakSec >= 3) {
                 const nextQuality: GraphicsQuality =
@@ -2725,7 +2734,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       lastJsTimeMs = +(performance.now() - frameStartCpu).toFixed(2);
 
       // Sync HUD ~20 times/sec & expose lightweight perf stats for verification
-      if (now - lastHudSync > 50) {
+      if (now - lastHudSync > 65) {
         lastHudSync = now;
         const frameMsNow = +(frameDt * 1000).toFixed(2);
         (window as unknown as Record<string, unknown>).__indusPerfStats = {
@@ -2787,17 +2796,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           }
         }
 
-        setStoryEventUi({
-          ch4HoldStopActive,
-          ch4HoldStopProgress,
-          ch4RescuedNotice,
-          ch6StrategyChoiceVisible: ch6StrategyPromptShown && ch6StrategyChosen === null,
-          ch6StrategyChosen,
-          ch6ErsFaultActive: ch6ErsFaultTriggered,
-          ch6ErsChargesRemaining,
-          ch6StyxPhase,
-          ch6StyxOutsideProgress,
-        });
+        if (storyChapterRef.current) {
+          setStoryEventUi({
+            ch4HoldStopActive,
+            ch4HoldStopProgress,
+            ch4RescuedNotice,
+            ch6StrategyChoiceVisible: ch6StrategyPromptShown && ch6StrategyChosen === null,
+            ch6StrategyChosen,
+            ch6ErsFaultActive: ch6ErsFaultTriggered,
+            ch6ErsChargesRemaining,
+            ch6StyxPhase,
+            ch6StyxOutsideProgress,
+          });
+        }
 
         const nearestPitInfo = isRealRace ? findNearestPitStation() : null;
         const nearAnyPit =
@@ -2891,6 +2902,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       });
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }

@@ -729,6 +729,15 @@ export function getGradientSkyTexture(
       grad.addColorStop(0.52, '#5e2c6b');
       grad.addColorStop(0.56, '#0d2e4a');
       grad.addColorStop(1, '#090d16');
+    } else if (biome === 'alpine' && timeOfDay === 'Evening') {
+      // Monza Alpine Dusk: deep cobalt zenith fading through warm terracotta-amber horizon glow
+      grad.addColorStop(0, '#0f1c3a');
+      grad.addColorStop(0.26, '#273a64');
+      grad.addColorStop(0.41, '#7a4d62');
+      grad.addColorStop(0.49, '#e08952');
+      grad.addColorStop(0.54, '#f7c888');
+      grad.addColorStop(0.61, '#4c4648');
+      grad.addColorStop(1, '#14191e');
     } else if (biome === 'desert' || timeOfDay === 'Evening') {
       // Abu Dhabi / Sunset dramatic amber-magenta sky
       grad.addColorStop(0, '#0f1633');
@@ -747,13 +756,14 @@ export function getGradientSkyTexture(
       grad.addColorStop(0.6, '#475569');
       grad.addColorStop(1, '#1e293b');
     } else if (biome === 'alpine') {
-      // Italy golden alpine sun
-      grad.addColorStop(0, '#1a4278');
-      grad.addColorStop(0.3, '#447eb8');
-      grad.addColorStop(0.46, '#b7d4e8');
-      grad.addColorStop(0.52, '#ffe0a3');
-      grad.addColorStop(0.58, '#8a8c7a');
-      grad.addColorStop(1, '#1f2822');
+      // Monza / Italy crisp Alpine daylight sky & warm sunlit valley haze
+      grad.addColorStop(0, '#133b72');
+      grad.addColorStop(0.24, '#3674b5');
+      grad.addColorStop(0.42, '#8ac0e3');
+      grad.addColorStop(0.49, '#d6e9f2');
+      grad.addColorStop(0.53, '#f7e5c6');
+      grad.addColorStop(0.59, '#6c7c66');
+      grad.addColorStop(1, '#1d2720');
     } else if (biome === 'cliffs') {
       // Monaco bright Riviera sea haze
       grad.addColorStop(0, '#154d94');
