@@ -79,7 +79,7 @@ export function createSoftSmokeSystem(
   quality: GraphicsQuality,
   sceneTintHex: number
 ): SoftSmokeSystem {
-  const poolSize = quality === 'High' ? 400 : quality === 'Medium' ? 200 : 80;
+  const poolSize = quality === 'High' || quality === 'Ultra' ? 400 : quality === 'Medium' ? 200 : 80;
 
   const positions = new Float32Array(poolSize * 3);
   const colors = new Float32Array(poolSize * 3);

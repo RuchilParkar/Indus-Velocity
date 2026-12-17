@@ -23,6 +23,7 @@ export function clampAnisotropy(
 }
 
 export function getPresetTexSize(quality: GraphicsQuality, highSize = 1024): number {
+  if (quality === 'Ultra') return Math.min(2048, Math.max(highSize, 1024));
   if (quality === 'High') return highSize;
   if (quality === 'Medium') return Math.min(1024, highSize);
   return Math.min(512, highSize);
@@ -120,7 +121,7 @@ function heightToNormalCanvas(
 // ---------- CAR TEXTURES ----------
 
 export function getPaintFlakeNormalMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `car-flake-nrm-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const rng = mulberry32(4117);
@@ -133,14 +134,14 @@ export function getPaintFlakeNormalMap(quality: GraphicsQuality, anisotropy = 4)
 }
 
 export function getCarbonWeaveTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `car-carbon-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const [canvas, ctx] = makeCanvas(size, size);
   if (ctx) {
     ctx.fillStyle = '#111318';
     ctx.fillRect(0, 0, size, size);
-    const cell = quality === 'High' ? 16 : 8;
+    const cell = quality === 'High' || quality === 'Ultra' ? 16 : 8;
     for (let y = 0; y < size; y += cell) {
       for (let x = 0; x < size; x += cell) {
         const phase = ((x + y) / cell) % 2 === 0;
@@ -165,7 +166,7 @@ export function getCarbonWeaveTexture(quality: GraphicsQuality, anisotropy = 4):
 }
 
 export function getTyreTreadNormalMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `car-tyre-nrm-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const rng = mulberry32(9901);
@@ -186,7 +187,7 @@ export function getTyreTreadNormalMap(quality: GraphicsQuality, anisotropy = 4):
 }
 
 export function getTyreRubberTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `car-tyre-albedo-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const rng = mulberry32(5521);
@@ -220,7 +221,7 @@ export function getTyreSidewallDecalTexture(
   quality: GraphicsQuality,
   anisotropy = 4
 ): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `tyre-sidewall-${compoundColor}-${compoundWord}-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const [canvas, ctx] = makeCanvas(size, size);
@@ -279,7 +280,7 @@ export function getSponsorDecalTexture(
   quality: GraphicsQuality,
   anisotropy = 4
 ): THREE.Texture {
-  const w = quality === 'High' ? 512 : 256;
+  const w = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const h = Math.round(w * 0.5);
   const key = `car-decal-${carNumber}-${label}-${accentHex}-${w}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
@@ -443,7 +444,7 @@ export function getGravelTextures(
 }
 
 export function getBarrierTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const w = quality === 'High' ? 1024 : 512;
+  const w = quality === 'High' || quality === 'Ultra' ? 1024 : 512;
   const h = Math.round(w * 0.5);
   const key = `barrier-concrete-${w}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
@@ -488,7 +489,7 @@ export function getBarrierTexture(quality: GraphicsQuality, anisotropy = 4): THR
 }
 
 export function getTyreWallTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `tyre-wall-tex-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const [canvas, ctx] = makeCanvas(size, size);
@@ -512,7 +513,7 @@ export function getTyreWallTexture(quality: GraphicsQuality, anisotropy = 4): TH
 }
 
 export function getCatchFenceTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `catch-fence-alpha-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const [canvas, ctx] = makeCanvas(size, size);
@@ -557,7 +558,7 @@ const SPONSOR_DEFS: Array<{ bg: string; fg: string; accent: string; title: strin
 
 export function getSponsorBannerTexture(variant: number, quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
   const def = SPONSOR_DEFS[Math.abs(variant) % SPONSOR_DEFS.length];
-  const w = quality === 'High' ? 1024 : 512;
+  const w = quality === 'High' || quality === 'Ultra' ? 1024 : 512;
   const h = Math.round(w * 0.25);
   const key = `sponsor-banner-${variant % SPONSOR_DEFS.length}-${w}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
@@ -667,7 +668,7 @@ export function getVegetationBillboardTexture(
 }
 
 export function getNightWindowTowerTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
-  const size = quality === 'High' ? 512 : 256;
+  const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
   const key = `tokyo-tower-win-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const rng = mulberry32(717);
@@ -706,7 +707,7 @@ export function getGradientSkyTexture(
   weather: WeatherMode,
   quality: GraphicsQuality
 ): THREE.Texture {
-  const w = quality === 'High' ? 2048 : quality === 'Medium' ? 1024 : 512;
+  const w = quality === 'High' || quality === 'Ultra' ? 2048 : quality === 'Medium' ? 1024 : 512;
   const h = w / 2;
   const key = `sky-${trackId}-${biome}-${timeOfDay}-${weather}-${w}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;

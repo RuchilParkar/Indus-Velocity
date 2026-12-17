@@ -17,7 +17,7 @@ export type EngineSoundProfile =
   | 'hyper-v12'
   | 'aurora-turbine';
 
-export type GraphicsQuality = 'Low' | 'Medium' | 'High';
+export type GraphicsQuality = 'Low' | 'Medium' | 'High' | 'Ultra';
 
 export type CameraMode = 'Chase' | 'Cockpit' | 'TV Pod' | 'Far Chase';
 

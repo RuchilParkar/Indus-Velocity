@@ -67,7 +67,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const camera = new THREE.PerspectiveCamera(width < height ? 54 : 40, width / height, 0.1, 100);
     camera.position.set(4.5, 1.8, 5.2);
 
-    const isHigh = graphicsQuality === 'High';
+    const isHigh = graphicsQuality === 'High' || graphicsQuality === 'Ultra';
     const isLow = graphicsQuality === 'Low';
     const isTouchPrimary = detectPrimaryTouchDevice();
     const isMobileScreen = width < 768 || isTouchPrimary;

@@ -1346,7 +1346,7 @@ export function buildFormulaCar(
   ];
 
   // Keep close-up detail & dynamic wishbone articulation on hero/showroom cars while keeping 8-car AI grids silky smooth
-  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High');
+  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High' || quality === 'Ultra');
   const articulateSuspension = Boolean(opts.driverLabel || castShadow);
 
   wheelPositions.forEach((pos) => {
@@ -2305,7 +2305,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
 
   const caliperHaloGeo = new THREE.TorusGeometry(0.24, 0.015, 6, 22);
   caliperHaloGeo.rotateY(Math.PI / 2);
-  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High');
+  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High' || quality === 'Ultra');
   const articulateSuspension = Boolean(opts.driverLabel || castShadow);
 
   wheelPositions.forEach((pos) => {
@@ -3215,7 +3215,7 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     { x: 1.0, y: 0.38, z: 1.48, isFront: false },
   ];
 
-  const isHeroCar = Boolean(!isGhost && (opts.driverLabel || castShadow || quality === 'High'));
+  const isHeroCar = Boolean(!isGhost && (opts.driverLabel || castShadow || quality === 'High' || quality === 'Ultra'));
   const articulateSuspension = Boolean(!isGhost && (opts.driverLabel || castShadow));
 
   wheelPositions.forEach((pos) => {
@@ -4032,7 +4032,7 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   rearBarrelGeo.rotateZ(Math.PI / 2);
   const compoundRingGeo = new THREE.TorusGeometry(0.268, 0.016, 6, 24);
   compoundRingGeo.rotateY(Math.PI / 2);
-  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High');
+  const isHeroCar = Boolean(opts.driverLabel || castShadow || quality === 'High' || quality === 'Ultra');
   const articulateSuspension = Boolean(opts.driverLabel || castShadow);
 
   [

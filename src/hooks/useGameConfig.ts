@@ -158,6 +158,14 @@ export function useGameConfig() {
       ...defaults,
       ...loaded,
       touchControlOpacity: Math.min(80, Math.max(25, Number(loaded.touchControlOpacity) || 45)),
+      graphicsQuality: (
+        loaded.graphicsQuality === 'Low' ||
+        loaded.graphicsQuality === 'Medium' ||
+        loaded.graphicsQuality === 'High' ||
+        loaded.graphicsQuality === 'Ultra'
+          ? loaded.graphicsQuality
+          : defaults.graphicsQuality
+      ) as GameSettings['graphicsQuality'],
       skipStoryDialogue: Boolean(loaded.skipStoryDialogue),
       showHadesGhost: loaded.showHadesGhost !== false,
       storyRaceLength: (

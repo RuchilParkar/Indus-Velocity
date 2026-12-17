@@ -9,6 +9,12 @@ import {
 } from './proceduralTextures';
 import { buildTrackEnvironment, TrackEnvironmentController } from './trackEnvironment';
 import { mergeStaticChildMeshes } from './meshBatcher';
+import {
+  applyUltraAntiTileShader,
+  createUltraMonzaRacingLineTexture,
+  getUltraPbrSet,
+  isMonzaUltra,
+} from './ultraAssets';
 
 export interface PitStation {
   id: number;
@@ -44,6 +50,8 @@ export interface BuiltTrack {
   startLights: THREE.Mesh[];
   pitStations: PitStation[];
   skyTexture: THREE.Texture;
+  skyDome?: THREE.Mesh;
+  sunHalo?: THREE.Sprite;
   standPositions: THREE.Vector3[];
   classifySurface: (sIdx: number, lateralSigned: number) => TrackSurfaceType;
   getPuddleFactor: (worldX: number, worldZ: number) => number;
@@ -724,6 +732,7 @@ export function buildCircuitTrack(
   const isMobile = Boolean(options?.isMobile);
   const quality: GraphicsQuality = options?.quality ?? (isMobile ? 'Low' : 'Medium');
   const weather: WeatherMode = options?.weather ?? 'dry';
+  const ultraMonza = isMonzaUltra(track.id, quality);
   const anisotropy = clampAnisotropy(maxAnisotropy, isMobile, quality);
 
   // Scale raw 2D closed centripetal Catmull-Rom spline strictly to real-world length (lengthKm * 1000 m)
@@ -1013,8 +1022,17 @@ export function buildCircuitTrack(
   // Sculpted Parkland Terrain Grid (meets road shoulders smoothly without floating or piercing asphalt) + Outer Horizon Skirt
   const terrainTex = getGrassDetailTexture(track.biome, quality, anisotropy);
   const sculptedSpan = Math.max(2500, maxRadius * 2.75);
+  const ultraGrassGroundPbr = ultraMonza
+    ? getUltraPbrSet(
+        'Grass001',
+        Math.round(sculptedSpan / 18),
+        Math.round(sculptedSpan / 18),
+        anisotropy
+      )
+    : null;
   terrainTex.repeat.set(Math.round(sculptedSpan / 34), Math.round(sculptedSpan / 34));
-  const terrainSegs = quality === 'Low' ? 38 : quality === 'High' ? 68 : 50;
+  const terrainSegs =
+    quality === 'Low' ? 38 : quality === 'Ultra' ? 84 : quality === 'High' ? 68 : 50;
   const groundGeo = new THREE.PlaneGeometry(sculptedSpan, sculptedSpan, terrainSegs, terrainSegs);
   groundGeo.rotateX(-Math.PI / 2);
   {
@@ -1049,12 +1067,19 @@ export function buildCircuitTrack(
     groundGeo.computeVertexNormals();
   }
   const groundMat = new THREE.MeshStandardMaterial({
-    map: terrainTex,
-    color: weather === 'wet' ? 0xb4c0cb : 0xffffff,
-    roughness: weather === 'wet' ? 0.72 : 0.92,
-    metalness: 0.03,
+    map: ultraGrassGroundPbr ? ultraGrassGroundPbr.map : terrainTex,
+    normalMap: ultraGrassGroundPbr ? ultraGrassGroundPbr.normalMap : null,
+    normalScale: ultraGrassGroundPbr ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(1, 1),
+    roughnessMap: ultraGrassGroundPbr ? ultraGrassGroundPbr.roughnessMap : null,
+    color: weather === 'wet' ? 0xb4c0cb : ultraMonza ? 0xeef3e8 : 0xffffff,
+    roughness: weather === 'wet' ? 0.72 : ultraMonza ? 0.94 : 0.92,
+    metalness: ultraMonza ? 0.0 : 0.03,
+    envMapIntensity: ultraMonza ? 0.28 : 1.0,
     vertexColors: true,
   });
+  if (ultraMonza) {
+    applyUltraAntiTileShader(groundMat, { macroVariation: 0.14, secondaryScale: 0.43 });
+  }
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(trackCenterX, 0, trackCenterZ);
   ground.receiveShadow = true;
@@ -1063,7 +1088,7 @@ export function buildCircuitTrack(
   const horizonSkirtGeo = new THREE.RingGeometry(sculptedSpan * 0.47, skyRadius * 0.96, 40, 1);
   horizonSkirtGeo.rotateX(-Math.PI / 2);
   const horizonSkirtMat = new THREE.MeshStandardMaterial({
-    color: weather === 'wet' ? 0x1c2825 : isAlpineBiome ? 0x263a28 : 0x263326,
+    color: weather === 'wet' ? 0x1c2825 : ultraMonza ? 0x34462c : isAlpineBiome ? 0x263a28 : 0x263326,
     roughness: 0.96,
     metalness: 0.0,
   });
@@ -1086,14 +1111,22 @@ export function buildCircuitTrack(
   }
 
   // Sculpted Terrain Embankment Shoulders (outside runoff, meets sculpted terrain smoothly)
+  const ultraGrassBankPbr = ultraMonza ? getUltraPbrSet('Grass001', 1, 1, anisotropy) : null;
   const bankMat = new THREE.MeshStandardMaterial({
-    map: terrainTex,
-    color: weather === 'wet' ? 0xb4c0cb : 0xffffff,
-    roughness: weather === 'wet' ? 0.74 : 0.92,
-    metalness: 0.03,
+    map: ultraGrassBankPbr ? ultraGrassBankPbr.map : terrainTex,
+    normalMap: ultraGrassBankPbr ? ultraGrassBankPbr.normalMap : null,
+    normalScale: ultraGrassBankPbr ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(1, 1),
+    roughnessMap: ultraGrassBankPbr ? ultraGrassBankPbr.roughnessMap : null,
+    color: weather === 'wet' ? 0xb4c0cb : ultraMonza ? 0xeef3e8 : 0xffffff,
+    roughness: weather === 'wet' ? 0.74 : ultraMonza ? 0.94 : 0.92,
+    metalness: ultraMonza ? 0.0 : 0.03,
+    envMapIntensity: ultraMonza ? 0.28 : 1.0,
     vertexColors: true,
   });
-  const bankRepeat = Math.max(1, Math.round(totalLength / 42));
+  if (ultraMonza) {
+    applyUltraAntiTileShader(bankMat, { macroVariation: 0.1, secondaryScale: 0.43 });
+  }
+  const bankRepeat = Math.max(1, Math.round(totalLength / (ultraMonza ? 18 : 42)));
   const bankInnerCol = new THREE.Color(0.84, 0.85, 0.80);
   const bankOuterCol = new THREE.Color(0.96, 0.97, 0.93);
   const bankClamp = (x: number, z: number) => getTerrainY(x, z) - 0.02;
@@ -1188,22 +1221,46 @@ export function buildCircuitTrack(
   const isWet = weather === 'wet';
   const asphaltMaps = createAsphaltMaps(anisotropy, quality === 'Low' ? 512 : 1024);
   const asphaltMacroTex = createAsphaltMacroTexture(anisotropy);
+  const ultraAsphaltPbr = ultraMonza ? getUltraPbrSet('Asphalt023S', 1, 1, anisotropy) : null;
+  const ultraRubberTex = ultraMonza
+    ? createUltraMonzaRacingLineTexture(tangents, binormals, totalLength, track.trackWidth, anisotropy)
+    : null;
   const asphaltRepeatV = Math.max(1, Math.round(totalLength / 4.0));
   const asphaltRepeatU = track.trackWidth / 4.0;
   const asphaltMacroRepeatV = Math.max(1, Math.round(totalLength / 50.0));
   const asphaltMat = new THREE.MeshStandardMaterial({
-    map: asphaltMaps.map,
-    normalMap: asphaltMaps.normalMap,
-    normalScale: new THREE.Vector2(isWet ? 0.68 : 0.82, isWet ? 0.68 : 0.82),
-    roughnessMap: asphaltMaps.roughnessMap,
+    map: ultraAsphaltPbr ? ultraAsphaltPbr.map : asphaltMaps.map,
+    normalMap: ultraAsphaltPbr ? ultraAsphaltPbr.normalMap : asphaltMaps.normalMap,
+    normalScale: new THREE.Vector2(
+      isWet ? 0.68 : ultraMonza ? 0.96 : 0.82,
+      isWet ? 0.68 : ultraMonza ? 0.96 : 0.82
+    ),
+    roughnessMap: ultraAsphaltPbr ? ultraAsphaltPbr.roughnessMap : asphaltMaps.roughnessMap,
     roughness: isWet ? 0.54 : 0.92,
     metalness: isWet ? 0.08 : 0.0,
-    envMapIntensity: isWet ? (quality === 'High' ? 0.72 : 0.45) : 0.18,
-    color: isWet ? 0xd4dbe3 : 0xffffff,
+    envMapIntensity: isWet
+      ? quality === 'High' || quality === 'Ultra'
+        ? 0.78
+        : 0.45
+      : ultraMonza
+        ? 0.14
+        : 0.18,
+    color: isWet ? (ultraMonza ? 0x9aa2ab : 0xd4dbe3) : ultraMonza ? 0x6c6f74 : 0xffffff,
   });
-  asphaltMat.customProgramCacheKey = () => (isWet ? 'asphalt_macro_wet_v2' : 'asphalt_macro_v1');
+  asphaltMat.customProgramCacheKey = () =>
+    ultraMonza
+      ? isWet
+        ? 'asphalt_ultra_monza_wet_v1'
+        : 'asphalt_ultra_monza_dry_v1'
+      : isWet
+        ? 'asphalt_macro_wet_v2'
+        : 'asphalt_macro_v1';
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uMacroMap = { value: asphaltMacroTex };
+    if (ultraMonza && ultraRubberTex) {
+      shader.uniforms.uMonzaRubberMap = { value: ultraRubberTex };
+      shader.uniforms.uLapRepeat = { value: new THREE.Vector2(asphaltRepeatU, asphaltRepeatV) };
+    }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <uv_pars_vertex>',
@@ -1216,27 +1273,107 @@ varying vec2 vMacroUv;`
         `#include <uv_vertex>
 vMacroUv = aMacroUv;`
       );
-    const roughnessLine = isWet
-      ? 'roughnessFactor = clamp( roughnessFactor * mix( 0.28, 0.94, macroTexel.a ), 0.16, 0.92 );'
-      : 'roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78, 1.0 );';
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <map_pars_fragment>',
-        `#include <map_pars_fragment>
+
+    if (ultraMonza && ultraRubberTex) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `#include <common>
+            float ultraAsphaltBlend(vec2 uv) {
+              float w1 = sin(uv.x * 0.37 + sin(uv.y * 0.23) * 1.4);
+              float w2 = cos(uv.y * 0.31 - cos(uv.x * 0.19) * 1.3);
+              return smoothstep(-0.75, 0.75, w1 * 0.55 + w2 * 0.45);
+            }
+            vec2 ultraAsphaltRotUv(vec2 uv) {
+              const mat2 rot = mat2(0.7986355, -0.601815, 0.601815, 0.7986355);
+              return rot * (uv * 0.47) + vec2(0.29, 0.73);
+            }
+          `
+        )
+        .replace(
+          '#include <map_pars_fragment>',
+          `#include <map_pars_fragment>
+uniform sampler2D uMacroMap;
+uniform sampler2D uMonzaRubberMap;
+uniform vec2 uLapRepeat;
+varying vec2 vMacroUv;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
+          #ifdef USE_MAP
+            vec2 uAspA = vMapUv;
+            vec2 uAspB = ultraAsphaltRotUv(uAspA);
+            float uAspMix = ultraAsphaltBlend(uAspA);
+            vec4 sampledDiffuseColor = mix(texture2D(map, uAspA), texture2D(map, uAspB), uAspMix * 0.46);
+            diffuseColor *= sampledDiffuseColor;
+          #endif
+          vec4 macroTexel = texture2D( uMacroMap, vMacroUv );
+          diffuseColor.rgb *= clamp( macroTexel.rgb * 2.0, 0.76, 1.20 );
+          vec2 lapUv = vec2( clamp(vMapUv.x / uLapRepeat.x, 0.001, 0.999), fract(vMapUv.y / uLapRepeat.y) );
+          vec4 rubberTexel = texture2D( uMonzaRubberMap, lapUv );
+          diffuseColor.rgb *= rubberTexel.r * (1.0 - rubberTexel.g * 0.38);
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.12 + vec3(0.014), rubberTexel.b * 0.40 );
+          `
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          /* glsl */ `
+          float roughnessFactor = roughness;
+          #ifdef USE_ROUGHNESSMAP
+            vec2 uAspRA = vRoughnessMapUv;
+            vec2 uAspRB = ultraAsphaltRotUv(uAspRA);
+            float uAspRMix = ultraAsphaltBlend(uAspRA);
+            vec4 texelRoughness = mix(texture2D(roughnessMap, uAspRA), texture2D(roughnessMap, uAspRB), uAspRMix * 0.46);
+            roughnessFactor *= texelRoughness.g;
+          #endif
+          roughnessFactor = clamp(
+            roughnessFactor * rubberTexel.a * ${isWet ? 'mix(0.26, 0.94, macroTexel.a)' : 'mix(0.88, 1.04, macroTexel.a)'},
+            ${isWet ? '0.16' : '0.62'},
+            ${isWet ? '0.92' : '1.0'}
+          );
+          `
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `
+          #ifdef USE_NORMALMAP_TANGENTSPACE
+            vec2 uAspNA = vNormalMapUv;
+            vec2 uAspNB = ultraAsphaltRotUv(uAspNA);
+            float uAspNMix = ultraAsphaltBlend(uAspNA);
+            vec3 aspNA = texture2D(normalMap, uAspNA).xyz * 2.0 - 1.0;
+            vec3 aspNB = texture2D(normalMap, uAspNB).xyz * 2.0 - 1.0;
+            const mat2 invRotAsp = mat2(0.7986355, 0.601815, -0.601815, 0.7986355);
+            aspNB.xy = invRotAsp * aspNB.xy;
+            vec3 mapN = normalize(mix(aspNA, aspNB, uAspNMix * 0.46));
+            mapN.xy *= normalScale;
+            normal = normalize( tbn * mapN );
+          #endif
+          `
+        );
+    } else {
+      const roughnessLine = isWet
+        ? 'roughnessFactor = clamp( roughnessFactor * mix( 0.28, 0.94, macroTexel.a ), 0.16, 0.92 );'
+        : 'roughnessFactor = clamp( roughnessFactor * mix( 0.88, 1.04, macroTexel.a ), 0.78, 1.0 );';
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_pars_fragment>',
+          `#include <map_pars_fragment>
 uniform sampler2D uMacroMap;
 varying vec2 vMacroUv;`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
 vec4 macroTexel = texture2D( uMacroMap, vMacroUv );
 diffuseColor.rgb *= clamp( macroTexel.rgb * 2.0, 0.72, 1.24 );`
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
 ${roughnessLine}`
-      );
+        );
+    }
   };
   const roadGeo = createRibbonGeometry(
     samples,
@@ -1259,16 +1396,37 @@ ${roughnessLine}`
 
   // Layer 2: Continuous 3D Matte Kerbs generated from exact same road edge points & frames (zero gaps/overlap)
   const kerbTex = createKerbTexture(track.kerbColorA, track.kerbColorB, anisotropy);
+  const ultraKerbPbr = ultraMonza ? getUltraPbrSet('PaintedPlaster017', 2, 1, anisotropy) : null;
   const kerbRepeat = Math.max(1, Math.round(totalLength / 5.5));
   const kerbMat = new THREE.MeshStandardMaterial({
     map: kerbTex,
-    roughness: weather === 'wet' ? 0.42 : 0.62,
-    metalness: 0.04,
-    envMapIntensity: 0.22,
+    normalMap: ultraKerbPbr ? ultraKerbPbr.normalMap : null,
+    normalScale: ultraKerbPbr ? new THREE.Vector2(0.75, 0.75) : new THREE.Vector2(1, 1),
+    roughnessMap: ultraKerbPbr ? ultraKerbPbr.roughnessMap : null,
+    roughness: weather === 'wet' ? 0.42 : ultraMonza ? 0.7 : 0.62,
+    metalness: ultraMonza ? 0.02 : 0.04,
+    envMapIntensity: ultraMonza ? 0.28 : 0.22,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  if (ultraMonza && ultraKerbPbr) {
+    kerbMat.customProgramCacheKey = () => 'kerb_ultra_monza_v1';
+    kerbMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uKerbDetailMap = { value: ultraKerbPbr.map };
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_pars_fragment>',
+          `#include <map_pars_fragment>\nuniform sampler2D uKerbDetailMap;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+vec3 kerbGrain = texture2D( uKerbDetailMap, vMapUv * vec2(1.0, 2.3) ).rgb;
+diffuseColor.rgb *= mix( vec3(1.0), kerbGrain * 1.15, 0.42 );`
+        );
+    };
+  }
   const leftKerbGeo = createRibbonGeometry(
     samples,
     normals,
@@ -1341,13 +1499,36 @@ ${roughnessLine}`
 
   // Continuous Concrete Barriers with Seams, Red/White Rail & Dirt Grime Gradient
   const barrierTex = getBarrierTexture(quality, anisotropy);
-  const barrierRepeat = Math.max(1, Math.round(totalLength / 8));
+  const ultraConcretePbr = ultraMonza ? getUltraPbrSet('Concrete034', 1, 1, anisotropy) : null;
+  const barrierRepeat = Math.max(1, Math.round(totalLength / (ultraMonza ? 5.5 : 8)));
   const barrierMat = new THREE.MeshStandardMaterial({
     map: barrierTex,
-    roughness: 0.58,
-    metalness: 0.24,
+    normalMap: ultraConcretePbr ? ultraConcretePbr.normalMap : null,
+    normalScale: ultraConcretePbr ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(1, 1),
+    roughnessMap: ultraConcretePbr ? ultraConcretePbr.roughnessMap : null,
+    roughness: ultraMonza ? 0.82 : 0.58,
+    metalness: ultraMonza ? 0.08 : 0.24,
+    envMapIntensity: ultraMonza ? 0.24 : 1.0,
     side: THREE.DoubleSide,
   });
+  if (ultraMonza && ultraConcretePbr) {
+    barrierMat.customProgramCacheKey = () => 'concrete_ultra_monza_v1';
+    barrierMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uConcreteDetailMap = { value: ultraConcretePbr.map };
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_pars_fragment>',
+          `#include <map_pars_fragment>\nuniform sampler2D uConcreteDetailMap;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+vec3 cA = texture2D( uConcreteDetailMap, vMapUv * vec2(1.4, 1.0) ).rgb;
+vec3 cB = texture2D( uConcreteDetailMap, vMapUv * vec2(0.61, 0.87) + vec2(0.37, 0.19) ).rgb;
+diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
+        );
+    };
+  }
   const leftWallGeo = createBarrierWallGeometry(
     samples,
     normals,
@@ -2093,6 +2274,7 @@ ${roughnessLine}`
       asphaltMaps.normalMap,
       asphaltMaps.roughnessMap,
       asphaltMacroTex,
+      ultraRubberTex,
       edgeTex,
       kerbTex,
       checkerTex,
@@ -2131,6 +2313,8 @@ ${roughnessLine}`
     startLights,
     pitStations,
     skyTexture: skyTex,
+    skyDome,
+    sunHalo,
     standPositions: trackEnv.standPositions,
     classifySurface,
     getPuddleFactor,

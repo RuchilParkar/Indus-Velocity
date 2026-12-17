@@ -47,6 +47,7 @@ const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; desc: string }> = [
   { id: 'Low', desc: '1.0x render scale, shadows off for integrated GPUs' },
   { id: 'Medium', desc: '1.35x scale with antialiasing, balanced clarity' },
   { id: 'High', desc: 'Full resolution, antialiasing, and dynamic shadows' },
+  { id: 'Ultra', desc: 'HDRI skies & IBL, cascaded shadows, AO, bloom & PBR (Monza)' },
 ];
 
 const CAMERA_MODES: Array<{ id: CameraMode; desc: string }> = [
@@ -192,7 +193,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {GRAPHICS_OPTIONS.map((opt) => {
                 const active = settings.graphicsQuality === opt.id;
                 return (

@@ -10,6 +10,7 @@ import {
   getTyreWallTexture,
   getVegetationBillboardTexture,
 } from './proceduralTextures';
+import { applyUltraAntiTileShader, getUltraPbrSet, isMonzaUltra } from './ultraAssets';
 
 export interface TrackEnvironmentController {
   standPositions: THREE.Vector3[];
@@ -138,7 +139,8 @@ export function buildTrackEnvironment(params: {
   const terrainY = (x: number, z: number): number => (getTerrainY ? getTerrainY(x, z) : groundY);
 
   const isLow = quality === 'Low';
-  const isHigh = quality === 'High';
+  const isHigh = quality === 'High' || quality === 'Ultra';
+  const ultraMonza = isMonzaUltra(track.id, quality);
   const sampleCount = samples.length;
   const up = new THREE.Vector3(0, 1, 0);
   const dummy = new THREE.Object3D();
@@ -199,16 +201,22 @@ export function buildTrackEnvironment(params: {
   const gravelTextures = getGravelTextures(track.biome, quality, anisotropy);
   gravelTextures.map.repeat.set(2, 4);
   gravelTextures.normalMap.repeat.set(2, 4);
+  const ultraGravelPbr = ultraMonza ? getUltraPbrSet('Gravel021', 2.4, 4.8, anisotropy) : null;
   const gravelMat = new THREE.MeshStandardMaterial({
-    map: gravelTextures.map,
-    normalMap: gravelTextures.normalMap,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    roughness: 0.96,
+    map: ultraGravelPbr ? ultraGravelPbr.map : gravelTextures.map,
+    normalMap: ultraGravelPbr ? ultraGravelPbr.normalMap : gravelTextures.normalMap,
+    normalScale: new THREE.Vector2(ultraMonza ? 1.28 : 1.15, ultraMonza ? 1.28 : 1.15),
+    roughnessMap: ultraGravelPbr ? ultraGravelPbr.roughnessMap : null,
+    roughness: weather === 'wet' && ultraMonza ? 0.68 : 0.96,
     metalness: 0.0,
+    envMapIntensity: ultraMonza ? 0.25 : 1.0,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  if (ultraMonza) {
+    applyUltraAntiTileShader(gravelMat, { macroVariation: 0.14, secondaryScale: 0.47 });
+  }
   materialCount++;
 
   // Build contoured curved BufferGeometry ribbon runs per contiguous corner gravel trap

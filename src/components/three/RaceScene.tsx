@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FORMULA_CARS, TYRE_COMPOUNDS, getCarById, getUpgradedCarSpecs } from '../../data/cars';
 import { getHelmetColors, NR_CHARACTER_PROFILE } from '../../data/characters';
 import { getTrackById } from '../../data/tracks';
@@ -14,6 +20,12 @@ import {
 import { createSoftSmokeSystem } from '../../engine/smokeParticles';
 import { clampAnisotropy, getCachedTextureMemoryBytes } from '../../engine/proceduralTextures';
 import { buildCircuitTrack, PitStation, TrackFrameSample } from '../../engine/trackBuilder';
+import {
+  isMonzaUltra,
+  loadMonzaHdri,
+  setupCsmMaterialSafely,
+  waitForUltraPbrReady,
+} from '../../engine/ultraAssets';
 import { soundEngine } from '../../audio/soundEngine';
 import {
   createRacingGamepadReader,
@@ -386,29 +398,71 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const isPortrait = width < height;
     const camera = new THREE.PerspectiveCamera(isPortrait ? 74 : 64, width / height, 0.15, 5500);
 
-    const isLow = settingsRef.current.graphicsQuality === 'Low';
-    const isHigh = settingsRef.current.graphicsQuality === 'High';
+    const qualityPreset = settingsRef.current.graphicsQuality;
+    const isLow = qualityPreset === 'Low';
+    const isHigh = qualityPreset === 'High' || qualityPreset === 'Ultra';
+    const isUltraMonza = isMonzaUltra(trackData.id, qualityPreset);
     const isTouchPrimary = detectPrimaryTouchDevice();
     const isMobileScreen = width < 768 || isTouchPrimary;
 
+    // Tune Monza Ultra distance haze to match the PolyHaven HDRI horizons per time of day
+    if (isUltraMonza) {
+      const ultraFogColor = isWetWeather
+        ? 0x6c7a89
+        : timeOfDay === 'Evening'
+          ? 0xd69d78
+          : timeOfDay === 'Morning'
+            ? 0xd6c7b4
+            : 0xb5cce2;
+      const ultraFogDensity = isWetWeather
+        ? 0.00078
+        : timeOfDay === 'Evening'
+          ? 0.00052
+          : timeOfDay === 'Morning'
+            ? 0.00048
+            : 0.00038;
+      scene.background = new THREE.Color(ultraFogColor);
+      scene.fog = new THREE.FogExp2(ultraFogColor, ultraFogDensity);
+    }
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: isHigh && !isMobileScreen,
+      antialias: isHigh && !isMobileScreen && !isUltraMonza,
       powerPreference: 'high-performance',
     });
-    const maxDpr = isTouchPrimary ? 1.35 : isLow ? 1 : isMobileScreen ? 1.35 : isHigh ? 1.25 : 1.0;
+    const maxDpr = isTouchPrimary
+      ? 1.35
+      : isLow
+        ? 1
+        : isMobileScreen
+          ? 1.35
+          : qualityPreset === 'Ultra'
+            ? 1.5
+            : isHigh
+              ? 1.25
+              : 1.0;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = isWetWeather ? 0.88 : timeOfDay === 'Evening' ? 0.98 : 0.95;
-    if (!isLow && !isMobileScreen) {
+    renderer.toneMappingExposure = isWetWeather
+      ? 0.88
+      : isUltraMonza
+        ? timeOfDay === 'Evening'
+          ? 0.96
+          : timeOfDay === 'Morning'
+            ? 0.94
+            : 0.92
+        : timeOfDay === 'Evening'
+          ? 0.98
+          : 0.95;
+    if ((!isLow && !isMobileScreen) || isUltraMonza) {
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
 
     container.appendChild(renderer.domElement);
 
-    // Time-of-Day Natural Track Lighting: Low-intensity Hemisphere + Single Warm Directional Sun
+    // Time-of-Day Natural Track Lighting: Low-intensity Hemisphere + Single Warm Directional Sun (or CSM on Monza Ultra)
     const hemiSky = isWetWeather
       ? 0x7a8a9e
       : timeOfDay === 'Evening'
@@ -427,7 +481,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const hemi = new THREE.HemisphereLight(
       hemiSky,
       hemiGround,
-      isMobileScreen ? baseHemiIntensity + 0.2 : baseHemiIntensity
+      isUltraMonza ? baseHemiIntensity * 0.72 : isMobileScreen ? baseHemiIntensity + 0.2 : baseHemiIntensity
     );
     scene.add(hemi);
 
@@ -438,10 +492,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         : timeOfDay === 'Morning'
           ? 0xffe7c4
           : 0xfff5e4;
-    const sun = new THREE.DirectionalLight(
-      sunColor,
-      isWetWeather ? 1.1 : timeOfDay === 'Evening' ? 2.45 : timeOfDay === 'Morning' ? 2.2 : 2.35
-    );
+    const sunIntensity = isWetWeather
+      ? 1.1
+      : timeOfDay === 'Evening'
+        ? 2.45
+        : timeOfDay === 'Morning'
+          ? 2.2
+          : 2.35;
+    const sun = new THREE.DirectionalLight(sunColor, sunIntensity);
     if (timeOfDay === 'Evening') {
       sun.position.set(-85, 38, -62);
     } else if (timeOfDay === 'Morning') {
@@ -449,28 +507,52 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     } else {
       sun.position.set(48, 72, 36);
     }
-    if (!isLow && !isMobileScreen) {
-      sun.castShadow = true;
-      const shadowSize = isHigh ? 768 : 512;
-      sun.shadow.mapSize.width = shadowSize;
-      sun.shadow.mapSize.height = shadowSize;
-      sun.shadow.camera.near = 15;
-      sun.shadow.camera.far = 145;
-      sun.shadow.bias = -0.00028;
-      sun.shadow.normalBias = 0.015;
-      const d = isHigh ? 26 : 20;
-      sun.shadow.camera.left = -d;
-      sun.shadow.camera.right = d;
-      sun.shadow.camera.top = d;
-      sun.shadow.camera.bottom = -d;
-    }
     const sunOffset = sun.position.clone();
-    scene.add(sun);
-    scene.add(sun.target);
+
+    let csm: CSM | null = null;
+    let prevCsmFov = camera.fov;
+    if (isUltraMonza) {
+      csm = new CSM({
+        maxFar: 220,
+        cascades: 3,
+        mode: 'practical',
+        parent: scene,
+        shadowMapSize: 2048,
+        shadowBias: -0.00025,
+        lightMargin: 60,
+        lightNear: 1,
+        lightFar: 420,
+        lightDirection: sunOffset.clone().negate().normalize(),
+        lightIntensity: isWetWeather ? 1.25 : sunIntensity,
+        camera,
+      });
+      csm.fade = true;
+      csm.lights.forEach((l) => {
+        l.color.setHex(sunColor);
+        l.shadow.normalBias = 0.018;
+      });
+    } else {
+      if (!isLow && !isMobileScreen) {
+        sun.castShadow = true;
+        const shadowSize = isHigh ? 768 : 512;
+        sun.shadow.mapSize.width = shadowSize;
+        sun.shadow.mapSize.height = shadowSize;
+        sun.shadow.camera.near = 15;
+        sun.shadow.camera.far = 145;
+        sun.shadow.bias = -0.00028;
+        sun.shadow.normalBias = 0.015;
+        const d = isHigh ? 26 : 20;
+        sun.shadow.camera.left = -d;
+        sun.shadow.camera.right = d;
+        sun.shadow.camera.top = d;
+        sun.shadow.camera.bottom = -d;
+      }
+      scene.add(sun);
+      scene.add(sun.target);
+    }
 
     // Build Circuit (preset-scaled textures, anisotropy capped per device/preset, wet weather, animated crowd & biomes)
     const isRealRace = raceConfig.raceCategory === 'Real Race';
-    const qualityPreset = settingsRef.current.graphicsQuality;
     const carAniso = clampAnisotropy(
       renderer.capabilities.getMaxAnisotropy(),
       isMobileScreen,
@@ -486,9 +568,62 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     );
     scene.add(builtTrack.group);
 
-    // Low-intensity sky environment map on desktop (skipped on mobile for GPU performance)
+    // Sky & Image-Based Lighting: CC0 PolyHaven HDRI sky + IBL for Monza Ultra; fallback PMREM sky for other presets
     let envRT: THREE.WebGLRenderTarget | null = null;
-    if (!isMobileScreen) {
+    let ultraComposer: EffectComposer | null = null;
+    let gtaoPass: GTAOPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    let ultraDisposed = false;
+
+    if (isUltraMonza) {
+      (window as unknown as Record<string, unknown>).__indusUltraReady = false;
+      const pmremFallback = new THREE.PMREMGenerator(renderer);
+      pmremFallback.compileEquirectangularShader();
+      envRT = pmremFallback.fromEquirectangular(builtTrack.skyTexture);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = isWetWeather ? 0.72 : 0.42;
+      pmremFallback.dispose();
+
+      const hdriPromise = loadMonzaHdri(timeOfDay)
+        .then((hdrTex) => {
+          if (ultraDisposed) return;
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          pmrem.compileEquirectangularShader();
+          const nextEnvRT = pmrem.fromEquirectangular(hdrTex);
+          pmrem.dispose();
+          envRT?.dispose();
+          envRT = nextEnvRT;
+          scene.environment = nextEnvRT.texture;
+          scene.environmentIntensity = isWetWeather
+            ? 0.85
+            : timeOfDay === 'Evening'
+              ? 0.74
+              : timeOfDay === 'Morning'
+                ? 0.68
+                : 0.64;
+          scene.background = hdrTex;
+          scene.backgroundBlurriness = isWetWeather ? 0.16 : 0.0;
+          scene.backgroundIntensity = isWetWeather
+            ? 0.56
+            : timeOfDay === 'Evening'
+              ? 0.92
+              : timeOfDay === 'Morning'
+                ? 0.95
+                : 1.0;
+          if (builtTrack.skyDome) builtTrack.skyDome.visible = false;
+          if (builtTrack.sunHalo) builtTrack.sunHalo.visible = false;
+        })
+        .catch(() => {
+          // Keep gradient sky fallback if HDRI fetch fails offline
+        });
+
+      void Promise.all([hdriPromise, waitForUltraPbrReady()]).then(() => {
+        if (!ultraDisposed) {
+          (window as unknown as Record<string, unknown>).__indusUltraReady = true;
+        }
+      });
+    } else if (!isMobileScreen) {
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       pmremGenerator.compileEquirectangularShader();
       envRT = pmremGenerator.fromEquirectangular(builtTrack.skyTexture);
@@ -1025,6 +1160,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr) * dynResScale);
       renderer.setSize(w, h);
+      if (ultraComposer) {
+        ultraComposer.setPixelRatio(renderer.getPixelRatio());
+        ultraComposer.setSize(w, h);
+      }
+      if (csm) {
+        csm.updateFrustums();
+        prevCsmFov = camera.fov;
+      }
       if ((isTouchPrimary || w <= 900) && h > w && !resultsReported) {
         setIsPaused(true);
       }
@@ -1163,6 +1306,56 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     // Soft billboard tyre smoke/dust/spray particle system (pooled before shader compile!)
     const smokeSystem = createSoftSmokeSystem(scene, qualityPreset, sunColor);
 
+    // Attach Cascaded Shadow Maps + EffectComposer (GTAO + Subtle Bloom + Filmic Output) for Monza Ultra
+    if (isUltraMonza && csm) {
+      const patchedMaterials = new Set<THREE.Material>();
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (m instanceof THREE.MeshStandardMaterial && !patchedMaterials.has(m)) {
+            patchedMaterials.add(m);
+            setupCsmMaterialSafely(csm!, m);
+          }
+        });
+      });
+
+      const curPr = renderer.getPixelRatio();
+      const rt = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.round(width * curPr)),
+        Math.max(1, Math.round(height * curPr)),
+        {
+          type: THREE.HalfFloatType,
+          samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+        }
+      );
+      ultraComposer = new EffectComposer(renderer, rt);
+      ultraComposer.setPixelRatio(curPr);
+      ultraComposer.setSize(width, height);
+      ultraComposer.addPass(new RenderPass(scene, camera));
+
+      gtaoPass = new GTAOPass(scene, camera, width, height);
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.46;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.42,
+        distanceExponent: 1.5,
+        thickness: 1.0,
+        scale: 1.0,
+        samples: 12,
+        distanceFallOff: 0.85,
+      });
+      ultraComposer.addPass(gtaoPass);
+
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.16, 0.42, 0.94);
+      const bloomUniforms = bloomPass.highPassUniforms as Record<string, THREE.IUniform | undefined>;
+      if (bloomUniforms.smoothWidth) bloomUniforms.smoothWidth.value = 0.06;
+      ultraComposer.addPass(bloomPass);
+
+      outputPass = new OutputPass();
+      ultraComposer.addPass(outputPass);
+    }
+
     // Pre-align initial camera, shadows & compile ALL shaders/textures before countdown ends
     {
       const fwdX = Math.sin(playerState.heading);
@@ -1182,14 +1375,22 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       );
       camera.position.copy(smoothCamPos);
       camera.lookAt(smoothCamLook);
+      camera.updateMatrixWorld();
       camInitialized = true;
-      if (sun.castShadow) {
+      if (csm) {
+        csm.updateFrustums();
+        csm.update();
+      } else if (sun.castShadow) {
         sun.position.copy(playerState.pos).add(sunOffset);
         sun.target.position.copy(playerState.pos);
         sun.target.updateMatrixWorld();
       }
       renderer.compile(scene, camera);
-      renderer.render(scene, camera);
+      if (ultraComposer) {
+        ultraComposer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
     }
 
     const FIXED_DT = 1 / 120;
@@ -1815,6 +2016,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let smoothedSteer = 0;
     let currentSurfaceForFx: 'asphalt' | 'kerb' | 'runoff' | 'gravel' | 'grass' = 'asphalt';
     const basePixelRatio = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const applyDynPixelRatio = (scale: number) => {
+      renderer.setPixelRatio(basePixelRatio * scale);
+      if (ultraComposer) {
+        const curW = container.clientWidth || window.innerWidth;
+        const curH = container.clientHeight || window.innerHeight;
+        ultraComposer.setPixelRatio(renderer.getPixelRatio());
+        ultraComposer.setSize(curW, curH);
+      }
+    };
 
     const animate = (now: number) => {
       const frameStartCpu = performance.now();
@@ -1849,7 +2059,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               dynHighStreakSec = 0;
               if (dynLowStreakSec >= 0.8 && dynResScale > 0.72) {
                 dynResScale = Math.max(0.72, +(dynResScale - 0.1).toFixed(2));
-                renderer.setPixelRatio(basePixelRatio * dynResScale);
+                applyDynPixelRatio(dynResScale);
                 dynLowStreakSec = 0;
               }
             } else if (avgFrameMs < targetBudgetMs * 0.78 && dynResScale < 1.0) {
@@ -1857,7 +2067,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               dynLowStreakSec = 0;
               if (dynHighStreakSec >= 3.0) {
                 dynResScale = Math.min(1.0, +(dynResScale + 0.05).toFixed(2));
-                renderer.setPixelRatio(basePixelRatio * dynResScale);
+                applyDynPixelRatio(dynResScale);
                 dynHighStreakSec = 0;
               }
             } else {
@@ -1870,7 +2080,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           }
         } else if (dynResScale !== 1.0) {
           dynResScale = 1.0;
-          renderer.setPixelRatio(basePixelRatio);
+          applyDynPixelRatio(1.0);
         }
 
         if (activeWatchdogQuality !== 'Low') {
@@ -1882,12 +2092,27 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               lowFpsStreakSec += 1;
               if (lowFpsStreakSec >= 3) {
                 const nextQuality: GraphicsQuality =
-                  activeWatchdogQuality === 'High' ? 'Medium' : 'Low';
+                  activeWatchdogQuality === 'Ultra'
+                    ? 'High'
+                    : activeWatchdogQuality === 'High'
+                      ? 'Medium'
+                      : 'Low';
                 activeWatchdogQuality = nextQuality;
                 lowFpsStreakSec = 0;
-                renderer.setPixelRatio(1);
-                renderer.shadowMap.enabled = false;
-                sun.castShadow = false;
+                if (nextQuality === 'Low') {
+                  renderer.setPixelRatio(1);
+                  renderer.shadowMap.enabled = false;
+                  sun.castShadow = false;
+                  csm?.lights.forEach((l) => {
+                    l.castShadow = false;
+                  });
+                } else if (nextQuality === 'High' && ultraComposer) {
+                  const curW = container.clientWidth || window.innerWidth;
+                  const curH = container.clientHeight || window.innerHeight;
+                  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
+                  ultraComposer.setPixelRatio(renderer.getPixelRatio());
+                  ultraComposer.setSize(curW, curH);
+                }
                 onAutoDowngradeQualityRef.current?.(nextQuality);
               }
             } else {
@@ -2773,12 +2998,23 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         camera.lookAt(smoothCamLook);
       }
 
-      if (sun.castShadow) {
+      if (csm) {
+        camera.updateMatrixWorld();
+        if (Math.abs(camera.fov - prevCsmFov) > 1.2) {
+          csm.updateFrustums();
+          prevCsmFov = camera.fov;
+        }
+        csm.update();
+      } else if (sun.castShadow) {
         sun.position.copy(camPlayerPos).add(sunOffset);
         sun.target.position.copy(camPlayerPos);
         sun.target.updateMatrixWorld();
       }
-      renderer.render(scene, camera);
+      if (ultraComposer) {
+        ultraComposer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
       lastJsTimeMs = +(performance.now() - frameStartCpu).toFixed(2);
 
       // Sync HUD ~20 times/sec & expose lightweight perf stats for verification
@@ -2916,6 +3152,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     animId = requestAnimationFrame(animate);
 
     return () => {
+      ultraDisposed = true;
       cancelAnimationFrame(animId);
       if (goBannerTimeout !== null) clearTimeout(goBannerTimeout);
       if (radioTimeout !== null) window.clearTimeout(radioTimeout);
@@ -2932,6 +3169,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       window.removeEventListener('orientationchange', onOrientationPause);
       window.screen?.orientation?.removeEventListener?.('change', onOrientationPause);
       smokeSystem.dispose();
+      csm?.remove();
+      csm?.dispose();
+      gtaoPass?.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      ultraComposer?.dispose();
       builtTrack.dispose();
       envRT?.dispose();
       scene.traverse((object) => {
