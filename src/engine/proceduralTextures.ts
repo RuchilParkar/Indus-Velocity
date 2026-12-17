@@ -831,3 +831,57 @@ export function getGradientSkyTexture(
   tex.mapping = THREE.EquirectangularReflectionMapping;
   return tex;
 }
+
+export function getSteeringWheelTexture(
+  accentHex: string,
+  quality: GraphicsQuality,
+  anisotropy = 4
+): THREE.Texture {
+  const size = quality === 'Low' ? 128 : 256;
+  const key = `f1-wheel-oled-${accentHex}-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, size, size);
+
+    // Top shift LED strip (green -> red -> blue)
+    const leds = 10;
+    const padX = size * 0.1;
+    const step = (size * 0.8) / leds;
+    for (let i = 0; i < leds; i++) {
+      ctx.fillStyle = i < 4 ? '#22c55e' : i < 7 ? '#ef4444' : '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(padX + (i + 0.5) * step, size * 0.14, size * 0.032, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center telemetry OLED box
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(size * 0.12, size * 0.24, size * 0.76, size * 0.44);
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = Math.max(2, size * 0.015);
+    ctx.strokeRect(size * 0.12, size * 0.24, size * 0.76, size * 0.44);
+
+    // Speed & gear readout graphics
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `bold ${Math.round(size * 0.22)}px monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('1', size * 0.5, size * 0.45);
+
+    ctx.fillStyle = '#22c55e';
+    ctx.font = `bold ${Math.round(size * 0.09)}px monospace`;
+    ctx.fillText('DRS READY', size * 0.5, size * 0.61);
+
+    // Colored rotary dial dots at lower corners
+    const dialCols = ['#e10600', '#facc15', '#38bdf8'];
+    dialCols.forEach((col, idx) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(size * (0.24 + idx * 0.26), size * 0.82, size * 0.065, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+  return registerCached(key, canvas, true, anisotropy, false);
+}

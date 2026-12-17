@@ -583,7 +583,7 @@ export const GarageView: React.FC<GarageViewProps> = ({
                   data-testid="aurora-locked-message"
                   className="px-3 py-2 rounded-md bg-[#1C1810] border border-[#C9A227]/45 text-[11px] text-[#FDE68A]"
                 >
-                  Locked — Finish Story Chapter 6 (Valdora) or accumulate Rs {price.toLocaleString()} to unlock Solaris Aurora NR-27.
+                  Locked — Finish Story Chapter 6 (Valdora) or accumulate Rs {price.toLocaleString()} to unlock Scorpian NR20.
                 </div>
               )}
               <button

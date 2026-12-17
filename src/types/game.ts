@@ -76,12 +76,21 @@ export type RearWingStyle = 'standard' | 'biplane-high' | 'low-drag' | 'swept-cu
 export type FinStyle = 'shark-fin' | 'teardrop' | 'v-tail' | 't-wing' | 'dual-tunnel';
 export type WheelStyle = 'open-spoke' | 'aero-disc' | 'turbine' | 'gold-lip';
 
+export type CarBodyVariant =
+  | 'verdant-twin-keel'
+  | 'mirage-arrow'
+  | 'cryo-fan'
+  | 'fujin-duckbill'
+  | 'corsaro-corsa'
+  | 'nocturne-batwing';
+
 export interface CarDesign {
   noseStyle: NoseStyle;
   sidepodStyle: SidepodStyle;
   rearWingStyle: RearWingStyle;
   finStyle: FinStyle;
   wheelStyle: WheelStyle;
+  bodyVariant?: CarBodyVariant;
   hasFrontFenders?: boolean;
   hasFloorWinglets?: boolean;
   hasTwinExhaust?: boolean;

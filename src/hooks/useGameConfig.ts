@@ -33,6 +33,9 @@ const STORY_CAMPAIGN_PROGRESS_KEY = 'indus_velocity_story_v2';
 const TRIALS_PROGRESS_KEY = 'indus_velocity_trials_v1';
 const HELMET_STORAGE_KEY = 'indus_velocity_helmet_v1';
 
+/** Temporary override making every Formula car free to select & drive without clearing saved unlocks. */
+export const FREE_ALL_CARS_TEMP = false;
+
 interface DriverProfile {
   name: string;
   onboarded: boolean;
@@ -201,7 +204,8 @@ export function useGameConfig() {
     const savedIds = Array.isArray(savedProgress.unlockedCarIds) ? savedProgress.unlockedCarIds : [];
     const carKnown = FORMULA_CARS.some((c) => c.id === loaded.carId);
     const carUnlocked =
-      carKnown && (loaded.carId === FORMULA_CARS[0].id || savedIds.includes(loaded.carId));
+      carKnown &&
+      (FREE_ALL_CARS_TEMP || loaded.carId === FORMULA_CARS[0].id || savedIds.includes(loaded.carId));
     const trackKnown = CIRCUIT_TRACKS.some((t) => t.id === loaded.trackId);
     const difficulty = VALID_DIFFICULTIES.includes(loaded.difficulty)
       ? loaded.difficulty
@@ -500,6 +504,7 @@ export function useGameConfig() {
 
   const isCarUnlocked = useCallback(
     (carId: string): boolean => {
+      if (FREE_ALL_CARS_TEMP) return FORMULA_CARS.some((c) => c.id === carId);
       const car = getCarById(carId);
       if (!car.priceCredits) return true;
       return garageProgress.unlockedCarIds.includes(carId);
@@ -508,6 +513,7 @@ export function useGameConfig() {
   );
 
   const unlockCar = useCallback((carId: string): boolean => {
+    if (FREE_ALL_CARS_TEMP) return FORMULA_CARS.some((c) => c.id === carId);
     const car = getCarById(carId);
     const price = car.priceCredits ?? 0;
     const snap = garageProgressRef.current;

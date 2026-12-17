@@ -123,6 +123,8 @@ interface RacerState {
   baseLaneOffset: number;
   aiTargetSpeedFactor: number;
   aiSteer: number;
+  brakeHeat: number;
+  drsOpenFrac: number;
   dyn: CarDynamicState;
   sprayMeshes?: THREE.Mesh[];
 }
@@ -684,6 +686,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         baseLaneOffset: laneOffset,
         aiTargetSpeedFactor: aiFactor,
         aiSteer: 0,
+        brakeHeat: 0,
+        drsOpenFrac: 0,
         dyn: createInitialCarDynamicState(heading, raceConfig.startingTyre ?? 'Medium'),
         sprayMeshes,
       });
@@ -1509,6 +1513,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.bodyPitch = dyn.bodyPitch;
         playerState.bodyBounce = dyn.bodyBounce;
 
+        const targetPlayerHeat =
+          brake > 0.08 && Math.abs(playerState.speed) > 8
+            ? THREE.MathUtils.clamp(brake * (Math.abs(playerState.speed) / 38), 0, 1)
+            : 0;
+        if (targetPlayerHeat > playerState.brakeHeat) {
+          playerState.brakeHeat += (targetPlayerHeat - playerState.brakeHeat) * (1 - Math.exp(-12 * dt));
+        } else {
+          playerState.brakeHeat *= Math.exp(-2.8 * dt);
+        }
+        const targetPlayerDrs = drsBoost > 0 && Math.abs(playerState.speed) > 15 ? 1 : 0;
+        playerState.drsOpenFrac += (targetPlayerDrs - playerState.drsOpenFrac) * (1 - Math.exp(-14 * dt));
+
         const wVel = getWorldVelocity(dyn);
         playerState.pos.x += wVel.vx * dt;
         playerState.pos.z += wVel.vz * dt;
@@ -1542,9 +1558,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const pushRatio = maxLateral / distFromCenter;
           playerState.pos.x = frame.point.x + dx * pushRatio;
           playerState.pos.z = frame.point.z + dz * pushRatio;
-          dyn.speedMs *= 0.8;
-          dyn.vLat *= 0.25;
-          dyn.yawRate *= 0.3;
+          dyn.speedMs *= Math.exp(-3.2 * dt);
+          dyn.vLat *= Math.exp(-8.0 * dt);
+          dyn.yawRate *= Math.exp(-10.0 * dt);
           playerState.speed = dyn.speedMs;
           if (padConnected) {
             triggerGamepadRumble(130, 0.35, 0.65);
@@ -1642,11 +1658,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           ) * wetAiCorner;
 
         const aiTopSpeed = maxSpeedMs * r.aiTargetSpeedFactor * cornerMultiplier;
+        const aiBraking = r.speed > aiTopSpeed + 1.2 && r.speed > 12;
         if (r.speed < aiTopSpeed) {
           r.speed += accelRate * (aggressiveAi ? 0.98 : 0.85) * dt;
         } else {
           r.speed -= brakeRate * 0.65 * weatherGripMult * dt;
         }
+
+        if (aiBraking) {
+          const targetHeat = THREE.MathUtils.clamp((r.speed - aiTopSpeed) / 28, 0.25, 1);
+          r.brakeHeat += (targetHeat - r.brakeHeat) * (1 - Math.exp(-10 * dt));
+        } else {
+          r.brakeHeat *= Math.exp(-2.8 * dt);
+        }
+        const targetAiDrs = cornerSharpness < 0.025 && r.speed > maxSpeedMs * 0.86 ? 1 : 0;
+        r.drsOpenFrac += (targetAiDrs - r.drsOpenFrac) * (1 - Math.exp(-12 * dt));
 
         const desiredHeading = Math.atan2(targetPtX - r.pos.x, targetPtZ - r.pos.z);
         const angleDiff = wrapAngleDiff(desiredHeading, r.heading);
@@ -2245,6 +2271,28 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 : pivot.position.y;
             pivot.position.y = baseY;
           });
+
+          if (r.rig.brakeGlowMats) {
+            const heatIntensity = r.brakeHeat * 3.8;
+            for (let b = 0; b < r.rig.brakeGlowMats.length; b++) {
+              r.rig.brakeGlowMats[b].emissiveIntensity = heatIntensity;
+            }
+          }
+
+          if (r.rig.drsFlap) {
+            r.rig.drsFlap.rotation.x = r.drsOpenFrac * 0.44;
+          }
+
+          if (r.rig.suspensionArms) {
+            for (let s = 0; s < r.rig.suspensionArms.length; s++) {
+              const sa = r.rig.suspensionArms[s];
+              const axleVertDelta =
+                r.bodyBounce +
+                (sa.isFront ? -r.bodyPitch * 1.45 : r.bodyPitch * 1.35) +
+                sa.sideSign * r.bodyRoll * 0.85;
+              sa.group.rotation.z = sa.sideSign * THREE.MathUtils.clamp(-axleVertDelta * 1.35, -0.09, 0.09);
+            }
+          }
 
           if (r.sprayMeshes) {
             const speedNormSpray = THREE.MathUtils.clamp(
