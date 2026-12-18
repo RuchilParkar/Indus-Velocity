@@ -2998,6 +2998,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         camera.lookAt(smoothCamLook);
       }
 
+      const camOverride = (
+        window as unknown as {
+          __indusCameraOverride?: { pos: [number, number, number]; look: [number, number, number] } | null;
+        }
+      ).__indusCameraOverride;
+      if (camOverride) {
+        camera.position.set(camOverride.pos[0], camOverride.pos[1], camOverride.pos[2]);
+        camera.lookAt(camOverride.look[0], camOverride.look[1], camOverride.look[2]);
+      }
+
       if (csm) {
         camera.updateMatrixWorld();
         if (Math.abs(camera.fov - prevCsmFov) > 1.2) {

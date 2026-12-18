@@ -1,7 +1,8 @@
 # Credits & Attributions
 
-## Circuit Geometry
+## Circuit Geometry & Map Data
 - **Autodromo Nazionale Monza (`himalayan-ridge`)**: Centerline geometry derived from [f1-circuits](https://github.com/bacinger/f1-circuits) (`circuits/it-1922.geojson`) by bacinger, licensed under the **MIT License**.
+- **Monza Surrounding Land, Forests, Buildings, Roads, Paths & Parking**: Geographic features around Autodromo Nazionale Monza from **OpenStreetMap** (`© OpenStreetMap contributors`), licensed under the **Open Database License (ODbL 1.0)**.
 
 ## Libraries & Runtime Dependencies
 - **Three.js** — MIT License

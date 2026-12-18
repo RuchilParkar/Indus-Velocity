@@ -9,6 +9,7 @@ import {
 } from './proceduralTextures';
 import { buildTrackEnvironment, TrackEnvironmentController } from './trackEnvironment';
 import { mergeStaticChildMeshes } from './meshBatcher';
+import { buildMonzaPitAndStartComplex, MonzaComplexResult } from './monzaComplex';
 import {
   applyUltraAntiTileShader,
   createUltraMonzaRacingLineTexture,
@@ -956,17 +957,21 @@ export function buildCircuitTrack(
   };
 
   const isAlpineBiome = track.biome === 'alpine';
+  const alpineRimSpan = Math.max(2500, maxRadius * 2.75) * 0.42;
   const parklandElevation = (wx: number, wz: number): number => {
     const hillAmp = isAlpineBiome ? 2.4 : 0.8;
     const h =
       Math.sin(wx * 0.0042 + wz * 0.0028) * Math.cos(wz * 0.0036 - wx * 0.0019) * hillAmp +
       Math.sin(wx * 0.0095 - wz * 0.008) * (hillAmp * 0.35);
     const distCenter = Math.hypot(wx - trackCenterX, wz - trackCenterZ);
-    const rimRise =
-      isAlpineBiome && distCenter > maxRadius * 1.08
-        ? Math.min(26, ((distCenter - maxRadius * 1.08) / 850) * 14)
-        : 0;
-    return groundY + Math.max(-0.2, h * 0.5 + hillAmp * 0.38) + rimRise;
+    const rimT = THREE.MathUtils.clamp(
+      (distCenter - maxRadius * 1.04) / Math.max(180, alpineRimSpan - maxRadius * 1.04),
+      0,
+      1
+    );
+    const rimRise = isAlpineBiome ? 12.0 * (rimT * rimT * (3 - 2 * rimT)) : 0;
+    const dampAmp = 1 - rimT * 0.95;
+    return groundY + Math.max(-0.2, (h * 0.5 + hillAmp * 0.38) * dampAmp) + rimRise;
   };
 
   const getTerrainY = (wx: number, wz: number): number => {
@@ -1085,15 +1090,23 @@ export function buildCircuitTrack(
   ground.receiveShadow = true;
   group.add(ground);
 
-  const horizonSkirtGeo = new THREE.RingGeometry(sculptedSpan * 0.47, skyRadius * 0.96, 40, 1);
+  const horizonSkirtGeo = new THREE.RingGeometry(sculptedSpan * 0.42, skyRadius * 0.98, 48, 2);
   horizonSkirtGeo.rotateX(-Math.PI / 2);
+  const skirtBaseY = isAlpineBiome ? groundY + 11.92 : groundY - 0.15;
   const horizonSkirtMat = new THREE.MeshStandardMaterial({
-    color: weather === 'wet' ? 0x1c2825 : ultraMonza ? 0x34462c : isAlpineBiome ? 0x263a28 : 0x263326,
+    color:
+      weather === 'wet'
+        ? 0x1c2825
+        : ultraMonza
+          ? 0x3b5231
+          : isAlpineBiome
+            ? 0x2f472c
+            : 0x263326,
     roughness: 0.96,
     metalness: 0.0,
   });
   const horizonSkirt = new THREE.Mesh(horizonSkirtGeo, horizonSkirtMat);
-  horizonSkirt.position.set(trackCenterX, groundY - 0.15, trackCenterZ);
+  horizonSkirt.position.set(trackCenterX, skirtBaseY, trackCenterZ);
   group.add(horizonSkirt);
 
   // Coastal Ocean Water Plane for coastal/cliffs biomes
@@ -1863,6 +1876,31 @@ diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
     return true;
   };
 
+  const isMonza = track.id === 'himalayan-ridge';
+  const pitTextures: THREE.CanvasTexture[] = [];
+  let monzaComplex: MonzaComplexResult | null = null;
+  let monzaStartLights: THREE.Mesh[] | null = null;
+  if (isMonza) {
+    const monzaBuilt = buildMonzaPitAndStartComplex({
+      group,
+      samples,
+      tangents,
+      normals,
+      binormals,
+      totalLength,
+      halfWidth,
+      groundY,
+      getTerrainY,
+      quality,
+      timeOfDay,
+      anisotropy,
+      roadSurfaceOffset: ROAD_SURFACE_OFFSET,
+      ownedTextures: pitTextures,
+    });
+    monzaStartLights = monzaBuilt.startLights;
+    monzaComplex = monzaBuilt.complex;
+  }
+
   const trackEnv: TrackEnvironmentController = buildTrackEnvironment({
     group,
     track,
@@ -1883,100 +1921,102 @@ diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
     quality,
     anisotropy,
     isClearOfTrack,
+    exclusionZones: monzaComplex?.exclusionZones,
   });
 
-  // Two-Tier Autodromo Pit Building Complex, Paddock Club Deck & Race Control Timing Tower
-  const paddock = new THREE.Group();
-  const paddockAnchor = straightCenter.clone().addScaledVector(straightRight, halfWidth + 14.5);
-  const paddockGround = Math.min(straightCenter.y, getTerrainY(paddockAnchor.x, paddockAnchor.z));
-  const paddockPlinthDepth = Math.max(0.5, straightCenter.y - paddockGround + 0.5);
-  paddock.position.copy(paddockAnchor);
-  paddock.rotation.y = Math.atan2(straightTan.x, straightTan.z);
+  // Two-Tier Autodromo Pit Building Complex, Paddock Club Deck & Race Control Timing Tower (non-Monza tracks)
+  if (!isMonza) {
+    const paddock = new THREE.Group();
+    const paddockAnchor = straightCenter.clone().addScaledVector(straightRight, halfWidth + 14.5);
+    const paddockGround = Math.min(straightCenter.y, getTerrainY(paddockAnchor.x, paddockAnchor.z));
+    const paddockPlinthDepth = Math.max(0.5, straightCenter.y - paddockGround + 0.5);
+    paddock.position.copy(paddockAnchor);
+    paddock.rotation.y = Math.atan2(straightTan.x, straightTan.z);
 
-  // Local +X points toward the pit straight when paddock is rotated by yaw = atan2(t.x, t.z)
-  const concreteBaseMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.78, metalness: 0.15 });
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.8, paddockPlinthDepth, 86), concreteBaseMat);
-  plinth.position.set(-0.8, -paddockPlinthDepth * 0.5 + 0.08, 0);
-  paddock.add(plinth);
+    // Local +X points toward the pit straight when paddock is rotated by yaw = atan2(t.x, t.z)
+    const concreteBaseMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.78, metalness: 0.15 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.8, paddockPlinthDepth, 86), concreteBaseMat);
+    plinth.position.set(-0.8, -paddockPlinthDepth * 0.5 + 0.08, 0);
+    paddock.add(plinth);
 
-  const pitWall = new THREE.Mesh(new THREE.BoxGeometry(9.0, 7.6, 84), standBaseMat);
-  pitWall.position.set(-1.0, 3.8, 0);
-  paddock.add(pitWall);
+    const pitWall = new THREE.Mesh(new THREE.BoxGeometry(9.0, 7.6, 84), standBaseMat);
+    pitWall.position.set(-1.0, 3.8, 0);
+    paddock.add(pitWall);
 
-  // Pit garage piers separating 8 brightly illuminated bays facing the pit straight (+X side)
-  const bayMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2e1e,
-    emissive: new THREE.Color(0xffd896),
-    emissiveIntensity: 1.05,
-    roughness: 0.42,
-  });
-  const bayHeaderMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-  const pierGeo = new THREE.BoxGeometry(1.1, 3.35, 1.45);
-  for (let b = -36; b <= 36; b += 9.0) {
-    if (b < 36) {
-      const bz = b + 4.5;
-      const bay = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.75, 6.8), bayMat);
-      bay.position.set(3.65, 1.4, bz);
-      paddock.add(bay);
-      const header = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 7.2), bayHeaderMat);
-      header.position.set(3.75, 3.02, bz);
-      paddock.add(header);
+    // Pit garage piers separating 8 brightly illuminated bays facing the pit straight (+X side)
+    const bayMat = new THREE.MeshStandardMaterial({
+      color: 0x3b2e1e,
+      emissive: new THREE.Color(0xffd896),
+      emissiveIntensity: 1.05,
+      roughness: 0.42,
+    });
+    const bayHeaderMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const pierGeo = new THREE.BoxGeometry(1.1, 3.35, 1.45);
+    for (let b = -36; b <= 36; b += 9.0) {
+      if (b < 36) {
+        const bz = b + 4.5;
+        const bay = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.75, 6.8), bayMat);
+        bay.position.set(3.65, 1.4, bz);
+        paddock.add(bay);
+        const header = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 7.2), bayHeaderMat);
+        header.position.set(3.75, 3.02, bz);
+        paddock.add(header);
+      }
+      const pier = new THREE.Mesh(pierGeo, canopyMat);
+      pier.position.set(3.95, 1.67, b);
+      paddock.add(pier);
     }
-    const pier = new THREE.Mesh(pierGeo, canopyMat);
-    pier.position.set(3.95, 1.67, b);
-    paddock.add(pier);
+
+    // Cantilevered pit-lane service overhang + upper Paddock Club smoked glass deck
+    const lowerCanopy = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 84.4), canopyMat);
+    lowerCanopy.position.set(5.1, 3.48, 0);
+    paddock.add(lowerCanopy);
+
+    const glassStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(9.4, 2.25, 80),
+      new THREE.MeshStandardMaterial({ color: 0x264469, emissive: 0x1b3759, emissiveIntensity: 0.55, roughness: 0.14, metalness: 0.82 })
+    );
+    glassStrip.position.set(-0.95, 5.05, 0);
+    paddock.add(glassStrip);
+
+    // Rooftop canopy overhang + racing red fascia
+    const upperCanopy = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.45, 85.0), canopyMat);
+    upperCanopy.position.set(-0.2, 7.75, 0);
+    paddock.add(upperCanopy);
+
+    const paddockRoofAccent = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.34, 85.2),
+      standTrimMat
+    );
+    paddockRoofAccent.position.set(5.6, 7.82, 0);
+    paddock.add(paddockRoofAccent);
+
+    // Race Control & Timing Tower facing track at pit complex south end
+    const towerBody = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.7, 17.5, 12), concreteBaseMat);
+    towerBody.position.set(1.2, 8.75, -45.5);
+    paddock.add(towerBody);
+    const towerGlassPod = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.0, 2.6, 12), glassStrip.material);
+    towerGlassPod.position.set(1.2, 14.8, -45.5);
+    paddock.add(towerGlassPod);
+    const towerCrown = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.35, 12), standTrimMat);
+    towerCrown.position.set(1.2, 16.3, -45.5);
+    paddock.add(towerCrown);
+    const towerLED = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 9.2, 1.9),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+    );
+    towerLED.position.set(4.05, 7.5, -45.5);
+    paddock.add(towerLED);
+
+    mergeStaticChildMeshes(paddock);
+    group.add(paddock);
   }
-
-  // Cantilevered pit-lane service overhang + upper Paddock Club smoked glass deck
-  const lowerCanopy = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 84.4), canopyMat);
-  lowerCanopy.position.set(5.1, 3.48, 0);
-  paddock.add(lowerCanopy);
-
-  const glassStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(9.4, 2.25, 80),
-    new THREE.MeshStandardMaterial({ color: 0x264469, emissive: 0x1b3759, emissiveIntensity: 0.55, roughness: 0.14, metalness: 0.82 })
-  );
-  glassStrip.position.set(-0.95, 5.05, 0);
-  paddock.add(glassStrip);
-
-  // Rooftop canopy overhang + racing red fascia
-  const upperCanopy = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.45, 85.0), canopyMat);
-  upperCanopy.position.set(-0.2, 7.75, 0);
-  paddock.add(upperCanopy);
-
-  const paddockRoofAccent = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.34, 85.2),
-    standTrimMat
-  );
-  paddockRoofAccent.position.set(5.6, 7.82, 0);
-  paddock.add(paddockRoofAccent);
-
-  // Monza-style Race Control & Timing Tower facing track at pit complex south end
-  const towerBody = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.7, 17.5, 12), concreteBaseMat);
-  towerBody.position.set(1.2, 8.75, -45.5);
-  paddock.add(towerBody);
-  const towerGlassPod = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.0, 2.6, 12), glassStrip.material);
-  towerGlassPod.position.set(1.2, 14.8, -45.5);
-  paddock.add(towerGlassPod);
-  const towerCrown = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 0.35, 12), standTrimMat);
-  towerCrown.position.set(1.2, 16.3, -45.5);
-  paddock.add(towerCrown);
-  const towerLED = new THREE.Mesh(
-    new THREE.BoxGeometry(0.32, 9.2, 1.9),
-    new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-  );
-  towerLED.position.set(4.05, 7.5, -45.5);
-  paddock.add(towerLED);
-
-  mergeStaticChildMeshes(paddock);
-  group.add(paddock);
 
   // 7 Accurate Pit Stop Stations distributed evenly around the scaled circuit
   const pitStations: PitStation[] = [];
   const pitFractions = [0.014, 0.155, 0.30, 0.445, 0.59, 0.735, 0.88];
   const pitSampleIndices = pitFractions.map((f) => Math.round(f * sampleCount) % sampleCount);
   const pitExitSteps = Math.max(4, Math.round((34 / totalLength) * sampleCount));
-  const pitTextures: THREE.CanvasTexture[] = [];
 
   const createPitApronTexture = (): THREE.CanvasTexture => {
     const canvas = document.createElement('canvas');
@@ -2168,79 +2208,82 @@ diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
     group.add(suits, helms);
   }
 
-  // Start/Finish Gantry & Starting Lights
-  const gantryGroup = new THREE.Group();
-  gantryGroup.position.copy(startPos);
-  gantryGroup.rotation.y = Math.atan2(startTan.x, startTan.z);
+  // Start/Finish Gantry & Starting Lights (skip default box gantry for Monza, which uses monzaComplex truss gantry)
+  const startLights: THREE.Mesh[] = monzaStartLights ?? [];
+  if (!isMonza) {
+    const gantryGroup = new THREE.Group();
+    gantryGroup.position.copy(startPos);
+    gantryGroup.rotation.y = Math.atan2(startTan.x, startTan.z);
 
-  const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1a1e28, metalness: 0.7, roughness: 0.28 });
-  const pillarGeo = new THREE.BoxGeometry(0.85, 6.6, 0.85);
+    const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1a1e28, metalness: 0.7, roughness: 0.28 });
+    const pillarGeo = new THREE.BoxGeometry(0.85, 6.6, 0.85);
 
-  const leftPillar = new THREE.Mesh(pillarGeo, gantryMat);
-  leftPillar.position.set(-halfWidth - 1.5, 3.3, 0);
-  gantryGroup.add(leftPillar);
+    const leftPillar = new THREE.Mesh(pillarGeo, gantryMat);
+    leftPillar.position.set(-halfWidth - 1.5, 3.3, 0);
+    gantryGroup.add(leftPillar);
 
-  const rightPillar = new THREE.Mesh(pillarGeo, gantryMat);
-  rightPillar.position.set(halfWidth + 1.5, 3.3, 0);
-  gantryGroup.add(rightPillar);
+    const rightPillar = new THREE.Mesh(pillarGeo, gantryMat);
+    rightPillar.position.set(halfWidth + 1.5, 3.3, 0);
+    gantryGroup.add(rightPillar);
 
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(track.trackWidth + 3.8, 1.25, 1.05), gantryMat);
-  beam.position.set(0, 6.1, 0);
-  gantryGroup.add(beam);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(track.trackWidth + 3.8, 1.25, 1.05), gantryMat);
+    beam.position.set(0, 6.1, 0);
+    gantryGroup.add(beam);
 
-  const accentStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(track.trackWidth + 3.4, 0.18, 1.1),
-    new THREE.MeshBasicMaterial({ color: 0xe10600 })
-  );
-  accentStrip.position.set(0, 6.65, 0);
-  gantryGroup.add(accentStrip);
+    const accentStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(track.trackWidth + 3.4, 0.18, 1.1),
+      new THREE.MeshBasicMaterial({ color: 0xe10600 })
+    );
+    accentStrip.position.set(0, 6.65, 0);
+    gantryGroup.add(accentStrip);
 
-  // Checkered Finish Line on Asphalt
-  const checkerCanvas = document.createElement('canvas');
-  checkerCanvas.width = 256;
-  checkerCanvas.height = 64;
-  const cCtx = checkerCanvas.getContext('2d');
-  if (cCtx) {
-    const size = 16;
-    for (let y = 0; y < 64; y += size) {
-      for (let x = 0; x < 256; x += size) {
-        cCtx.fillStyle = (x / size + y / size) % 2 === 0 ? '#ffffff' : '#111318';
-        cCtx.fillRect(x, y, size, size);
+    // Checkered Finish Line on Asphalt
+    const checkerCanvas = document.createElement('canvas');
+    checkerCanvas.width = 256;
+    checkerCanvas.height = 64;
+    const cCtx = checkerCanvas.getContext('2d');
+    if (cCtx) {
+      const size = 16;
+      for (let y = 0; y < 64; y += size) {
+        for (let x = 0; x < 256; x += size) {
+          cCtx.fillStyle = (x / size + y / size) % 2 === 0 ? '#ffffff' : '#111318';
+          cCtx.fillRect(x, y, size, size);
+        }
       }
     }
-  }
-  const checkerTex = new THREE.CanvasTexture(checkerCanvas);
-  configureSurfaceTexture(checkerTex, anisotropy);
-  const finishLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(track.trackWidth - 0.16, 2.6),
-    new THREE.MeshBasicMaterial({
-      map: checkerTex,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
-    })
-  );
-  finishLine.rotation.x = -Math.PI / 2;
-  finishLine.position.y = ROAD_SURFACE_OFFSET + 0.004;
-  gantryGroup.add(finishLine);
+    const checkerTex = new THREE.CanvasTexture(checkerCanvas);
+    configureSurfaceTexture(checkerTex, anisotropy);
+    pitTextures.push(checkerTex);
+    const finishLine = new THREE.Mesh(
+      new THREE.PlaneGeometry(track.trackWidth - 0.16, 2.6),
+      new THREE.MeshBasicMaterial({
+        map: checkerTex,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      })
+    );
+    finishLine.rotation.x = -Math.PI / 2;
+    finishLine.position.y = ROAD_SURFACE_OFFSET + 0.004;
+    gantryGroup.add(finishLine);
 
-  // 5 FIA Starting Lights
-  const startLights: THREE.Mesh[] = [];
-  for (let i = 0; i < 5; i++) {
-    const lightMat = new THREE.MeshStandardMaterial({
-      color: 0x2a0808,
-      emissive: 0x000000,
-      roughness: 0.2,
-    });
-    const lightBulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), lightMat);
-    lightBulb.position.set((i - 2) * 1.15, 5.85, 0.56);
-    gantryGroup.add(lightBulb);
-    startLights.push(lightBulb);
-  }
+    // 5 FIA Starting Lights (placed on -Z grid-facing side so starting grid cars clearly see them)
+    for (let i = 0; i < 5; i++) {
+      const lightMat = new THREE.MeshStandardMaterial({
+        color: 0x2a0808,
+        emissive: 0x000000,
+        roughness: 0.2,
+      });
+      const lightBulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), lightMat);
+      lightBulb.position.set((i - 2) * 1.15, 5.85, -0.56);
+      gantryGroup.add(lightBulb);
+      startLights.push(lightBulb);
+    }
 
-  mergeStaticChildMeshes(gantryGroup, { skipObjects: new Set(startLights) });
-  group.add(gantryGroup);
+    mergeStaticChildMeshes(gantryGroup, { skipObjects: new Set(startLights) });
+    group.add(gantryGroup);
+  }
 
   const classifySurface = (sIdx: number, lateralSigned: number): TrackSurfaceType => {
     const absLat = Math.abs(lateralSigned);
@@ -2277,7 +2320,6 @@ diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
       ultraRubberTex,
       edgeTex,
       kerbTex,
-      checkerTex,
       bannerTex,
       ...pitTextures,
       ...Object.values(signTexMap),
