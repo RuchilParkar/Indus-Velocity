@@ -1306,7 +1306,7 @@ export function buildTrackEnvironment(params: {
   }
 
   // Far Crowd Billboard Strip LOD along outermost rim behind main stand
-  const stripTex = getSponsorBannerTexture(0, quality, anisotropy);
+  const stripTex = getSpectatorAtlasTexture(quality, anisotropy);
   const farStrip = new THREE.Mesh(new THREE.PlaneGeometry(92, 4.2), crowdLodMat);
   farStrip.material.map = stripTex;
   farStrip.material.needsUpdate = true;
