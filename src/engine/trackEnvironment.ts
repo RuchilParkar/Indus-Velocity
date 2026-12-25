@@ -2023,6 +2023,7 @@ export function buildTrackEnvironment(params: {
     materialCount++;
     const hedgeCount = isLow ? 22 : 48;
     const hedges = new THREE.InstancedMesh(new THREE.BoxGeometry(2.2, 1.8, 18), hedgeMat, hedgeCount);
+    let placedHedges = 0;
     for (let h = 0; h < hedgeCount; h++) {
       const idx = Math.floor((h / hedgeCount) * sampleCount);
       const p = samples[idx];
@@ -2035,10 +2036,11 @@ export function buildTrackEnvironment(params: {
       dummy.rotation.set(0, Math.atan2(t.x, t.z), 0);
       dummy.scale.setScalar(1);
       dummy.updateMatrix();
-      hedges.setMatrixAt(h, dummy.matrix);
+      hedges.setMatrixAt(placedHedges++, dummy.matrix);
     }
+    hedges.count = placedHedges;
     hedges.instanceMatrix.needsUpdate = true;
-    group.add(hedges);
+    if (placedHedges > 0) group.add(hedges);
     addTreesAndBillboards(125, maxRadius + 85, 0x2d542b);
   } else {
     // India Coastal: Palm grove + skyline silhouette blocks
