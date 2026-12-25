@@ -1997,9 +1997,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const tyreMult = compound.wearMult * (0.45 + speedNormLocal * 0.65 + cornerStress);
           tyrePct = Math.max(0, tyrePct - baseTyreWearPerSec * tyreMult * dt);
 
-          // Auto-enter pit stop if driving into ANY of the 7 Pit Box Zones
+          // Auto-enter pit stop if driving slowly directly into ANY of the 7 Pit Box Zones
           if (pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94) && nearestPit) {
-            if (nearestPit.dist < 5.8 && Math.abs(playerState.speed) < 55) {
+            if (nearestPit.dist < 3.4 && Math.abs(playerState.speed) < 28) {
               startPitStop(nearestPit.station);
             }
           }
