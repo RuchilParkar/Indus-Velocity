@@ -144,12 +144,12 @@ export function App() {
   }, [isRacing, settings.soundVolume, settings.musicVolume]);
 
   useEffect(() => {
-    if (!isRacing) {
+    if (!isRacing && !activeCutsceneNode && !showTrialChampionCard) {
       soundEngine.startMenuMusic();
     } else {
       soundEngine.stopMenuMusic();
     }
-  }, [isRacing]);
+  }, [isRacing, activeCutsceneNode, showTrialChampionCard]);
 
   const handleNavigate = (screen: MenuScreen) => {
     if (screen === 'garage') {
