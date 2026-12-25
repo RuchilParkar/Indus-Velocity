@@ -903,7 +903,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     for (let i = 0; i < raceConfig.aiCount; i++) {
       const isSolidHadesSlot = Boolean((isStoryCampaign || isStoryFinale) && i === 0);
       const aiCar =
-        isSolidHadesSlot && hadesBossCar && hadesBossCar.id !== playerCar.id
+        isSolidHadesSlot && hadesBossCar
           ? hadesBossCar
           : isExtreme && !isStoryCampaign && !activeTrial && i === 0 && hyperBossCar && hyperBossCar.id !== playerCar.id
             ? hyperBossCar
@@ -995,7 +995,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     // Ch4 Kirin Ring: Spawn static wrecked #2 Jun Sato Erebus car off-line near Turn 9 (~92.2% spline)
     let junWreckPos: THREE.Vector3 | null = null;
     if (activeCampaign?.scriptedEvent === 'ch4-kirin-rescue') {
-      const junCarDef = FORMULA_CARS.find((c) => c.id === 'erebus-v10') ?? standardAiPool[1] ?? playerCar;
+      const junCarDef =
+        FORMULA_CARS.find((c) => c.id === 'karakoram-rs9') ?? standardAiPool[1] ?? playerCar;
       const junRig = buildFormulaCar(junCarDef, {
         castShadow: !isLow && !isMobileScreen,
         driverLabel: 'JUN',
