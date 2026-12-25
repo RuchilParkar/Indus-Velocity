@@ -2419,7 +2419,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
       }
 
-      // Gamepad discrete triggers during active session
+      // Gamepad & touch discrete triggers during active session
+      if (pad.gearUpPressed) pendingShiftUp = true;
+      if (pad.gearDownPressed) pendingShiftDown = true;
+      if (touchStateRef.current.gearUp) {
+        pendingShiftUp = true;
+        touchStateRef.current.gearUp = false;
+      }
+      if (touchStateRef.current.gearDown) {
+        pendingShiftDown = true;
+        touchStateRef.current.gearDown = false;
+      }
       if (pad.cameraPressed) {
         const idx = CAMERA_ORDER.indexOf(cameraModeRef.current);
         const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
@@ -3583,6 +3593,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         touchControlOpacity={settings.touchControlOpacity ?? 45}
         touchLeftHanded={Boolean(settings.touchLeftHanded)}
         touchHaptics={settings.touchHaptics ?? true}
+        manualTransmission={settings.transmissionMode === 'Manual'}
         touchStateRef={touchStateRef}
         countdownLights={countdownLights}
         goBanner={goBanner}

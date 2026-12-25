@@ -123,6 +123,7 @@ interface RaceHUDProps {
   touchControlOpacity: number;
   touchLeftHanded: boolean;
   touchHaptics: boolean;
+  manualTransmission?: boolean;
   touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
   goBanner: boolean;
@@ -166,6 +167,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   touchControlOpacity,
   touchLeftHanded,
   touchHaptics,
+  manualTransmission = false,
   touchStateRef,
   countdownLights,
   goBanner,
@@ -611,6 +613,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               canQuickPit={telemetry.canQuickPit}
               drsAvailable={telemetry.drsAvailable}
               drsActive={telemetry.drsActive}
+              manualTransmission={manualTransmission}
               onQuickPit={onQuickPit}
             />
 

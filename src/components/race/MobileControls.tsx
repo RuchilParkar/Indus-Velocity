@@ -10,6 +10,8 @@ export interface TouchDriveState {
   steerRight: boolean;
   steerAnalog: number; // -1 (right) .. +1 (left)
   drs: boolean;
+  gearUp?: boolean;
+  gearDown?: boolean;
 }
 
 interface MobileControlsProps {
@@ -22,6 +24,7 @@ interface MobileControlsProps {
   canQuickPit: boolean;
   drsAvailable: boolean;
   drsActive: boolean;
+  manualTransmission?: boolean;
   onQuickPit: () => void;
 }
 
@@ -245,6 +248,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   canQuickPit,
   drsAvailable,
   drsActive,
+  manualTransmission = false,
   onQuickPit,
 }) => {
   const idleOpacity = Math.min(0.85, Math.max(0.2, controlOpacity / 100));
@@ -477,8 +481,38 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         leftHanded ? 'items-start' : 'items-end'
       }`}
     >
-      {/* Contextual PIT & DRS arc row above pedals so neither overlaps top-right minimap */}
+      {/* Contextual PIT, Manual Shift & DRS arc row above pedals so neither overlaps top-right minimap */}
       <div className="flex items-center gap-2">
+        {manualTransmission && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Shift down"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                vibratePulse(haptics, 12);
+                touchStateRef.current.gearDown = true;
+              }}
+              style={{ opacity: Math.min(0.9, idleOpacity + 0.25) }}
+              className="h-9 px-2.5 rounded-full bg-[#101218]/75 border border-white/25 text-[#F4F5F7] font-mono-tech text-[11px] font-bold active:scale-95"
+            >
+              G-
+            </button>
+            <button
+              type="button"
+              aria-label="Shift up"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                vibratePulse(haptics, 12);
+                touchStateRef.current.gearUp = true;
+              }}
+              style={{ opacity: Math.min(0.9, idleOpacity + 0.25) }}
+              className="h-9 px-2.5 rounded-full bg-[#101218]/75 border border-white/25 text-[#F4F5F7] font-mono-tech text-[11px] font-bold active:scale-95"
+            >
+              G+
+            </button>
+          </div>
+        )}
         {leftHanded ? (
           <>
             {drsButton}

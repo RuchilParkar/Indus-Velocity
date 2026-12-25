@@ -9,6 +9,8 @@ export interface RacingGamepadState {
   brake: number;
   steer: number;
   drs: boolean;
+  gearUpPressed: boolean;
+  gearDownPressed: boolean;
   pausePressed: boolean;
   cameraPressed: boolean;
   resetPressed: boolean;
@@ -72,6 +74,8 @@ export function createRacingGamepadReader() {
         brake: 0,
         steer: 0,
         drs: false,
+        gearUpPressed: false,
+        gearDownPressed: false,
         pausePressed: false,
         cameraPressed: false,
         resetPressed: false,
@@ -86,8 +90,8 @@ export function createRacingGamepadReader() {
 
     const analogThrottle = value(7) > 0.05 ? value(7) : 0;
     const analogBrake = value(6) > 0.05 ? value(6) : 0;
-    const throttle = Math.max(analogThrottle, pressed(0) || pressed(12) ? 1 : 0);
-    const brake = Math.max(analogBrake, pressed(2) || pressed(13) ? 1 : 0);
+    const throttle = Math.max(analogThrottle, pressed(0) ? 1 : 0);
+    const brake = Math.max(analogBrake, pressed(2) ? 1 : 0);
 
     const stickSteer = -applyStickCurve(gp.axes[0] ?? 0);
     const dpadSteer = (pressed(14) ? 1 : 0) - (pressed(15) ? 1 : 0);
@@ -105,6 +109,8 @@ export function createRacingGamepadReader() {
       brake,
       steer,
       drs: pressed(1) || pressed(5),
+      gearUpPressed: justPressed(12),
+      gearDownPressed: justPressed(13),
       pausePressed: justPressed(9),
       cameraPressed: justPressed(3),
       resetPressed: justPressed(8),
