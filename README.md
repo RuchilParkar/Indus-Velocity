@@ -18,7 +18,7 @@ Indus Velocity is a browser-based 3D Formula racing game built with **React**, *
 - **Podium Scoreboard & Driver Profile**: Prompts for your driver name on first launch, saves it locally on your device, tracks standings cleanly from grid launch to chequered flag, and celebrates top-3 finishes with a podium banner, Rs payout summary, and classification table.
 
 ### 2. Six True-to-Scale International Circuits
-Each spline is scaled in 3D meters directly to its listed `lengthKm` (`3.34 km` to `6.45 km`) with smoothed multi-pass elevation transitions, braking distance boards (`150m` / `100m` / `50m`), Tecpro barriers, floodlights, grandstands, and perimeter crowds:
+Each spline is scaled in 3D meters directly to its listed `lengthKm` (`3.34 km` to `5.89 km`) with smoothed multi-pass elevation transitions, braking distance boards (`150m` / `100m` / `50m`), Tecpro barriers, floodlights, grandstands, and perimeter crowds:
 
 | Circuit | Location | Length | Corners | Characteristics |
 | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ Each spline is scaled in 3D meters directly to its listed `lengthKm` (`3.34 km` 
 | **Monza Autodromo GP** | Monza & Alps, Italy | `5.79 km` | 13 | High-speed straights, alpine crests, heavy braking chicanes |
 | **Circuit de Monaco GP** | Monte Carlo, Monaco | `3.34 km` | 14 | Tight cliffside Riviera walls, slow hairpins, rapid elevation shifts |
 | **Silverstone Parkland GP** | Northamptonshire, UK | `5.89 km` | 15 | High-G sweeping bends, off-camber chicanes, narrow hairpins |
-| **Yas Desert Speedring** | Abu Dhabi, UAE | `6.45 km` | 11 | Ultra-fast desert straights and heavy-braking chicanes |
+| **Yas Desert Speedring** | Abu Dhabi, UAE | `5.28 km` | 16 | Fast desert straights, North Hairpin, and marina hotel complex |
 
 ### 3. Formula Fleet, Garage & `Rs` Economy
 Inspect and orbit all 9 3D Formula cars in a bright white studio **Garage**, unlock new chassis with race winnings (`Rs 100,000` starting budget), and install up to **12 upgrade stages** per car (`Power Unit ECU`, `Aero Wing Package`, `Titanium Suspension`, `Carbon-Ceramic Brakes` at `[18,000 / 38,000 / 68,000] Rs`, with full refund support):
