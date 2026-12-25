@@ -154,6 +154,7 @@ interface RaceHUDProps {
   onStoryStrategyChoice?: (choice: 'undercut' | 'overcut') => void;
   onStoryStyxOutsideChange?: (holding: boolean) => void;
   onStoryStyxDeploy?: () => void;
+  onPostCutsceneOpenChange?: (open: boolean) => void;
   onExitToMenu: () => void;
   onCycleCamera: () => void;
 }
@@ -193,6 +194,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onPause,
   onResume,
   onRestart,
+  onPostCutsceneOpenChange,
   onNextStoryChapter,
   onStoryHoldStopChange,
   onStoryStrategyChoice,
@@ -222,6 +224,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
     setPostRaceStage('scoreboard');
     setPostCutsceneDone(false);
   }, [results]);
+
+  useEffect(() => {
+    onPostCutsceneOpenChange?.(Boolean(results) && postRaceStage !== 'scoreboard');
+  }, [results, postRaceStage, onPostCutsceneOpenChange]);
 
   useEffect(() => {
     const onFsChange = () => {

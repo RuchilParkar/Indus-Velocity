@@ -265,6 +265,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const [postCutsceneOpen, setPostCutsceneOpen] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
   const [results, setResults] = useState<RaceResultEntry[] | null>(null);
   const [earnedCredits, setEarnedCredits] = useState<number>(0);
@@ -325,7 +326,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     onRaceCompleteRef.current = onRaceComplete;
   }, [onRaceComplete]);
 
-  useMenuGamepadNavigation(isPaused || Boolean(results));
+  useMenuGamepadNavigation((isPaused || Boolean(results)) && !postCutsceneOpen);
 
   const [telemetry, setTelemetry] = useState<RaceTelemetry>({
     speedKmh: 0,
@@ -3621,6 +3622,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         onPause={() => setIsPaused((prev) => !prev)}
         onResume={() => setIsPaused(false)}
         onRestart={handleRestart}
+        onPostCutsceneOpenChange={setPostCutsceneOpen}
         onStoryHoldStopChange={(holding) => {
           storyHoldStopBtnRef.current = holding;
         }}
