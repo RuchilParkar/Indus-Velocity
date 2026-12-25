@@ -2401,6 +2401,8 @@ diffuseColor.rgb *= mix( vec3(1.0), mix(cA, cB, 0.45) * 1.18, 0.48 );`
         } else {
           obj.material.dispose();
         }
+      } else if (obj instanceof THREE.Sprite) {
+        obj.material.dispose();
       }
     });
   };
