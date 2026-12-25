@@ -623,7 +623,9 @@ export function useGameConfig() {
   const unlockCar = useCallback((carId: string): boolean => {
     if (FREE_ALL_CARS_TEMP) return FORMULA_CARS.some((c) => c.id === carId);
     const car = getCarById(carId);
-    const price = car.priceCredits ?? 0;
+    const ch6Done = storyProgressRef.current.completedNodeIds.includes('out-ch6');
+    const freeByStory = Boolean(car.design.isAuroraSignature && ch6Done);
+    const price = freeByStory ? 0 : car.priceCredits ?? 0;
     const snap = garageProgressRef.current;
     if (snap.unlockedCarIds.includes(carId)) return true;
     if (snap.credits < price) return false;

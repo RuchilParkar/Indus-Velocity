@@ -75,8 +75,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
   const unlocked = isCarUnlocked(activePreview.id);
   const price = activePreview.priceCredits ?? 0;
   const isSignatureAurora = Boolean(activePreview.design.isAuroraSignature);
+  const freeByStory = isSignatureAurora && storyCh6Completed;
   const signatureEligible = !isSignatureAurora || storyCh6Completed || credits >= price;
-  const canUnlock = !unlocked && signatureEligible && credits >= price;
+  const canUnlock = !unlocked && (freeByStory || (signatureEligible && credits >= price));
   const currentUpgrades = getCarUpgrades(activePreview.id);
   const upgradedSpecs = getUpgradedCarSpecs(activePreview.specs, currentUpgrades);
   const totalUpgradeLevel =
@@ -556,11 +557,13 @@ export const GarageView: React.FC<GarageViewProps> = ({
                 }}
                 className={isCompact ? 'min-h-[56px]' : 'h-11'}
               >
-                {canUnlock
-                  ? `Unlock for Rs ${price.toLocaleString()}`
-                  : !signatureEligible
-                    ? 'Clear Story Ch6 or Rs 5,000,000'
-                    : `Need Rs ${(price - credits).toLocaleString()} more`}
+                {freeByStory
+                  ? 'Unlock (Story Ch6 Reward)'
+                  : canUnlock
+                    ? `Unlock for Rs ${price.toLocaleString()}`
+                    : !signatureEligible
+                      ? 'Clear Story Ch6 or Rs 5,000,000'
+                      : `Need Rs ${(price - credits).toLocaleString()} more`}
               </Button>
             </div>
           ) : (
