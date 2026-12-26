@@ -6,6 +6,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FORMULA_CARS, TYRE_COMPOUNDS, getCarById, getUpgradedCarSpecs } from '../../data/cars';
 import { getHelmetColors, NR_CHARACTER_PROFILE } from '../../data/characters';
@@ -22,6 +23,8 @@ import { createSoftSmokeSystem } from '../../engine/smokeParticles';
 import { clampAnisotropy, getCachedTextureMemoryBytes } from '../../engine/proceduralTextures';
 import { buildCircuitTrack, PitStation, TrackFrameSample } from '../../engine/trackBuilder';
 import {
+  configureAtmosphericFogShader,
+  initKtx2Loader,
   isMonzaUltra,
   loadMonzaHdri,
   setupCsmMaterialSafely,
@@ -187,6 +190,179 @@ const RadialMotionBlurShader = {
       col += texture2D(tDiffuse, vUv - stepUv * 1.05) * 0.13;
       col += texture2D(tDiffuse, vUv - stepUv * 1.40) * 0.09;
       gl_FragColor = col;
+    }
+  `,
+};
+
+class HalfResGodRaysPass extends Pass {
+  private halfRT: THREE.WebGLRenderTarget;
+  private extractMat: THREE.ShaderMaterial;
+  private compositeMat: THREE.ShaderMaterial;
+  private extractQuad: FullScreenQuad;
+  private compositeQuad: FullScreenQuad;
+  public sunUv = new THREE.Vector2(0.5, 0.5);
+  public intensity = 0.0;
+  public sunColor = new THREE.Color(0xfff0d4);
+
+  constructor(width: number, height: number) {
+    super();
+    this.halfRT = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.round(width * 0.5)),
+      Math.max(1, Math.round(height * 0.5)),
+      { type: THREE.HalfFloatType }
+    );
+    this.extractMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: null },
+        uSunUv: { value: this.sunUv },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform vec2 uSunUv;
+        varying vec2 vUv;
+        void main() {
+          // Check unblocked sky luminance around sun screen position
+          vec3 s0 = texture2D(tDiffuse, clamp(uSunUv, 0.005, 0.995)).rgb;
+          vec3 s1 = texture2D(tDiffuse, clamp(uSunUv + vec2(0.015, 0.0), 0.005, 0.995)).rgb;
+          vec3 s2 = texture2D(tDiffuse, clamp(uSunUv - vec2(0.015, 0.0), 0.005, 0.995)).rgb;
+          float sunOpen = smoothstep(0.62, 0.92, max(max(dot(s0, vec3(0.3,0.6,0.1)), dot(s1, vec3(0.3,0.6,0.1))), dot(s2, vec3(0.3,0.6,0.1))));
+          if (sunOpen <= 0.001) {
+            gl_FragColor = vec4(0.0);
+            return;
+          }
+          vec2 delta = (vUv - uSunUv) * (0.92 / 24.0);
+          vec2 uv = vUv;
+          float illum = 1.0;
+          float accum = 0.0;
+          for (int i = 0; i < 24; i++) {
+            uv -= delta;
+            vec3 c = texture2D(tDiffuse, clamp(uv, 0.002, 0.998)).rgb;
+            float luma = dot(c, vec3(0.299, 0.587, 0.114));
+            float skyMask = smoothstep(0.72, 0.98, luma);
+            accum += skyMask * illum;
+            illum *= 0.935;
+          }
+          float radialFalloff = smoothstep(1.15, 0.0, length(vUv - uSunUv));
+          gl_FragColor = vec4(vec3(accum / 24.0) * sunOpen * radialFalloff, 1.0);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.compositeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: null },
+        tRays: { value: this.halfRT.texture },
+        uIntensity: { value: 0.0 },
+        uSunColor: { value: this.sunColor },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform sampler2D tRays;
+        uniform float uIntensity;
+        uniform vec3 uSunColor;
+        varying vec2 vUv;
+        void main() {
+          vec4 base = texture2D(tDiffuse, vUv);
+          float rays = texture2D(tRays, vUv).r;
+          gl_FragColor = vec4(base.rgb + uSunColor * rays * uIntensity, base.a);
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.extractQuad = new FullScreenQuad(this.extractMat);
+    this.compositeQuad = new FullScreenQuad(this.compositeMat);
+  }
+
+  override setSize(width: number, height: number): void {
+    this.halfRT.setSize(
+      Math.max(1, Math.round(width * 0.5)),
+      Math.max(1, Math.round(height * 0.5))
+    );
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget
+  ): void {
+    if (this.intensity <= 0.001) {
+      if (this.needsSwap) {
+        this.compositeMat.uniforms.tDiffuse.value = readBuffer.texture;
+        this.compositeMat.uniforms.uIntensity.value = 0.0;
+        renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+        this.compositeQuad.render(renderer);
+      }
+      return;
+    }
+
+    this.extractMat.uniforms.tDiffuse.value = readBuffer.texture;
+    renderer.setRenderTarget(this.halfRT);
+    this.extractQuad.render(renderer);
+
+    this.compositeMat.uniforms.tDiffuse.value = readBuffer.texture;
+    this.compositeMat.uniforms.uIntensity.value = this.intensity;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.compositeQuad.render(renderer);
+  }
+
+  override dispose(): void {
+    this.halfRT.dispose();
+    this.extractMat.dispose();
+    this.compositeMat.dispose();
+    this.extractQuad.dispose();
+    this.compositeQuad.dispose();
+  }
+}
+
+const HeatHazeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0.0 },
+    uAsphaltHeat: { value: 0.0 },
+    uExhaustUv: { value: new THREE.Vector2(0.5, 0.45) },
+    uExhaustStrength: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uAsphaltHeat;
+    uniform vec2 uExhaustUv;
+    uniform float uExhaustStrength;
+    varying vec2 vUv;
+
+    void main() {
+      // Distant hot asphalt shimmer band near the horizon (keeps foreground/midground braking boards sharp)
+      float horizonBand = smoothstep(0.45, 0.54, vUv.y) * smoothstep(0.68, 0.57, vUv.y);
+      float w1 = sin(vUv.y * 190.0 - uTime * 11.5 + sin(vUv.x * 45.0 + uTime * 3.2) * 2.0);
+      float w2 = cos(vUv.x * 130.0 + uTime * 7.8);
+      vec2 asphaltOffset = vec2(w2 * 0.00045, w1 * 0.00085) * horizonBand * uAsphaltHeat;
+
+      // Tight exhaust plume ripple directly behind the tailpipe
+      vec2 dEx = (vUv - uExhaustUv) * vec2(1.0, 1.45);
+      float exDist = length(dEx);
+      float exMask = smoothstep(0.052, 0.006, exDist) * uExhaustStrength;
+      float exWave = sin(vUv.y * 260.0 - uTime * 22.0 + vUv.x * 90.0);
+      vec2 exhaustOffset = vec2(exWave * 0.0014, abs(exWave) * 0.0018) * exMask;
+
+      vec2 finalUv = clamp(vUv + asphaltOffset + exhaustOffset, 0.001, 0.999);
+      gl_FragColor = texture2D(tDiffuse, finalUv);
     }
   `,
 };
@@ -426,29 +602,72 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const weatherMode = activeCampaign?.weather ?? activeTrial?.weather ?? 'dry';
     const isWetWeather = weatherMode === 'wet';
     const timeOfDay = activeCampaign?.timeOfDay ?? activeTrial?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
-    const isAlpine = trackData.biome === 'alpine';
+    const biome = trackData.biome;
+    const isAlpine = biome === 'alpine';
+
+    // Match fog colour to each track biome, time of day, and weather sky horizon
     const fogColor = isWetWeather
-      ? 0x3b4554
-      : timeOfDay === 'Evening'
-        ? isAlpine
-          ? 0x8a5b5f
-          : 0x764956
-        : timeOfDay === 'Morning'
-          ? isAlpine
-            ? 0xb8d0e3
-            : 0x9cb9d2
-          : isAlpine
-            ? 0xbcd4e6
-            : 0xa4c6e2;
+      ? 0x475569
+      : biome === 'night-marina' || (trackData.id === 'lahore-marina' && timeOfDay === 'Evening')
+        ? 0x222042
+        : isAlpine && timeOfDay === 'Evening'
+          ? 0x9c685e
+          : biome === 'desert' || timeOfDay === 'Evening'
+            ? 0x9f5d52
+            : biome === 'parkland'
+              ? timeOfDay === 'Morning'
+                ? 0x8ea0b5
+                : 0x94a3b8
+              : isAlpine
+                ? timeOfDay === 'Morning'
+                  ? 0xc8d9e6
+                  : 0xc4dceb
+                : biome === 'cliffs'
+                  ? timeOfDay === 'Morning'
+                    ? 0xb5d6eb
+                    : 0xaad2ee
+                  : timeOfDay === 'Morning'
+                    ? 0xc5ccd1
+                    : 0xb5c9d6;
+
     const fogDensity = isWetWeather
-      ? 0.00062
-      : timeOfDay === 'Evening'
-        ? 0.00038
-        : timeOfDay === 'Morning'
-          ? 0.00034
-          : isAlpine
-            ? 0.00024
-            : 0.00026;
+      ? 0.00072
+      : biome === 'night-marina'
+        ? 0.00048
+        : timeOfDay === 'Evening'
+          ? 0.00038
+          : timeOfDay === 'Morning'
+            ? 0.00036
+            : biome === 'parkland'
+              ? 0.00032
+              : biome === 'desert'
+                ? 0.00024
+                : isAlpine
+                  ? 0.00025
+                  : 0.00027;
+
+    const qualityPre = settingsRef.current.graphicsQuality;
+    configureAtmosphericFogShader(
+      qualityPre === 'Low'
+        ? { enabled: false }
+        : qualityPre === 'Medium'
+          ? {
+              enabled: true,
+              baseY: 0,
+              heightFalloff: isWetWeather ? 0.03 : 0.034,
+              heightWeight: isWetWeather ? 0.48 : 0.4,
+              nearClearM: isWetWeather ? 52 : 76,
+              fadeSpanM: 88,
+            }
+          : {
+              enabled: true,
+              baseY: 0,
+              heightFalloff: isWetWeather ? 0.034 : 0.042,
+              heightWeight: isWetWeather ? 0.62 : 0.54,
+              nearClearM: isWetWeather ? 48 : 68,
+              fadeSpanM: 94,
+            }
+    );
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(fogColor);
@@ -516,6 +735,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     }
 
     container.appendChild(renderer.domElement);
+    initKtx2Loader(renderer);
 
     // Time-of-Day Natural Track Lighting: Low-intensity Hemisphere + Single Warm Directional Sun (or CSM on Monza Ultra)
     const hemiSky = isWetWeather
@@ -628,9 +848,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let ultraComposer: EffectComposer | null = null;
     let gtaoPass: GTAOPass | null = null;
     let bloomPass: UnrealBloomPass | null = null;
+    let godRaysPass: HalfResGodRaysPass | null = null;
     let motionBlurPass: ShaderPass | null = null;
+    let heatHazePass: ShaderPass | null = null;
     let outputPass: OutputPass | null = null;
     let ultraDisposed = false;
+    const isNightScene = biome === 'night-marina' || (trackData.id === 'lahore-marina' && timeOfDay === 'Evening');
     const useHdriLighting = (isHigh || isUltraMonza) && !isMobileScreen;
 
     if (useHdriLighting) {
@@ -1338,6 +1561,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.dyn.speedMs *= 0.74;
         playerState.dyn.vLat *= 0.5;
         playerState.speed = playerState.dyn.speedMs;
+        smokeSystem.emitCrashBurst({
+          wx: playerState.pos.x,
+          wy: playerState.pos.y,
+          wz: playerState.pos.z,
+          vx: Math.sin(playerState.heading) * playerState.speed,
+          vz: Math.cos(playerState.heading) * playerState.speed,
+          severity: 'light',
+        });
         triggerPenaltyToast('LIGHT IMPACT — SPEED LOSS', 'light');
       } else if (impactKmh < 165) {
         // Medium impact: +3s and temporary reduced grip
@@ -1346,12 +1577,28 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         playerState.dyn.speedMs *= 0.55;
         playerState.dyn.vLat *= 0.4;
         playerState.speed = playerState.dyn.speedMs;
+        smokeSystem.emitCrashBurst({
+          wx: playerState.pos.x,
+          wy: playerState.pos.y,
+          wz: playerState.pos.z,
+          vx: Math.sin(playerState.heading) * playerState.speed,
+          vz: Math.cos(playerState.heading) * playerState.speed,
+          severity: 'medium',
+        });
         triggerPenaltyToast('MEDIUM CRASH: +3s PENALTY & REDUCED GRIP', 'medium');
       } else {
         // Heavy impact: +5s, car damage, invalidates lap, and resets safely (never moves forward)
         crashPenaltyMs += 5000;
         carDamageLevel = Math.min(3, carDamageLevel + 1);
         currentLapInvalid = true;
+        smokeSystem.emitCrashBurst({
+          wx: playerState.pos.x,
+          wy: playerState.pos.y,
+          wz: playerState.pos.z,
+          vx: Math.sin(playerState.heading) * playerState.speed,
+          vz: Math.cos(playerState.heading) * playerState.speed,
+          severity: 'heavy',
+        });
         const safeResetIdx = playerState.sampleIdx > 0 ? playerState.sampleIdx - 1 : 0;
         resetRacerToTrackSample(playerState, safeResetIdx, 12);
         triggerPenaltyToast('HEAVY CRASH: +5s PENALTY, DAMAGE & RESET', 'heavy');
@@ -1506,8 +1753,24 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (bloomUniforms.smoothWidth) bloomUniforms.smoothWidth.value = 0.06;
       ultraComposer.addPass(bloomPass);
 
+      if (!isNightScene && !isWetWeather) {
+        godRaysPass = new HalfResGodRaysPass(
+          Math.max(1, Math.round(width * curPr)),
+          Math.max(1, Math.round(height * curPr))
+        );
+        godRaysPass.sunColor.setHex(sunColor);
+        ultraComposer.addPass(godRaysPass);
+      }
+
       motionBlurPass = new ShaderPass(RadialMotionBlurShader);
       ultraComposer.addPass(motionBlurPass);
+
+      if (!isWetWeather && !isNightScene && (timeOfDay === 'Morning' || timeOfDay === 'Afternoon')) {
+        heatHazePass = new ShaderPass(HeatHazeShader);
+        heatHazePass.uniforms.uAsphaltHeat.value =
+          biome === 'desert' ? 1.0 : timeOfDay === 'Afternoon' ? 0.85 : 0.45;
+        ultraComposer.addPass(heatHazePass);
+      }
 
       outputPass = new OutputPass();
       ultraComposer.addPass(outputPass);
@@ -1934,7 +2197,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         }
 
         // Forgiving non-sticky barrier wall bounce & slide + impact-scaled crash penalty (once per continuous contact)
-        const maxLateral = builtTrack.halfWidth + 2.85;
+        const barrierSide: 1 | -1 = lateralSigned >= 0 ? 1 : -1;
+        const barrierLimit = builtTrack.getBarrierLimit(playerState.sampleIdx, barrierSide);
+        const maxLateral =
+          barrierLimit !== null ? Math.max(builtTrack.halfWidth + 1.0, barrierLimit - 0.95) : Infinity;
         if (distFromCenter > maxLateral) {
           const radNormSpeed = Math.abs(
             (wVel.vx * dx + wVel.vz * dz) / Math.max(0.01, distFromCenter)
@@ -2078,6 +2344,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         const aiProj = projectRacerOnSpline(r, r.sampleIdx);
         const aiFrame = aiProj.frame;
+        const aiDx = r.pos.x - aiFrame.point.x;
+        const aiDz = r.pos.z - aiFrame.point.z;
+        const aiDist = Math.hypot(aiDx, aiDz);
+        const aiLatRaw = aiDx * aiFrame.binormal.x + aiDz * aiFrame.binormal.z;
+        const aiBarrierLimit = builtTrack.getBarrierLimit(r.sampleIdx, aiLatRaw >= 0 ? 1 : -1);
+        const aiMaxLat =
+          aiBarrierLimit !== null
+            ? Math.max(builtTrack.halfWidth + 1.0, aiBarrierLimit - 0.95)
+            : Infinity;
+        if (aiDist > aiMaxLat) {
+          const pushRatio = aiMaxLat / aiDist;
+          r.pos.x = aiFrame.point.x + aiDx * pushRatio;
+          r.pos.z = aiFrame.point.z + aiDz * pushRatio;
+        }
         const aiLat =
           (r.pos.x - aiFrame.point.x) * aiFrame.binormal.x +
           (r.pos.z - aiFrame.point.z) * aiFrame.binormal.z;
@@ -2841,12 +3121,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           });
         }
 
-        // Brake light, glowing brake discs, smoke/bottoming burst & exhaust shimmer (no persistent road marks)
+        // Brake light, glowing brake discs (following braking + heat), smoke/bottoming burst & exhaust shimmer
         const rearMat = playerState.rig.rearLight.material as THREE.MeshStandardMaterial;
-        rearMat.emissiveIntensity = brake > 0 ? 3.5 : 1.1;
+        rearMat.emissiveIntensity = brake > 0 ? 3.0 : 1.05;
         if (playerState.rig.brakeGlowMats) {
-          const glowInt = playerState.dyn.brakeGlow * 3.2;
+          const combinedHeat = Math.min(
+            1,
+            Math.max(playerState.dyn.brakeGlow, playerState.brakeHeat * 0.92)
+          );
+          const glowInt = combinedHeat * 2.6;
           playerState.rig.brakeGlowMats.forEach((bm) => {
+            bm.emissive.setRGB(1.0, 0.22 + combinedHeat * 0.26, combinedHeat * 0.06);
             bm.emissiveIntensity = glowInt;
           });
         }
@@ -2904,7 +3189,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             });
           }
         }
-        smokeSystem.update(frameDt, simTimeMs / 1000);
+        smokeSystem.update(frameDt, simTimeMs / 1000, sunOffset, camera);
 
         // Aurora floor edge light strip brightens with speed
         if (playerState.rig.floorGlowMats) {
@@ -3313,11 +3598,41 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         sun.target.position.copy(camPlayerPos);
         sun.target.updateMatrixWorld();
       }
+      if (godRaysPass) {
+        const sunProj = _carFwd.copy(camera.position).addScaledVector(sunOffset, 40).project(camera);
+        const inFront = sunProj.z < 1.0;
+        const maxEdge = Math.max(Math.abs(sunProj.x), Math.abs(sunProj.y));
+        const edgeFade = inFront
+          ? THREE.MathUtils.clamp((1.15 - maxEdge) / 0.75, 0, 1)
+          : 0;
+        const targetRays = (timeOfDay === 'Evening' ? 0.24 : 0.16) * edgeFade;
+        godRaysPass.sunUv.set(sunProj.x * 0.5 + 0.5, sunProj.y * 0.5 + 0.5);
+        godRaysPass.intensity += (targetRays - godRaysPass.intensity) * (1 - Math.exp(-5 * frameDt));
+      }
       if (motionBlurPass) {
         const speedKmhBlur = Math.abs(playerState.speed) * 3.6;
         const blurT = THREE.MathUtils.clamp((speedKmhBlur - 135) / 215, 0, 1);
         motionBlurPass.uniforms.uBlurAmount.value =
           !pausedRef.current && raceStarted ? blurT * blurT * 0.0085 : 0.0;
+      }
+      if (heatHazePass) {
+        heatHazePass.uniforms.uTime.value = simTimeMs * 0.001;
+        const modeNow = cameraModeRef.current;
+        if (modeNow === 'Cockpit') {
+          heatHazePass.uniforms.uExhaustStrength.value = 0.0;
+        } else {
+          const exProj = _carFwd
+            .set(
+              camPlayerPos.x - Math.sin(camPlayerHeading) * 2.15,
+              camPlayerPos.y + 0.42,
+              camPlayerPos.z - Math.cos(camPlayerHeading) * 2.15
+            )
+            .project(camera);
+          const inView = exProj.z < 1.0 && Math.abs(exProj.x) < 1.1 && Math.abs(exProj.y) < 1.1;
+          heatHazePass.uniforms.uExhaustUv.value.set(exProj.x * 0.5 + 0.5, exProj.y * 0.5 + 0.5);
+          heatHazePass.uniforms.uExhaustStrength.value =
+            inView && !pausedRef.current ? 0.45 + exhaustDrive * 0.55 : 0.0;
+        }
       }
       if (ultraComposer) {
         ultraComposer.render();
@@ -3543,6 +3858,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           });
         }
       });
+      configureAtmosphericFogShader({ enabled: false });
       renderer.dispose();
       renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
