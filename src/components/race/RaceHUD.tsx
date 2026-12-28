@@ -395,29 +395,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   )}
                 </div>
               )}
-
-              {((telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) > 0 ||
-                telemetry.lapInvalid ||
-                (telemetry.damageLevel ?? 0) > 0 ||
-                telemetry.gripPenaltyActive) && (
-                <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                  {(telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) > 0 && (
-                    <span className="bg-[#281214]/85 border border-[#E10600]/65 rounded px-1.5 py-0.5 text-[10px] font-mono-tech font-semibold text-[#FCA5A5]">
-                      +{((telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) / 1000).toFixed(0)}s PEN
-                    </span>
-                  )}
-                  {telemetry.lapInvalid && (
-                    <span className="bg-amber-500/85 rounded px-1.5 py-0.5 text-[10px] font-mono-tech font-bold text-black">
-                      LAP INVALID
-                    </span>
-                  )}
-                  {(telemetry.damageLevel ?? 0) > 0 && (
-                    <span className="bg-orange-600/85 rounded px-1.5 py-0.5 text-[10px] font-mono-tech font-semibold text-white">
-                      DMG {telemetry.damageLevel}/3
-                    </span>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* Top-Centre: Compact Timing + Gap to rival & 1-line Pit Wall Radio Toast */}
@@ -451,21 +428,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   )}
                 </div>
               </div>
-
-              {telemetry.penaltyToast && !results && !isPaused && (
-                <div
-                  key={telemetry.penaltyToast.key}
-                  className={`backdrop-blur-md border rounded-full px-3 py-0.5 text-[11px] font-mono-tech font-bold shadow-lg ${
-                    telemetry.penaltyToast.severity === 'heavy'
-                      ? 'bg-[#E10600]/90 border-red-300/40 text-white'
-                      : telemetry.penaltyToast.severity === 'medium'
-                        ? 'bg-orange-600/90 border-orange-300/40 text-white'
-                        : 'bg-amber-500/90 border-amber-200/40 text-black'
-                  }`}
-                >
-                  {telemetry.penaltyToast.text}
-                </div>
-              )}
 
               {radioToast && !results && !isPaused && (() => {
                 const rm = getSpeakerVisualMeta(radioToast.speaker);
@@ -800,37 +762,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
               )}
 
-              {((telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) > 0 ||
-                telemetry.lapInvalid ||
-                (telemetry.damageLevel ?? 0) > 0 ||
-                telemetry.gripPenaltyActive) && (
-                <div className="paddock-panel px-3 py-1.5 border-l-2 border-l-[#E10600] space-y-0.5">
-                  {(telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) > 0 && (
-                    <div>
-                      <div className="text-[10px] text-[#FCA5A5]">Time penalty</div>
-                      <div className="font-mono-tech text-sm font-semibold text-[#F4F5F7]">
-                        +{((telemetry.penaltyMs ?? telemetry.resetPenaltyMs ?? 0) / 1000).toFixed(1)}s
-                      </div>
-                    </div>
-                  )}
-                  {telemetry.lapInvalid && (
-                    <div className="text-[10px] font-mono-tech font-bold text-amber-400">
-                      LAP INVALID (TRACK LIMITS)
-                    </div>
-                  )}
-                  {telemetry.gripPenaltyActive && (
-                    <div className="text-[10px] font-mono-tech text-orange-300">
-                      REDUCED GRIP (IMPACT)
-                    </div>
-                  )}
-                  {(telemetry.damageLevel ?? 0) > 0 && (
-                    <div className="text-[10px] font-mono-tech text-rose-300">
-                      CAR DAMAGE ({telemetry.damageLevel}/3)
-                    </div>
-                  )}
-                </div>
-              )}
-
               {telemetry.isRealRace && (
                 <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-w-[132px] sm:min-w-[180px]">
                   <div className="flex items-center justify-between text-[11px] mb-1">
@@ -883,21 +814,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
 
             {/* Top-Center: Pit Notices, Radio Toast & Active Pit Stop Service Bar */}
             <div className="flex flex-col items-center gap-2 max-w-md">
-              {telemetry.penaltyToast && !results && !isPaused && (
-                <div
-                  key={telemetry.penaltyToast.key}
-                  className={`backdrop-blur-md border rounded-full px-3 py-0.5 text-[11px] font-mono-tech font-bold shadow-lg ${
-                    telemetry.penaltyToast.severity === 'heavy'
-                      ? 'bg-[#E10600]/90 border-red-300/40 text-white'
-                      : telemetry.penaltyToast.severity === 'medium'
-                        ? 'bg-orange-600/90 border-orange-300/40 text-white'
-                        : 'bg-amber-500/90 border-amber-200/40 text-black'
-                  }`}
-                >
-                  {telemetry.penaltyToast.text}
-                </div>
-              )}
-
               {radioToast && !results && !isPaused && (() => {
                 const rm = getSpeakerVisualMeta(radioToast.speaker);
                 return (
@@ -1201,12 +1117,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
             <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
               {trackName}
             </h2>
-            {trialChapter?.restartPenaltyAfterLap1Sec && telemetry.lap >= 2 && (
-              <div className="mt-2.5 px-3 py-2 rounded bg-[#261614] border border-amber-500/40 text-[11px] text-amber-200 leading-snug">
-                No free restarts after Lap 1: resetting or restarting adds +
-                {trialChapter.restartPenaltyAfterLap1Sec}s to your race time.
-              </div>
-            )}
 
             <div className="mt-5 flex flex-col gap-2">
               <button
@@ -1720,11 +1630,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                                 ? formatRaceTime(entry.totalTimeMs)
                                 : `+${(entry.gapMs / 1000).toFixed(3)}s`}
                             </div>
-                            {typeof entry.penaltyMs === 'number' && entry.penaltyMs > 0 && (
-                              <div className="text-[10px] text-[#FCA5A5]">
-                                incl. +{(entry.penaltyMs / 1000).toFixed(1)}s pen
-                              </div>
-                            )}
                           </td>
                         </tr>
                       ))}
