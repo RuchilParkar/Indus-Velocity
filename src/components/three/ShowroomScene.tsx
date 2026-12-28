@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { getCarById } from '../../data/cars';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
 import { clampAnisotropy } from '../../engine/proceduralTextures';
+import { getCarHeroColor } from '../ui/tokens';
 import { GraphicsQuality, MenuScreen } from '../../types/game';
 import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
 
@@ -58,12 +59,11 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const garageDisc = new THREE.Color(0x151b28);
     const redRimColor = new THREE.Color(0xff2b1a);
     const orangeAccentColor = new THREE.Color(0xff721f);
-    const cyanRimColor = new THREE.Color(0x22d3ee);
-    const goldRimColor = new THREE.Color(0xf5b942);
 
     const scene = new THREE.Scene();
-    scene.background = darkBg.clone();
-    scene.fog = new THREE.FogExp2(0x06080d, 0.032);
+    const darkFog = new THREE.FogExp2(0x06080d, 0.032);
+    scene.background = screenRef.current === 'home' ? null : darkBg.clone();
+    scene.fog = screenRef.current === 'home' ? null : darkFog;
 
     const camera = new THREE.PerspectiveCamera(width < height ? 50 : 36, width / height, 0.1, 100);
     camera.position.set(4.1, 1.48, 4.65);
@@ -75,9 +75,11 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const enableShadows = !isLow && !isMobileScreen;
 
     const renderer = new THREE.WebGLRenderer({
+      alpha: true,
       antialias: !isLow,
       powerPreference: 'high-performance',
     });
+    renderer.setClearColor(0x000000, 0);
     const maxDpr = isTouchPrimary ? 1.5 : isLow ? 1 : isMobileScreen ? 1.5 : isHigh ? 2 : 1.35;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.setSize(width, height);
@@ -286,6 +288,37 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     shadowCatcher.position.set(0, discTopY + 0.002, -0.05);
     turntableGroup.add(shadowCatcher);
 
+    // Crisp hard-edged poster ground shadow silhouette (used on Home transparent poster stage)
+    const hardShadowCanvas = document.createElement('canvas');
+    hardShadowCanvas.width = 256;
+    hardShadowCanvas.height = 512;
+    const hsCtx = hardShadowCanvas.getContext('2d');
+    if (hsCtx) {
+      hsCtx.fillStyle = 'rgba(11, 12, 16, 0.92)';
+      hsCtx.beginPath();
+      hsCtx.moveTo(56, 48);
+      hsCtx.lineTo(200, 48);
+      hsCtx.lineTo(234, 240);
+      hsCtx.lineTo(222, 466);
+      hsCtx.lineTo(34, 466);
+      hsCtx.lineTo(22, 240);
+      hsCtx.closePath();
+      hsCtx.fill();
+    }
+    const hardShadowTex = new THREE.CanvasTexture(hardShadowCanvas);
+    const hardShadowMat = new THREE.MeshBasicMaterial({
+      map: hardShadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const hardShadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.65, 5.7), hardShadowMat);
+    hardShadowMesh.rotation.x = -Math.PI / 2;
+    hardShadowMesh.position.set(0.16, discTopY + 0.003, 0.14);
+    turntableGroup.add(hardShadowMesh);
+
     // Glowing LED Turntable Ring + Outer Halo Glow
     const redRingGeo = new THREE.RingGeometry(3.16, 3.22, 80);
     redRingGeo.rotateX(-Math.PI / 2);
@@ -342,12 +375,12 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       cone.position.set(pos[0], pos[1], pos[2]);
       cone.rotation.set(rotX, 0, rotZ);
       scene.add(cone);
-      return coneMat;
+      return { mesh: cone, mat: coneMat, basePos: pos, baseRotZ: rotZ, baseRotX: rotX };
     };
 
-    const redBeamMat = makeBeam(0xff2e1a, [-2.4, 3.6, -1.5], -0.44, 0.22, isLow ? 0.14 : 0.24);
-    makeBeam(0x22d3ee, [2.7, 3.7, -1.4], 0.44, 0.2, isLow ? 0.1 : 0.18);
-    makeBeam(0xfff4e0, [0.4, 4.1, 0.5], 0.08, -0.05, isLow ? 0.08 : 0.15);
+    const beamLeft = makeBeam(0xff2e1a, [-2.3, 3.65, -1.35], -0.42, 0.22, isLow ? 0.1 : 0.26);
+    const beamRight = makeBeam(0x00e5ff, [2.5, 3.75, -1.25], 0.42, 0.2, isLow ? 0.08 : 0.2);
+    const beamCenter = makeBeam(0xfff4e0, [0.25, 4.15, 0.35], 0.06, -0.05, isLow ? 0.1 : 0.18);
 
     // Overhead Softbox Light Bars
     const stripGeo = new THREE.BoxGeometry(8.2, 0.06, 0.34);
@@ -435,10 +468,17 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     mountCar(carIdRef.current);
     rebuildCarRef.current = mountCar;
 
-    // Interactive Drag-to-Orbit in Garage
+    // Interactive Drag-to-Orbit in Garage & Subtle Desktop Cursor Parallax on Home
     let isDragging = false;
     let lastPointerX = 0;
     let manualYawOffset = 0;
+    let parallaxTargetX = 0;
+    let parallaxTargetY = 0;
+    let parallaxX = 0;
+    let parallaxY = 0;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     const onPointerDown = (e: PointerEvent) => {
       if (screenRef.current !== 'garage') return;
@@ -447,6 +487,12 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (!isDragging && !isMobileScreen && !prefersReducedMotion) {
+        const vw = window.innerWidth || 1;
+        const vh = window.innerHeight || 1;
+        parallaxTargetX = THREE.MathUtils.clamp((e.clientX / vw - 0.5) * 2, -1, 1);
+        parallaxTargetY = THREE.MathUtils.clamp((e.clientY / vh - 0.5) * 2, -1, 1);
+      }
       if (!isDragging) return;
       const dx = e.clientX - lastPointerX;
       lastPointerX = e.clientX;
@@ -457,12 +503,22 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       isDragging = false;
     };
 
+    let shakeTimer = 0;
+    let shakeStrength = 0;
+    const onPosterShake = (e: Event) => {
+      if (prefersReducedMotion) return;
+      const custom = e as CustomEvent<{ intensity?: number }>;
+      shakeTimer = 0.16;
+      shakeStrength = custom.detail?.intensity ?? 1.0;
+    };
+
     const dom = renderer.domElement;
     dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('iv-poster-shake', onPosterShake);
 
     const onResize = () => {
       if (!container) return;
@@ -483,11 +539,18 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     let animId = 0;
     let lastTime = performance.now();
     let elapsed = 0;
-    let autoYaw = 3.85;
+    let introProgress = prefersReducedMotion ? 1 : 0;
+    let autoYaw = 3.72;
     let studioMix = screenRef.current === 'garage' ? 1 : 0;
+    const heroColor = new THREE.Color();
+    const heroSecondary = new THREE.Color();
+    const neonAccentColor = new THREE.Color();
     const targetCamPos = new THREE.Vector3();
     const targetLookAt = new THREE.Vector3();
-    const currentLookAt = new THREE.Vector3(-0.9, 0.48, 0);
+    const currentLookAt = new THREE.Vector3(0.0, 0.36, 0.0);
+    if (!prefersReducedMotion) {
+      camera.position.set(4.8, 2.15, 6.2);
+    }
 
     const animate = (now: number) => {
       animId = requestAnimationFrame(animate);
@@ -499,44 +562,83 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       elapsed += dt;
+      if (introProgress < 1) {
+        introProgress = Math.min(1, introProgress + dt / 0.85);
+      }
+      const introEase = 1 - Math.pow(1 - introProgress, 3);
 
       const mode = screenRef.current;
+      const isHomeMode = mode === 'home';
       const targetMix = mode === 'garage' ? 1 : 0;
       studioMix = THREE.MathUtils.lerp(studioMix, targetMix, Math.min(1, dt * 6));
 
-      // Blend smoothly between dark wet showroom (Home) and deep dark studio (Garage)
-      (scene.background as THREE.Color).copy(darkBg).lerp(garageBg, studioMix);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.copy(scene.background as THREE.Color);
-        scene.fog.density = THREE.MathUtils.lerp(0.032, 0.025, studioMix);
+      if (isHomeMode) {
+        scene.background = null;
+        scene.fog = null;
+      } else {
+        if (!(scene.background instanceof THREE.Color)) {
+          scene.background = darkBg.clone();
+        }
+        (scene.background as THREE.Color).copy(darkBg).lerp(garageBg, studioMix);
+        darkFog.color.copy(scene.background as THREE.Color);
+        darkFog.density = THREE.MathUtils.lerp(0.03, 0.024, studioMix);
+        scene.fog = darkFog;
       }
+
+      floor.visible = !isHomeMode;
+      grid.visible = mode === 'garage';
+      disc.visible = !isHomeMode;
+      bezel.visible = !isHomeMode;
+      redRing.visible = !isHomeMode;
+      glowRing.visible = !isHomeMode;
+      horizonBar.visible = !isHomeMode;
+      shadowCatcher.visible = !isHomeMode;
+      hardShadowMesh.visible = isHomeMode;
+      beamLeft.mesh.visible = !isHomeMode;
+      beamRight.mesh.visible = !isHomeMode;
+      beamCenter.mesh.visible = !isHomeMode;
+      if (dustPoints) dustPoints.visible = !isHomeMode;
 
       floorMat.color.copy(darkFloor).lerp(garageFloor, studioMix);
       discMat.color.copy(darkDisc).lerp(garageDisc, studioMix);
-      grid.visible = true;
 
-      ambient.intensity = THREE.MathUtils.lerp(0.16, 0.24, studioMix);
+      ambient.intensity = THREE.MathUtils.lerp(isHomeMode ? 0.42 : 0.18, 0.25, studioMix);
       hemi.intensity = THREE.MathUtils.lerp(
-        isMobileScreen ? 0.68 : 0.44,
-        isMobileScreen ? 0.85 : 0.56,
+        isHomeMode ? 0.95 : isMobileScreen ? 0.72 : 0.48,
+        isMobileScreen ? 0.86 : 0.58,
         studioMix
       );
-      const isAurora = carIdRef.current === 'solaris-aurora-nr27' || carIdRef.current === 'scorpian-nr20';
-      const primaryAccent = isAurora ? goldRimColor : redRimColor;
-      const secondaryAccent = isAurora ? goldRimColor : orangeAccentColor;
-      redRingMat.color.copy(primaryAccent);
-      glowRingMat.color.copy(secondaryAccent);
-      redBeamMat.color.copy(primaryAccent);
-      horizonBarMat.color.copy(primaryAccent);
-      keyLight.intensity = THREE.MathUtils.lerp(2.75, 3.05, studioMix);
-      rimLight.color.copy(primaryAccent);
-      rimLight.intensity = THREE.MathUtils.lerp(isAurora ? 36 : 32, isAurora ? 42 : 36, studioMix);
-      fillLight.color.copy(cyanRimColor);
-      fillLight.intensity = THREE.MathUtils.lerp(18, 24, studioMix);
-      frontBounceLight.intensity = THREE.MathUtils.lerp(12, 18, studioMix);
+
+      // Dynamic context color taken from the selected car's livery
+      const activeCarDef = getCarById(carIdRef.current);
+      const carTheme = getCarHeroColor(activeCarDef);
+      heroColor.set(carTheme.hero);
+      heroSecondary.set(carTheme.secondary);
+      neonAccentColor.set(carTheme.neon);
+
+      redRingMat.color.copy(heroColor);
+      glowRingMat.color.copy(heroSecondary);
+      beamLeft.mat.color.copy(heroColor);
+      beamRight.mat.color.copy(neonAccentColor);
+      horizonBarMat.color.copy(heroColor);
+      keyLight.intensity = THREE.MathUtils.lerp(2.9, 3.1, studioMix);
+      rimLight.color.copy(heroColor);
+      rimLight.intensity = THREE.MathUtils.lerp(36, 40, studioMix);
+      fillLight.color.copy(neonAccentColor);
+      fillLight.intensity = THREE.MathUtils.lerp(20, 24, studioMix);
+      frontBounceLight.intensity = THREE.MathUtils.lerp(14, 19, studioMix);
+
+      // Moving stage light beams (static on Low graphics or reduced-motion)
+      if (!isLow && !prefersReducedMotion) {
+        beamLeft.mesh.rotation.z = beamLeft.baseRotZ + Math.sin(elapsed * 0.55) * 0.14;
+        beamLeft.mesh.position.x = beamLeft.basePos[0] + Math.sin(elapsed * 0.4) * 0.42;
+        beamRight.mesh.rotation.z = beamRight.baseRotZ - Math.sin(elapsed * 0.48 + 0.8) * 0.14;
+        beamRight.mesh.position.x = beamRight.basePos[0] - Math.sin(elapsed * 0.36) * 0.38;
+        beamCenter.mesh.rotation.x = beamCenter.baseRotX + Math.sin(elapsed * 0.6) * 0.08;
+      }
 
       if (!isDragging) {
-        autoYaw += dt * (isAurora ? 0.17 : mode === 'garage' ? 0.2 : 0.15);
+        autoYaw += dt * (mode === 'garage' ? 0.2 : 0.14);
       }
 
       turntableGroup.rotation.y = autoYaw + manualYawOffset;
@@ -552,20 +654,32 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         });
       }
 
+      const parallaxDamp = 1 - Math.exp(-5 * dt);
+      parallaxX = THREE.MathUtils.lerp(parallaxX, parallaxTargetX, parallaxDamp);
+      parallaxY = THREE.MathUtils.lerp(parallaxY, parallaxTargetY, parallaxDamp);
+
       if (mode === 'home') {
-        const swayX = Math.sin(elapsed * 0.32) * 0.36;
-        const swayY = Math.cos(elapsed * 0.24) * 0.08;
+        const swayX = prefersReducedMotion ? 0 : Math.sin(elapsed * 0.35) * 0.2;
+        const swayY = prefersReducedMotion ? 0 : Math.cos(elapsed * 0.26) * 0.04;
         if (compactRef.current) {
           if (portraitRef.current) {
-            targetCamPos.set(4.6 + swayX * 0.45, 1.85 + swayY, 6.4);
-            targetLookAt.set(0.0, 0.25, 0.0);
+            targetCamPos.set(3.45 + swayX * 0.3, 1.38 + swayY, 4.35);
+            targetLookAt.set(-0.08, -0.34, 0.0);
           } else {
-            targetCamPos.set(4.5 + swayX * 0.55, 1.55 + swayY, 5.7);
-            targetLookAt.set(-0.15, 0.38, 0.0);
+            targetCamPos.set(3.65 + swayX * 0.4, 1.3 + swayY, 4.4);
+            targetLookAt.set(-0.35, 0.35, 0.0);
           }
         } else {
-          targetCamPos.set(4.0 + swayX, 1.48 + swayY, 5.45);
-          targetLookAt.set(-1.18, 0.42, 0.0);
+          // Large hero car bursting out across the right/center poster blocks
+          const introOffsetX = (1 - introEase) * 1.1;
+          const introOffsetY = (1 - introEase) * 0.65;
+          const introOffsetZ = (1 - introEase) * 1.35;
+          targetCamPos.set(
+            3.12 + swayX + parallaxX * 0.38 + introOffsetX,
+            1.14 + swayY - parallaxY * 0.12 + introOffsetY,
+            3.72 + introOffsetZ
+          );
+          targetLookAt.set(-0.62 + parallaxX * 0.08, 0.32, 0.0);
         }
       } else if (mode === 'garage') {
         if (compactRef.current) {
@@ -588,8 +702,15 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         targetLookAt.set(-0.8, 0.4, 0);
       }
 
-      camera.position.lerp(targetCamPos, Math.min(1, dt * 4.2));
-      currentLookAt.lerp(targetLookAt, Math.min(1, dt * 4.2));
+      camera.position.lerp(targetCamPos, Math.min(1, dt * 4.5));
+      currentLookAt.lerp(targetLookAt, Math.min(1, dt * 4.5));
+      if (shakeTimer > 0) {
+        shakeTimer = Math.max(0, shakeTimer - dt);
+        const decay = shakeTimer / 0.16;
+        const amp = 0.045 * shakeStrength * decay;
+        camera.position.x += Math.sin(elapsed * 65) * amp;
+        camera.position.y += Math.cos(elapsed * 82) * amp * 0.6;
+      }
       camera.lookAt(currentLookAt);
 
       renderer.render(scene, camera);
@@ -604,11 +725,13 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('iv-poster-shake', onPosterShake);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       window.visualViewport?.removeEventListener('resize', onResize);
       envRT?.dispose();
       catcherTex.dispose();
+      hardShadowTex.dispose();
       floorRoughTex.dispose();
       beamTex.dispose();
       dustGeo?.dispose();
@@ -625,7 +748,9 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`fixed inset-0 z-0 ${isInteractive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'}`}
+      className={`fixed inset-0 ${
+        activeScreen === 'home' ? 'z-10' : 'z-0'
+      } ${isInteractive ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'}`}
       aria-hidden="true"
     />
   );

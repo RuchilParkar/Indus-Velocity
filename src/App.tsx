@@ -30,6 +30,7 @@ import { TrackSelectionView } from './components/menu/TrackSelectionView';
 import { SettingsView } from './components/menu/SettingsView';
 import { DriverNameModal } from './components/menu/DriverNameModal';
 import { StoryCutsceneModal } from './components/story/StoryCutsceneModal';
+import { getCarHeroColor, getTrackHeroColor, hexToRgbCss } from './components/ui';
 import {
   requestImmersiveRaceMode,
   syncAppHeightVar,
@@ -152,6 +153,9 @@ export function App() {
   }, [isRacing, activeCutsceneNode, showTrialChampionCard]);
 
   const handleNavigate = (screen: MenuScreen) => {
+    if (screen !== activeScreen) {
+      soundEngine.playWhoosh();
+    }
     if (screen === 'garage') {
       setGaragePreviewCarId(raceConfig.carId);
     }
@@ -260,36 +264,66 @@ export function App() {
   }
 
   const showroomCarId = activeScreen === 'garage' ? garagePreviewCarId : raceConfig.carId;
+  const activeContextCar = getCarById(showroomCarId);
   const isMuted = settings.soundVolume === 0 && settings.musicVolume === 0;
   const driverLevel = Math.max(
     1,
     1 + storyProgress.completedNodeIds.length + Math.floor(credits / 250000)
   );
 
+  const nextStoryNode = useMemo(
+    () =>
+      STORY_CAMPAIGN_CHAPTERS.find(
+        (ch) => !storyProgress.completedNodeIds.includes(ch.id) && isStoryNodeUnlocked(ch.id)
+      ) ?? null,
+    [storyProgress.completedNodeIds, isStoryNodeUnlocked]
+  );
+
+  const activeLapRecord = getLapRecord(raceConfig.trackId, raceConfig.carId);
+
+  const carTheme = getCarHeroColor(activeContextCar);
+  const trackTheme = getTrackHeroColor(selectedTrack);
+  const heroHex = activeScreen === 'tracks' ? trackTheme.hero : carTheme.hero;
+  const heroInk = activeScreen === 'tracks' ? trackTheme.heroInk : carTheme.heroInk;
+  const secondaryHex = activeScreen === 'tracks' ? trackTheme.neon : carTheme.secondary;
+  const neonHex = activeScreen === 'tracks' ? trackTheme.neon : carTheme.neon;
+
+  const themeShellStyle = {
+    height: 'var(--app-height, 100dvh)',
+    '--mp-hero': heroHex,
+    '--mp-hero-ink': heroInk,
+    '--mp-hero-rgb': hexToRgbCss(heroHex),
+    '--mp-secondary': secondaryHex,
+    '--mp-neon': neonHex,
+    '--rc-hero': heroHex,
+    '--rc-hero-ink': heroInk,
+    '--rc-hero-rgb': hexToRgbCss(heroHex),
+    '--rc-secondary': secondaryHex,
+    '--rc-neon': neonHex,
+  } as React.CSSProperties;
+
   return (
     <div
-      style={{ height: 'var(--app-height, 100dvh)' }}
-      className="fixed inset-0 w-full flex flex-col bg-[#050608] text-white overflow-hidden safe-area-shell"
+      style={themeShellStyle}
+      className="fixed inset-0 w-full flex flex-col bg-[#0b0c10] text-[#f2efe9] overflow-hidden safe-area-shell"
     >
-      <ShowroomScene
-        carId={showroomCarId}
-        activeScreen={activeScreen}
-        graphicsQuality={settings.graphicsQuality}
-        helmetColor={getHelmetColors(helmetConfig).shell}
-        isCompact={isCompactUi}
-        isPortrait={isPortrait}
-      />
+      {activeScreen !== 'home' && (
+        <ShowroomScene
+          carId={showroomCarId}
+          activeScreen={activeScreen}
+          graphicsQuality={settings.graphicsQuality}
+          helmetColor={getHelmetColors(helmetConfig).shell}
+          isCompact={isCompactUi}
+          isPortrait={isPortrait}
+        />
+      )}
 
-      <div
-        className={`pointer-events-none fixed inset-0 z-[1] transition-opacity duration-500 ${
-          activeScreen === 'garage'
-            ? 'opacity-0'
-            : activeScreen === 'home'
-              ? 'iv-speed-lines bg-[linear-gradient(95deg,rgba(5,6,10,0.92)_0%,rgba(5,6,10,0.68)_34%,rgba(5,6,10,0.18)_62%,rgba(5,6,10,0.34)_100%)]'
-              : 'bg-[radial-gradient(circle_at_50%_40%,rgba(6,8,14,0.62),rgba(5,6,10,0.88))]'
-        }`}
-        aria-hidden="true"
-      />
+      {activeScreen !== 'garage' && activeScreen !== 'home' && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[1] bg-[radial-gradient(circle_at_50%_40%,rgba(11,12,16,0.58),rgba(11,12,16,0.88))]"
+          aria-hidden="true"
+        />
+      )}
 
       <TopBar
         activeScreen={activeScreen}
@@ -312,6 +346,8 @@ export function App() {
           selectedCar={selectedCar}
           selectedTrack={selectedTrack}
           raceConfig={raceConfig}
+          bestLapMs={activeLapRecord?.bestLapMs ?? null}
+          nextStoryNode={nextStoryNode}
           storyClearedCount={storyProgress.completedNodeIds.length}
           storyTotalCount={STORY_CAMPAIGN_CHAPTERS.length}
           isCompact={isCompactUi}
