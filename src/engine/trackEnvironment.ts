@@ -10,7 +10,15 @@ import {
   getTyreWallTexture,
   getVegetationBillboardTexture,
 } from './proceduralTextures';
-import { applyUltraAntiTileShader, getUltraPbrSet, isMonzaUltra } from './ultraAssets';
+import {
+  applyParallaxOcclusionShader,
+  applyUltraAntiTileShader,
+  bindUltraPbrKtx2,
+  getUltraPbrSet,
+  loadHeightKtx2,
+  loadMonzaSceneryModel,
+  MonzaSceneryModelId,
+} from './ultraAssets';
 import {
   createArticulatedSpectatorGeometry,
   createBucketSeatGeometry,
@@ -150,7 +158,6 @@ export function buildTrackEnvironment(params: {
   const isLow = quality === 'Low';
   const isHigh = quality === 'High' || quality === 'Ultra';
   const isMonza = track.id === 'himalayan-ridge';
-  const ultraMonza = isMonzaUltra(track.id, quality);
   const sampleCount = samples.length;
   const up = new THREE.Vector3(0, 1, 0);
   const dummy = new THREE.Object3D();
@@ -207,25 +214,35 @@ export function buildTrackEnvironment(params: {
     }
   }
 
-  // Gravel trap contoured beds hugging corner exits using coarse pebble normal map (zero curve overhang)
+  // Gravel trap contoured beds hugging corner exits using coarse pebble normal/roughness/AO maps (zero curve overhang)
   const gravelTextures = getGravelTextures(track.biome, quality, anisotropy);
   gravelTextures.map.repeat.set(2, 4);
   gravelTextures.normalMap.repeat.set(2, 4);
-  const ultraGravelPbr = ultraMonza ? getUltraPbrSet('Gravel021', 2.4, 4.8, anisotropy) : null;
+  const usePbrGravel = !isLow;
+  const gravelTier: 'high' | 'med' = isHigh ? 'high' : 'med';
+  const ultraGravelPbr = usePbrGravel ? getUltraPbrSet('Gravel021', 2.4, 4.8, anisotropy, gravelTier) : null;
   const gravelMat = new THREE.MeshStandardMaterial({
     map: ultraGravelPbr ? ultraGravelPbr.map : gravelTextures.map,
     normalMap: ultraGravelPbr ? ultraGravelPbr.normalMap : gravelTextures.normalMap,
-    normalScale: new THREE.Vector2(ultraMonza ? 1.28 : 1.15, ultraMonza ? 1.28 : 1.15),
+    normalScale: new THREE.Vector2(usePbrGravel ? 1.28 : 1.15, usePbrGravel ? 1.28 : 1.15),
     roughnessMap: ultraGravelPbr ? ultraGravelPbr.roughnessMap : null,
-    roughness: weather === 'wet' && ultraMonza ? 0.68 : 0.96,
+    roughness: weather === 'wet' && usePbrGravel ? 0.68 : 0.96,
     metalness: 0.0,
-    envMapIntensity: ultraMonza ? 0.25 : 1.0,
+    envMapIntensity: usePbrGravel ? 0.22 : 0.18,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  if (ultraMonza) {
+  if (usePbrGravel && ultraGravelPbr) {
+    bindUltraPbrKtx2(gravelMat, ultraGravelPbr, { aoIntensity: 0.7 });
     applyUltraAntiTileShader(gravelMat, { macroVariation: 0.14, secondaryScale: 0.47 });
+    applyParallaxOcclusionShader(
+      gravelMat,
+      loadHeightKtx2('Gravel021', gravelTier, 2.4, 4.8, anisotropy),
+      gravelTier === 'high'
+        ? { steps: 10, scale: 0.032, fadeStart: 16, fadeEnd: 36 }
+        : { steps: 4, scale: 0.022, fadeStart: 10, fadeEnd: 24 }
+    );
   }
   materialCount++;
 
@@ -2132,6 +2149,215 @@ export function buildTrackEnvironment(params: {
     group.add(birdsInst);
   }
 
+  // Photoscanned Scenery across all tracks (Medium = light 512px/decimated tier, High/Ultra = full 1K tier; Low = untouched)
+  // Loads only the active track's biome-appropriate assets on demand.
+  let monzaPhotoDisposed = false;
+  const monzaPhotoChunks: Array<{ group: THREE.Group; center: THREE.Vector3; cullSq: number }> = [];
+  const monzaPhotoDisposables: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
+
+  if (!isLow) {
+    const pbrTier = isHigh ? 'high' : 'med';
+    const hasForestFloor = track.biome === 'alpine' || track.biome === 'parkland';
+    const hasTrees = track.biome === 'alpine' || track.biome === 'parkland';
+    const hasShrubsAndGrass = track.biome !== 'desert';
+    const hasRocks = track.biome !== 'night-marina';
+
+    if (hasForestFloor) {
+      const groundFloorPbr = getUltraPbrSet('Ground037', 6, 6, anisotropy, pbrTier);
+      const floorPatchMat = new THREE.MeshStandardMaterial({
+        map: groundFloorPbr.map,
+        normalMap: groundFloorPbr.normalMap,
+        roughnessMap: groundFloorPbr.roughnessMap,
+        roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.25,
+      });
+      bindUltraPbrKtx2(floorPatchMat, groundFloorPbr, { aoIntensity: 0.65 });
+      applyUltraAntiTileShader(floorPatchMat, { macroVariation: 0.12, secondaryScale: 0.43 });
+      materialCount += 1;
+      const floorGeo = new THREE.CircleGeometry(18, 12);
+      floorGeo.rotateX(-Math.PI / 2);
+      const floorCount = isHigh ? 28 : 14;
+      const floorMatrices: THREE.Matrix4[] = [];
+      for (let i = 0; i < floorCount; i++) {
+        const idx = Math.floor(((i + 0.35) / floorCount) * sampleCount) % sampleCount;
+        const side = i % 2 === 0 ? 1 : -1;
+        const p = samples[idx].clone().addScaledVector(binormals[idx], side * (halfWidth + 32 + (i % 3) * 9));
+        if (!isClearOfTrack(p.x, p.z, halfWidth + 20) || !isClearOfExclusion(p.x, p.z)) continue;
+        dummy.position.set(p.x, p.y - 0.12, p.z);
+        dummy.rotation.set(0, (i * 1.37) % (Math.PI * 2), 0);
+        dummy.scale.set(1.1 + (i % 3) * 0.35, 1, 0.9 + ((i + 1) % 3) * 0.3);
+        dummy.updateMatrix();
+        floorMatrices.push(dummy.matrix.clone());
+      }
+      if (floorMatrices.length > 0) {
+        const floorInst = new THREE.InstancedMesh(floorGeo, floorPatchMat, floorMatrices.length);
+        floorMatrices.forEach((m, i) => floorInst.setMatrixAt(i, m));
+        floorInst.instanceMatrix.needsUpdate = true;
+        floorInst.receiveShadow = true;
+        group.add(floorInst);
+      }
+      monzaPhotoDisposables.push({ geometry: floorGeo, material: floorPatchMat });
+    }
+
+    if (hasRocks) {
+      const rockPbr = getUltraPbrSet('Rock030', 3, 3, anisotropy, pbrTier);
+      const rockPatchMat = new THREE.MeshStandardMaterial({
+        map: rockPbr.map,
+        normalMap: rockPbr.normalMap,
+        roughnessMap: rockPbr.roughnessMap,
+        roughness: 0.88,
+        metalness: 0.02,
+        envMapIntensity: 0.3,
+      });
+      bindUltraPbrKtx2(rockPatchMat, rockPbr, { aoIntensity: 0.7 });
+      applyUltraAntiTileShader(rockPatchMat, { macroVariation: 0.12, secondaryScale: 0.47 });
+      materialCount += 1;
+      const rockOutcropGeo = new THREE.DodecahedronGeometry(2.6, 1);
+      const rockOutcropMatrices: THREE.Matrix4[] = [];
+      const outcropCount = isHigh ? 24 : 12;
+      for (let i = 0; i < outcropCount; i++) {
+        const idx = Math.floor(((i + 0.65) / outcropCount) * sampleCount) % sampleCount;
+        const side = i % 2 === 0 ? -1 : 1;
+        const p = samples[idx].clone().addScaledVector(binormals[idx], side * (halfWidth + 16 + (i % 4) * 5));
+        if (!isClearOfTrack(p.x, p.z, halfWidth + 12) || !isClearOfExclusion(p.x, p.z)) continue;
+        dummy.position.set(p.x, p.y + 0.35, p.z);
+        dummy.rotation.set((i % 3) * 0.25, (i * 2.1) % (Math.PI * 2), 0.15);
+        dummy.scale.set(1.2 + (i % 3) * 0.4, 0.55 + (i % 2) * 0.25, 1.0 + ((i + 1) % 3) * 0.35);
+        dummy.updateMatrix();
+        rockOutcropMatrices.push(dummy.matrix.clone());
+      }
+      if (rockOutcropMatrices.length > 0) {
+        const rockInst = new THREE.InstancedMesh(rockOutcropGeo, rockPatchMat, rockOutcropMatrices.length);
+        rockOutcropMatrices.forEach((m, i) => rockInst.setMatrixAt(i, m));
+        rockInst.instanceMatrix.needsUpdate = true;
+        group.add(rockInst);
+      }
+      monzaPhotoDisposables.push({ geometry: rockOutcropGeo, material: rockPatchMat });
+    }
+
+    // Async load optimized Meshopt + WebP GLB models & instance them in spatial distance-culled chunks
+    const SECTOR_COUNT = 8;
+    const cullDist = isHigh ? 380 : 240;
+    const cullSq = cullDist * cullDist;
+    const sectorBuckets: Array<{ group: THREE.Group; sum: THREE.Vector3; count: number }> = Array.from(
+      { length: SECTOR_COUNT },
+      () => ({ group: new THREE.Group(), sum: new THREE.Vector3(), count: 0 })
+    );
+
+    const buildPlacements = (
+      total: number,
+      minOffset: number,
+      spread: number,
+      minTrackClearance: number,
+      scaleBase: number,
+      scaleVar: number,
+      alignToTangent = false
+    ) => {
+      const perSector: THREE.Matrix4[][] = Array.from({ length: SECTOR_COUNT }, () => []);
+      for (let i = 0; i < total; i++) {
+        // Skip start/finish & pit-lane straight (first/last 6% of lap) for natural props
+        const frac = (i + 0.5) / total;
+        if (frac < 0.06 || frac > 0.94) continue;
+        const idx = Math.floor(frac * sampleCount) % sampleCount;
+        const side = i % 2 === 0 ? 1 : -1;
+        const distOut = halfWidth + minOffset + ((i * 7) % 10) * (spread / 10);
+        const p = samples[idx].clone().addScaledVector(binormals[idx], side * distOut);
+        if (!isClearOfTrack(p.x, p.z, halfWidth + minTrackClearance) || !isClearOfExclusion(p.x, p.z)) {
+          continue;
+        }
+        const sc = scaleBase + ((i * 13) % 10) * (scaleVar / 10);
+        const tanYaw = Math.atan2(tangents[idx].x, tangents[idx].z);
+        dummy.position.set(p.x, p.y - 0.05, p.z);
+        dummy.rotation.set(0, alignToTangent ? tanYaw : (i * 1.93) % (Math.PI * 2), 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        const sec = Math.min(SECTOR_COUNT - 1, Math.floor(frac * SECTOR_COUNT));
+        perSector[sec].push(dummy.matrix.clone());
+        sectorBuckets[sec].sum.add(p);
+        sectorBuckets[sec].count += 1;
+      }
+      return perSector;
+    };
+
+    const specs: Array<{
+      id: MonzaSceneryModelId;
+      placements: THREE.Matrix4[][];
+    }> = [
+      ...(hasTrees
+        ? [
+            {
+              id: 'fir_sapling' as const,
+              placements: buildPlacements(isHigh ? 140 : 72, 17, 26, 14, 1.35, 0.85),
+            },
+          ]
+        : []),
+      ...(hasShrubsAndGrass
+        ? [
+            {
+              id: 'shrub_01' as const,
+              placements: buildPlacements(isHigh ? 110 : 56, 13, 14, 11.5, 1.15, 0.65),
+            },
+            ...(track.biome !== 'cliffs' && track.biome !== 'night-marina'
+              ? [
+                  {
+                    id: 'grass_medium_01' as const,
+                    placements: buildPlacements(isHigh ? 160 : 80, 8.5, 8.0, 8.0, 1.1, 0.55),
+                  },
+                ]
+              : []),
+          ]
+        : []),
+      ...(hasRocks
+        ? [
+            {
+              id: 'rock_moss_set_01' as const,
+              placements: buildPlacements(isHigh ? 64 : 32, 11.5, 12, 10.5, 1.05, 0.7),
+            },
+          ]
+        : []),
+      {
+        id: 'concrete_road_barrier',
+        placements: buildPlacements(isHigh ? 36 : 18, 9.5, 4.0, 8.8, 1.0, 0.1, true),
+      },
+      {
+        id: 'old_tyre',
+        placements: buildPlacements(isHigh ? 44 : 22, 9.0, 5.0, 8.5, 1.05, 0.25),
+      },
+    ];
+
+    void Promise.all(
+      specs.map(async (spec) => {
+        const parts = await loadMonzaSceneryModel(spec.id, quality);
+        if (monzaPhotoDisposed || parts.length === 0) return;
+        for (let s = 0; s < SECTOR_COUNT; s++) {
+          const mats = spec.placements[s];
+          if (mats.length === 0) continue;
+          parts.forEach((part) => {
+            const inst = new THREE.InstancedMesh(part.geometry, part.material, mats.length);
+            mats.forEach((m, idx) => inst.setMatrixAt(idx, m));
+            inst.instanceMatrix.needsUpdate = true;
+            inst.frustumCulled = false;
+            sectorBuckets[s].group.add(inst);
+            monzaPhotoDisposables.push({ geometry: part.geometry, material: part.material });
+          });
+        }
+      })
+    )
+      .then(() => {
+        if (monzaPhotoDisposed) return;
+        sectorBuckets.forEach((b) => {
+          if (b.count === 0) return;
+          const center = b.sum.divideScalar(b.count);
+          group.add(b.group);
+          monzaPhotoChunks.push({ group: b.group, center, cullSq });
+        });
+      })
+      .catch(() => {
+        // Keep procedural fallback scenery if model load fails
+      });
+  }
+
   let lastScreenDrawSec = -10;
   let lastLedDrawSec = -10;
   const _centerTmp = new THREE.Vector3();
@@ -2160,6 +2386,13 @@ export function buildTrackEnvironment(params: {
       const dx = ch.center.x - playerPos.x;
       const dz = ch.center.z - playerPos.z;
       ch.group.visible = dx * dx + dz * dz <= ch.cullRadiusSq;
+    }
+
+    for (let m = 0; m < monzaPhotoChunks.length; m++) {
+      const mc = monzaPhotoChunks[m];
+      const dx = mc.center.x - playerPos.x;
+      const dz = mc.center.z - playerPos.z;
+      mc.group.visible = dx * dx + dz * dz <= mc.cullSq;
     }
 
     if (ruchSpectatorGroup && !isLow) {
@@ -2326,8 +2559,13 @@ export function buildTrackEnvironment(params: {
   };
 
   const dispose = () => {
+    monzaPhotoDisposed = true;
     localTextures.forEach((t) => {
       if (!t.userData?.sharedCached) t.dispose();
+    });
+    monzaPhotoDisposables.forEach((d) => {
+      d.geometry.dispose();
+      d.material.dispose();
     });
   };
 

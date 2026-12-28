@@ -182,6 +182,7 @@ export interface GameSettings {
   brakeBias: number; // 48..66 (% front)
   cosmeticDamageEnabled: boolean;
   smoothPerformance: boolean;
+  cameraShake: boolean;
   steeringSensitivity: number; // 50..150 (%)
 }
 

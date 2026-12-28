@@ -26,3 +26,13 @@
 - **Grass001** (1K Color, NormalGL, Roughness): https://ambientcg.com/view?id=Grass001
 - **Gravel021** (1K Color, NormalGL, Roughness): https://ambientcg.com/view?id=Gravel021
 - **PaintedPlaster017** (1K Color, NormalGL, Roughness): https://ambientcg.com/view?id=PaintedPlaster017
+- **Rock030** (1K Color, NormalGL, Roughness): https://ambientcg.com/view?id=Rock030
+- **Ground037** (1K Color, NormalGL, Roughness): https://ambientcg.com/view?id=Ground037
+
+### Photoscanned 3D Scenery Models — Monza (Poly Haven — CC0 1.0 Public Domain)
+- **Fir Sapling (`fir_sapling`)**: https://polyhaven.com/a/fir_sapling
+- **Shrub 01 (`shrub_01`)**: https://polyhaven.com/a/shrub_01
+- **Grass Medium 01 (`grass_medium_01`)**: https://polyhaven.com/a/grass_medium_01
+- **Rock Moss Set 01 (`rock_moss_set_01`)**: https://polyhaven.com/a/rock_moss_set_01
+- **Concrete Road Barrier (`concrete_road_barrier`)**: https://polyhaven.com/a/concrete_road_barrier
+- **Old Tyre (`old_tyre`)**: https://polyhaven.com/a/old_tyre

@@ -999,10 +999,10 @@ export function buildCircuitTrack(
 
   const getTerrainY = (wx: number, wz: number): number => {
     const nr = nearestRoadInfo(wx, wz);
-    const clearDist = halfWidth + 6.0;
-    const blendOuter = halfWidth + 44.0;
+    const clearDist = halfWidth + 14.0;
+    const blendOuter = halfWidth + 60.0;
     if (nr.dist <= clearDist) {
-      return nr.y - 0.14;
+      return nr.y - 0.18;
     }
     const baseFieldY = parklandElevation(wx, wz);
     if (nr.dist >= blendOuter) {
@@ -1010,7 +1010,7 @@ export function buildCircuitTrack(
     }
     const t = THREE.MathUtils.clamp((nr.dist - clearDist) / (blendOuter - clearDist), 0, 1);
     const smooth = t * t * (3 - 2 * t);
-    return THREE.MathUtils.lerp(nr.y - 0.14, baseFieldY, smooth);
+    return THREE.MathUtils.lerp(nr.y - 0.18, baseFieldY, smooth);
   };
 
   // Atmospheric Gradient Sky Dome (per track & time of day, wet-aware) + Radiant Sun Disc & Corona
@@ -1063,7 +1063,7 @@ export function buildCircuitTrack(
     : null;
   terrainTex.repeat.set(Math.round(sculptedSpan / 34), Math.round(sculptedSpan / 34));
   const terrainSegs =
-    quality === 'Low' ? 42 : quality === 'Ultra' ? 92 : quality === 'High' ? 74 : 56;
+    quality === 'Low' ? 64 : quality === 'Ultra' ? 120 : quality === 'High' ? 104 : 84;
   const groundGeo = new THREE.PlaneGeometry(sculptedSpan, sculptedSpan, terrainSegs, terrainSegs);
   groundGeo.rotateX(-Math.PI / 2);
   {
@@ -1084,32 +1084,76 @@ export function buildCircuitTrack(
         1
       );
       const meadowPatch =
-        0.95 +
-        0.09 * Math.sin(wx * 0.017 + wz * 0.011) +
-        0.05 * Math.cos(wx * 0.031 - wz * 0.025);
-      const shade = THREE.MathUtils.lerp(meadowPatch, 0.88, shoulderFactor * 0.45);
-      c.setRGB(shade, shade * (1.01 - shoulderFactor * 0.03), shade * (0.94 + shoulderFactor * 0.04));
+        0.96 +
+        0.045 * Math.sin(wx * 0.017 + wz * 0.011) +
+        0.025 * Math.cos(wx * 0.031 - wz * 0.025);
+      const shade = THREE.MathUtils.lerp(meadowPatch, 0.92, shoulderFactor * 0.35);
+      c.setRGB(shade * 0.96, shade * 1.02, shade * 0.93);
       vColors[i * 3] = c.r;
       vColors[i * 3 + 1] = c.g;
       vColors[i * 3 + 2] = c.b;
     }
+
+    // Clamp any terrain triangle bridging over a lower road section so grass can never poke through asphalt
+    const groundIndex = groundGeo.getIndex();
+    if (groundIndex) {
+      const triCheckDist = halfWidth + 18.0;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let t = 0; t < groundIndex.count; t += 3) {
+          const i0 = groundIndex.getX(t);
+          const i1 = groundIndex.getX(t + 1);
+          const i2 = groundIndex.getX(t + 2);
+          const x0 = posAttr.getX(i0) + trackCenterX;
+          const z0 = posAttr.getZ(i0) + trackCenterZ;
+          const x1 = posAttr.getX(i1) + trackCenterX;
+          const z1 = posAttr.getZ(i1) + trackCenterZ;
+          const x2 = posAttr.getX(i2) + trackCenterX;
+          const z2 = posAttr.getZ(i2) + trackCenterZ;
+          const probes: Array<[number, number]> = [
+            [(x0 + x1 + x2) / 3, (z0 + z1 + z2) / 3],
+            [(x0 + x1) * 0.5, (z0 + z1) * 0.5],
+            [(x1 + x2) * 0.5, (z1 + z2) * 0.5],
+            [(x2 + x0) * 0.5, (z2 + z0) * 0.5],
+          ];
+          for (let pIdx = 0; pIdx < probes.length; pIdx++) {
+            const nrP = nearestRoadInfo(probes[pIdx][0], probes[pIdx][1]);
+            if (nrP.dist < triCheckDist) {
+              const capY = nrP.y - 0.18;
+              if (posAttr.getY(i0) > capY) posAttr.setY(i0, capY);
+              if (posAttr.getY(i1) > capY) posAttr.setY(i1, capY);
+              if (posAttr.getY(i2) > capY) posAttr.setY(i2, capY);
+            }
+          }
+        }
+      }
+    }
+
     groundGeo.setAttribute('color', new THREE.BufferAttribute(vColors, 3));
     groundGeo.computeVertexNormals();
   }
   const groundMat = new THREE.MeshStandardMaterial({
     map: ultraGrassGroundPbr ? ultraGrassGroundPbr.map : terrainTex,
     normalMap: ultraGrassGroundPbr ? ultraGrassGroundPbr.normalMap : null,
-    normalScale: ultraGrassGroundPbr ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(1, 1),
-    roughnessMap: ultraGrassGroundPbr ? ultraGrassGroundPbr.roughnessMap : null,
-    color: weather === 'wet' ? 0xb4c0cb : ultraMonza ? 0xeef3e8 : 0xffffff,
-    roughness: weather === 'wet' ? 0.72 : ultraMonza ? 0.94 : 0.92,
-    metalness: ultraMonza ? 0.0 : 0.03,
-    envMapIntensity: ultraMonza ? 0.28 : 1.0,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+    roughnessMap: null,
+    color: ultraGrassGroundPbr
+      ? weather === 'wet'
+        ? 0x526e42
+        : 0x648848
+      : weather === 'wet'
+        ? 0x92a88a
+        : 0xd4e2cc,
+    roughness: weather === 'wet' ? 0.92 : 0.98,
+    metalness: 0.0,
+    envMapIntensity: 0.1,
     vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   if (usePbrSurface && ultraGrassGroundPbr) {
-    bindUltraPbrKtx2(groundMat, ultraGrassGroundPbr, { aoIntensity: 0.65 });
-    applyUltraAntiTileShader(groundMat, { macroVariation: 0.14, secondaryScale: 0.43 });
+    bindUltraPbrKtx2(groundMat, ultraGrassGroundPbr, { aoIntensity: 0.55 });
+    applyUltraAntiTileShader(groundMat, { macroVariation: 0.08, secondaryScale: 0.43 });
   }
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(trackCenterX, 0, trackCenterZ);
@@ -1202,26 +1246,38 @@ export function buildCircuitTrack(
   }
 
   // Sculpted Terrain Embankment Shoulders (outside runoff, meets sculpted terrain smoothly)
-  const ultraGrassBankPbr = usePbrSurface ? getUltraPbrSet('Grass001', 1, 1, anisotropy, pbrTier) : null;
+  const ultraGrassBankPbr = usePbrSurface ? getUltraPbrSet('Grass001', 0.12, 1, anisotropy, pbrTier) : null;
   const bankMat = new THREE.MeshStandardMaterial({
     map: ultraGrassBankPbr ? ultraGrassBankPbr.map : terrainTex,
     normalMap: ultraGrassBankPbr ? ultraGrassBankPbr.normalMap : null,
-    normalScale: ultraGrassBankPbr ? new THREE.Vector2(0.85, 0.85) : new THREE.Vector2(1, 1),
-    roughnessMap: ultraGrassBankPbr ? ultraGrassBankPbr.roughnessMap : null,
-    color: weather === 'wet' ? 0xb4c0cb : ultraMonza ? 0xeef3e8 : 0xffffff,
-    roughness: weather === 'wet' ? 0.74 : ultraMonza ? 0.94 : 0.92,
-    metalness: ultraMonza ? 0.0 : 0.03,
-    envMapIntensity: ultraMonza ? 0.28 : 1.0,
+    normalScale: new THREE.Vector2(0.24, 0.24),
+    roughnessMap: null,
+    color: ultraGrassBankPbr
+      ? weather === 'wet'
+        ? 0x526e42
+        : 0x648848
+      : weather === 'wet'
+        ? 0x92a88a
+        : 0xd4e2cc,
+    roughness: weather === 'wet' ? 0.92 : 0.98,
+    metalness: 0.0,
+    envMapIntensity: 0.1,
     vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   if (usePbrSurface && ultraGrassBankPbr) {
-    bindUltraPbrKtx2(bankMat, ultraGrassBankPbr, { aoIntensity: 0.65 });
-    applyUltraAntiTileShader(bankMat, { macroVariation: 0.1, secondaryScale: 0.43 });
+    bindUltraPbrKtx2(bankMat, ultraGrassBankPbr, { aoIntensity: 0.55 });
+    applyUltraAntiTileShader(bankMat, { macroVariation: 0.07, secondaryScale: 0.43 });
   }
-  const bankRepeat = Math.max(1, Math.round(totalLength / (usePbrSurface ? 18 : 42)));
-  const bankInnerCol = new THREE.Color(0.84, 0.85, 0.80);
-  const bankOuterCol = new THREE.Color(0.96, 0.97, 0.93);
-  const bankClamp = (x: number, z: number) => getTerrainY(x, z) - 0.02;
+  const bankRepeat = Math.max(1, Math.round(totalLength / 18));
+  const bankInnerCol = new THREE.Color(0.9, 0.94, 0.88);
+  const bankOuterCol = new THREE.Color(0.96, 1.0, 0.94);
+  const bankClamp = (x: number, z: number) => {
+    const nrB = nearestRoadInfo(x, z);
+    return Math.min(getTerrainY(x, z) - 0.02, nrB.y - 0.18);
+  };
   const leftBank = createRibbonGeometry(
     samples,
     normals,
@@ -1353,6 +1409,9 @@ export function buildCircuitTrack(
         ? 0.26
         : 0.22,
     color: isWet ? (ultraMonza ? 0x9aa2ab : 0xd4dbe3) : ultraMonza ? 0x6c6f74 : 0xffffff,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   if (usePbrSurface && ultraAsphaltPbr) {
     bindUltraPbrKtx2(asphaltMat, ultraAsphaltPbr, { aoIntensity: 0.6 });

@@ -230,6 +230,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   Smooth performance (dynamic resolution scale 0.70–1.00 when frame time spikes)
                 </span>
               </label>
+
+              <div className="flex items-center gap-2 text-xs text-[#A1A7B3]">
+                <span>Camera shake:</span>
+                <button
+                  type="button"
+                  data-testid="camera-shake-toggle"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onUpdateSettings({ cameraShake: settings.cameraShake === false });
+                  }}
+                  className={`px-2.5 py-1 rounded border text-xs font-semibold transition-colors cursor-pointer ${
+                    settings.cameraShake !== false
+                      ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                      : 'bg-[#14171E] border-white/[0.07] text-[#6E7685] hover:border-white/[0.16]'
+                  }`}
+                >
+                  {settings.cameraShake !== false ? 'On' : 'Off'}
+                </button>
+              </div>
             </div>
           </div>
 

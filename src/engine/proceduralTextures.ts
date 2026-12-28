@@ -122,15 +122,142 @@ function heightToNormalCanvas(
 
 export function getPaintFlakeNormalMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
   const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
-  const key = `car-flake-nrm-${size}`;
+  const key = `car-flake-nrm-v2-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
   const rng = mulberry32(4117);
-  const h = new Float32Array(size * size);
-  for (let i = 0; i < h.length; i++) {
-    h[i] = (rng() - 0.5) * 0.6;
+  const cell = size === 512 ? 3 : 2;
+  const gridW = Math.ceil(size / cell);
+  const cellTilts = new Float32Array(gridW * gridW);
+  for (let i = 0; i < cellTilts.length; i++) {
+    // Discrete metallic flake orientation per micro-cell (zero single-pixel aliasing)
+    cellTilts[i] = (rng() - 0.5) * 0.85;
   }
-  const nCanvas = heightToNormalCanvas(h, size, 1.35);
-  return registerCached(key, nCanvas, false, anisotropy, true);
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const gy = Math.floor(y / cell) % gridW;
+    for (let x = 0; x < size; x++) {
+      const gx = Math.floor(x / cell) % gridW;
+      h[y * size + x] = cellTilts[gy * gridW + gx];
+    }
+  }
+  const nCanvas = heightToNormalCanvas(h, size, 1.45);
+  const tex = registerCached(key, nCanvas, false, anisotropy, true);
+  tex.repeat.set(14, 14);
+  return tex;
+}
+
+export function getRainLightEmissiveMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
+  const size = quality === 'High' || quality === 'Ultra' ? 128 : 64;
+  const key = `emissive-rain-light-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    ctx.fillStyle = '#080000';
+    ctx.fillRect(0, 0, size, size);
+    const cols = 4;
+    const rows = 5;
+    const pad = size * 0.1;
+    const cellW = (size - pad * 2) / cols;
+    const cellH = (size - pad * 2) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = pad + (c + 0.5) * cellW;
+        const cy = pad + (r + 0.5) * cellH;
+        const rad = Math.min(cellW, cellH) * 0.34;
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.65, '#ff4d2e');
+        grad.addColorStop(1, '#2a0000');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  return registerCached(key, canvas, true, anisotropy, false);
+}
+
+export function getBrakeDiscEmissiveMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
+  const size = quality === 'High' || quality === 'Ultra' ? 256 : 128;
+  const key = `emissive-brake-disc-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+    const c = size * 0.5;
+    // Radial thermal band: cool hub, hottest friction ring, cooler outer rim
+    const grad = ctx.createRadialGradient(c, c, size * 0.16, c, c, size * 0.48);
+    grad.addColorStop(0, '#000000');
+    grad.addColorStop(0.28, '#2b0800');
+    grad.addColorStop(0.55, '#ff9233');
+    grad.addColorStop(0.82, '#ff4d00');
+    grad.addColorStop(1, '#1a0400');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(c, c, size * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+    // Subtle cooling slots
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = Math.max(1.5, size * 0.012);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(c + Math.cos(a) * size * 0.24, c + Math.sin(a) * size * 0.24);
+      ctx.lineTo(c + Math.cos(a + 0.18) * size * 0.46, c + Math.sin(a + 0.18) * size * 0.46);
+      ctx.stroke();
+    }
+  }
+  return registerCached(key, canvas, true, anisotropy, false);
+}
+
+export function getStartLightEmissiveMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
+  const size = quality === 'High' || quality === 'Ultra' ? 128 : 64;
+  const key = `emissive-start-light-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    ctx.fillStyle = '#0a0000';
+    ctx.fillRect(0, 0, size, size);
+    const c = size * 0.5;
+    const grad = ctx.createRadialGradient(c, c, 0, c, c, size * 0.46);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#ff2a1a');
+    grad.addColorStop(0.9, '#660800');
+    grad.addColorStop(1, '#080000');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(c, c, size * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return registerCached(key, canvas, true, anisotropy, false);
+}
+
+export function getLampEmissiveMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
+  const size = quality === 'High' || quality === 'Ultra' ? 256 : 128;
+  const key = `emissive-night-lamp-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    ctx.fillStyle = '#12141a';
+    ctx.fillRect(0, 0, size, size);
+    const cols = 6;
+    const rows = 2;
+    const padX = size * 0.06;
+    const padY = size * 0.14;
+    const cw = (size - padX * 2) / cols;
+    const ch = (size - padY * 2) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = padX + c * cw + cw * 0.1;
+        const y = padY + r * ch + ch * 0.1;
+        ctx.fillStyle = '#fff5dc';
+        ctx.fillRect(x, y, cw * 0.8, ch * 0.8);
+      }
+    }
+  }
+  return registerCached(key, canvas, true, anisotropy, false);
 }
 
 export function getCarbonWeaveTexture(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
@@ -334,17 +461,15 @@ export function getGrassDetailTexture(
   const [canvas, ctx] = makeCanvas(size, size);
   if (ctx) {
     const base =
-      biome === 'desert'
-        ? '#8f724d'
-        : biome === 'alpine'
-          ? '#27432a'
-          : biome === 'parkland'
-            ? '#2a4d28'
-            : biome === 'night-marina'
-              ? '#1e2731'
-              : biome === 'cliffs'
-                ? '#4c523c'
-                : '#2e4926';
+      biome === 'alpine'
+        ? '#2d4b2b'
+        : biome === 'parkland'
+          ? '#2e4f2a'
+          : biome === 'night-marina'
+            ? '#243a27'
+            : biome === 'cliffs'
+              ? '#354f2d'
+              : '#314d29';
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, size, size);
 
@@ -355,14 +480,7 @@ export function getGrassDetailTexture(
       const r = size * (0.06 + rng() * 0.11);
       const grad = ctx.createRadialGradient(x, y, 2, x, y, r);
       const warm = i % 2 === 0;
-      const col =
-        biome === 'desert'
-          ? warm
-            ? 'rgba(170, 134, 88, 0.16)'
-            : 'rgba(105, 78, 48, 0.18)'
-          : warm
-            ? 'rgba(84, 118, 56, 0.14)'
-            : 'rgba(22, 42, 24, 0.16)';
+      const col = warm ? 'rgba(76, 114, 52, 0.14)' : 'rgba(26, 48, 24, 0.15)';
       grad.addColorStop(0, col);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
@@ -371,20 +489,13 @@ export function getGrassDetailTexture(
       ctx.fill();
     }
 
-    // Fine grass blades / grit streaks
+    // Fine grass blades / turf variation
     const bladeCount = quality === 'Low' ? 4000 : quality === 'Medium' ? 9500 : 16000;
     for (let i = 0; i < bladeCount; i++) {
       const x = rng() * size;
       const y = rng() * size;
       const len = 3 + rng() * 5;
-      ctx.fillStyle =
-        biome === 'desert'
-          ? i % 2 === 0
-            ? 'rgba(195, 165, 118, 0.22)'
-            : 'rgba(92, 70, 44, 0.24)'
-          : i % 3 === 0
-            ? 'rgba(96, 136, 62, 0.24)'
-            : 'rgba(26, 48, 22, 0.28)';
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(88, 128, 58, 0.22)' : 'rgba(26, 48, 22, 0.24)';
       ctx.fillRect(x, y, 1.5, len);
     }
   }

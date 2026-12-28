@@ -352,7 +352,7 @@ const HeatHazeShader = {
       float horizonBand = smoothstep(0.45, 0.54, vUv.y) * smoothstep(0.68, 0.57, vUv.y);
       float w1 = sin(vUv.y * 190.0 - uTime * 11.5 + sin(vUv.x * 45.0 + uTime * 3.2) * 2.0);
       float w2 = cos(vUv.x * 130.0 + uTime * 7.8);
-      vec2 asphaltOffset = vec2(w2 * 0.00045, w1 * 0.00085) * horizonBand * uAsphaltHeat;
+      vec2 asphaltOffset = vec2(w2 * 0.00018, w1 * 0.00032) * horizonBand * uAsphaltHeat;
 
       // Tight exhaust plume ripple directly behind the tailpipe
       vec2 dEx = (vUv - uExhaustUv) * vec2(1.0, 1.45);
@@ -946,12 +946,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const isExtreme = raceConfig.difficulty === 'Extreme';
     const difficultyBase =
       raceConfig.difficulty === 'Rookie'
-        ? 0.74
+        ? 0.8
         : raceConfig.difficulty === 'Pro'
-          ? 0.86
+          ? 0.9
           : raceConfig.difficulty === 'Ace'
-            ? 0.96
-            : 1.04;
+            ? 0.95
+            : 0.99;
 
     const standardAiPool = FORMULA_CARS.filter(
       (c) =>
@@ -1532,6 +1532,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       key: number;
     } | null = null;
     let simTimeMs = 0;
+    let raceClockMs = 0;
+    let stepRaceClockMs = 0;
 
     const triggerPenaltyToast = (
       text: string,
@@ -1620,31 +1622,76 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     // Physics constants derived from selected car specs + installed upgrades for AI & ghost scaling
     const effectiveSpecs = getUpgradedCarSpecs(playerCar.specs, carUpgrades);
-    const maxSpeedMs = (effectiveSpecs.maxSpeedKmh / 3.6) * 0.92;
+    const maxSpeedMs = Math.min(370 / 3.6, effectiveSpecs.maxSpeedKmh / 3.6);
     const accelRate = 24 + (effectiveSpecs.acceleration / 100) * 16;
     const brakeRate = 38 + (effectiveSpecs.braking / 100) * 20;
 
+    // Precompute curvature-based corner speed envelope across the circuit so AI and Ghost match realistic F1 lap pace
+    const aiCornerSpeeds = new Float32Array(totalSamples);
+    const aiChordSpansM = [14, 24, 38, 58];
+    for (let i = 0; i < totalSamples; i++) {
+      let minR = Infinity;
+      for (let s = 0; s < aiChordSpansM.length; s++) {
+        const spanM = aiChordSpansM[s];
+        const k = Math.max(3, Math.round((spanM / builtTrack.totalLength) * totalSamples));
+        const a = (i - Math.floor(k / 2) + totalSamples) % totalSamples;
+        const b = (i + Math.ceil(k / 2)) % totalSamples;
+        const dot = THREE.MathUtils.clamp(
+          builtTrack.tangents[a].dot(builtTrack.tangents[b]),
+          -1,
+          1
+        );
+        const ang = Math.acos(dot);
+        if (ang > 0.022) {
+          const chord = builtTrack.samples[a].distanceTo(builtTrack.samples[b]);
+          minR = Math.min(minR, chord / (2 * Math.sin(ang / 2)));
+        }
+      }
+      if (minR >= 900) {
+        aiCornerSpeeds[i] = maxSpeedMs;
+      } else {
+        const vLow = Math.sqrt(1.74 * 9.81 * minR);
+        const aeroBoost = 1 + Math.min(1.38, (vLow * vLow) / 3300);
+        const vCorner = Math.sqrt(1.74 * 9.81 * aeroBoost * minR);
+        aiCornerSpeeds[i] = Math.min(maxSpeedMs, Math.max(12.2, vCorner));
+      }
+    }
+    const aiSampleStepM = builtTrack.totalLength / Math.max(1, totalSamples);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = totalSamples - 1; i >= 0; i--) {
+        const vNext = aiCornerSpeeds[(i + 1) % totalSamples];
+        const vMaxEntry = Math.sqrt(vNext * vNext + 2 * 32 * aiSampleStepM);
+        if (aiCornerSpeeds[i] > vMaxEntry) aiCornerSpeeds[i] = vMaxEntry;
+      }
+    }
+    const aiCornerLookSteps = Math.max(
+      4,
+      Math.round((10 / Math.max(1, builtTrack.totalLength)) * totalSamples)
+    );
+
     if (ghostState) {
       let simArcS = 0;
-      let simSpeed = maxSpeedMs * ghostState.paceFactor;
+      let simSpeed = aiCornerSpeeds[0] * ghostState.paceFactor;
       let simTime = 0;
-      const gDt = 0.05;
+      const gDt = 1 / 120;
       let iters = 0;
-      const simFarSteps = Math.max(24, Math.round((95 / builtTrack.totalLength) * totalSamples));
-      while (simArcS < builtTrack.totalLength && iters < 20000) {
+      while (simArcS < builtTrack.totalLength && iters < 36000) {
         const gIdx = Math.min(
           totalSamples - 1,
           Math.floor((simArcS / Math.max(1, builtTrack.totalLength)) * totalSamples)
         );
-        const curTan = builtTrack.tangents[gIdx];
-        const farTan = builtTrack.tangents[(gIdx + simFarSteps) % totalSamples];
-        const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
-        const cornerMult = Math.max(0.55, 1 - cornerSharpness * 0.85);
-        const targetSpeed = maxSpeedMs * ghostState.paceFactor * cornerMult;
-        simSpeed =
-          simSpeed < targetSpeed
-            ? Math.min(targetSpeed, simSpeed + accelRate * 0.9 * gDt)
-            : Math.max(targetSpeed, simSpeed - brakeRate * 0.65 * gDt);
+        const gLookIdx = (gIdx + aiCornerLookSteps) % totalSamples;
+        const targetSpeed = Math.min(
+          370 / 3.6,
+          Math.min(aiCornerSpeeds[gIdx], aiCornerSpeeds[gLookIdx]) * ghostState.paceFactor
+        );
+        if (simSpeed < targetSpeed) {
+          const speedFrac = Math.max(0, simSpeed) / Math.max(1, maxSpeedMs);
+          const effAccel = accelRate * Math.max(0.45, 1 - 0.34 * speedFrac * speedFrac);
+          simSpeed = Math.min(targetSpeed, simSpeed + effAccel * gDt);
+        } else {
+          simSpeed = Math.max(targetSpeed, simSpeed - brakeRate * 0.72 * gDt);
+        }
         simArcS += Math.max(5, simSpeed) * gDt;
         simTime += gDt;
         iters++;
@@ -1692,6 +1739,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const smoothCamPos = new THREE.Vector3();
     const smoothCamLook = new THREE.Vector3();
     let smoothCamHeading = playerState.heading;
+    let smoothLookHeading = playerState.heading;
     let camInitialized = false;
     let camSnapRequested = false;
 
@@ -1728,16 +1776,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       ultraComposer.setSize(width, height);
       ultraComposer.addPass(new RenderPass(scene, camera));
 
-      if (isUltraMonza) {
+      if (isUltraMonza && qualityPreset === 'Ultra') {
         gtaoPass = new GTAOPass(scene, camera, width, height);
         gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.blendIntensity = 0.46;
+        gtaoPass.blendIntensity = 0.42;
         gtaoPass.updateGtaoMaterial({
           radius: 0.42,
           distanceExponent: 1.5,
           thickness: 1.0,
           scale: 1.0,
-          samples: 12,
+          samples: 6,
           distanceFallOff: 0.85,
         });
         ultraComposer.addPass(gtaoPass);
@@ -1822,6 +1870,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const FIXED_DT = 1 / 120;
     let physicsAccumulator = 0;
     let animId = 0;
+    let effectDisposed = false;
     let lastFrame = performance.now();
     let lastHudSync = 0;
     let goBannerTimeout: number | null = null;
@@ -1925,10 +1974,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       Math.round((80 / builtTrack.totalLength) * totalSamples)
     );
     const aiLookAheadSteps = Math.max(
-      10,
-      Math.round((36 / builtTrack.totalLength) * totalSamples)
+      8,
+      Math.round((22 / builtTrack.totalLength) * totalSamples)
     );
-    const aiFarSteps = Math.max(24, Math.round((95 / builtTrack.totalLength) * totalSamples));
     const renderPos = new THREE.Vector3();
     const renderNormal = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
@@ -2302,24 +2350,27 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const targetPtX = targetBase.x + rightVec.x * r.laneOffset;
         const targetPtZ = targetBase.z + rightVec.z * r.laneOffset;
 
-        const farIdx = (r.sampleIdx + aiFarSteps) % totalSamples;
-        const curTan = builtTrack.tangents[r.sampleIdx];
-        const farTan = builtTrack.tangents[farIdx];
-        const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
+        const cornerIdx = (r.sampleIdx + aiCornerLookSteps) % totalSamples;
         const aggressiveAi = isExtreme || isHardStoryAi || (isAggressiveBrakingAi && r.name === 'Hades');
         const wetAiCorner = isWetWeather ? 0.91 : 1.0;
-        const cornerMultiplier =
-          Math.max(
-            aggressiveAi ? 0.56 : 0.46,
-            1 - cornerSharpness * (aggressiveAi ? 0.88 : 1.15)
-          ) * wetAiCorner;
-
-        const aiTopSpeed = maxSpeedMs * r.aiTargetSpeedFactor * cornerMultiplier;
+        const cornerSpeedTarget = Math.min(
+          aiCornerSpeeds[r.sampleIdx],
+          aiCornerSpeeds[cornerIdx]
+        );
+        const aiTopSpeed = Math.min(
+          370 / 3.6,
+          cornerSpeedTarget * r.aiTargetSpeedFactor * wetAiCorner
+        );
         const aiBraking = r.speed > aiTopSpeed + 1.2 && r.speed > 12;
         if (r.speed < aiTopSpeed) {
-          r.speed += accelRate * (aggressiveAi ? 0.98 : 0.85) * dt;
+          const aiSpeedFrac = Math.max(0, r.speed) / Math.max(1, maxSpeedMs);
+          const effAiAccel =
+            accelRate *
+            (aggressiveAi ? 1.04 : 1.0) *
+            Math.max(0.45, 1 - 0.34 * aiSpeedFrac * aiSpeedFrac);
+          r.speed = Math.min(aiTopSpeed, r.speed + effAiAccel * dt);
         } else {
-          r.speed -= brakeRate * 0.65 * weatherGripMult * dt;
+          r.speed = Math.max(aiTopSpeed, r.speed - brakeRate * 0.72 * weatherGripMult * dt);
         }
 
         if (aiBraking) {
@@ -2328,7 +2379,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         } else {
           r.brakeHeat *= Math.exp(-2.8 * dt);
         }
-        const targetAiDrs = cornerSharpness < 0.025 && r.speed > maxSpeedMs * 0.86 ? 1 : 0;
+        const targetAiDrs =
+          aiCornerSpeeds[r.sampleIdx] >= maxSpeedMs * 0.96 && r.speed > maxSpeedMs * 0.86 ? 1 : 0;
         r.drsOpenFrac += (targetAiDrs - r.drsOpenFrac) * (1 - Math.exp(-12 * dt));
 
         const desiredHeading = Math.atan2(targetPtX - r.pos.x, targetPtZ - r.pos.z);
@@ -2436,7 +2488,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         if (r.isPlayer && raceStarted && !r.finished) {
           const lapFrac = Math.min(0.9999, Math.max(0, nextIdx / totalSamples));
-          const curLapElapsed = simTimeMs - r.lapStartMs;
+          const curLapElapsed = stepRaceClockMs - r.lapStartMs;
           const bin = Math.min(TRACE_BINS - 1, Math.floor(lapFrac * TRACE_BINS));
           if (bin > playerLastTraceBin && r.maxCheckpoint >= 0) {
             for (let b = playerLastTraceBin + 1; b <= bin; b++) {
@@ -2445,32 +2497,32 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             playerLastTraceBin = bin;
           }
           if (playerCurrentSector === 1 && lapFrac >= 1 / 3 && r.maxCheckpoint >= 1) {
-            const s1 = simTimeMs - playerSectorStartMs;
+            const s1 = stepRaceClockMs - playerSectorStartMs;
             playerCurrentSectorsMs[0] = s1;
             if (playerBestSectorsMs[0] === null || s1 < playerBestSectorsMs[0]) {
               playerBestSectorsMs[0] = s1;
             }
-            playerSectorStartMs = simTimeMs;
+            playerSectorStartMs = stepRaceClockMs;
             playerCurrentSector = 2;
           } else if (playerCurrentSector === 2 && lapFrac >= 2 / 3 && r.maxCheckpoint >= 2) {
-            const s2 = simTimeMs - playerSectorStartMs;
+            const s2 = stepRaceClockMs - playerSectorStartMs;
             playerCurrentSectorsMs[1] = s2;
             if (playerBestSectorsMs[1] === null || s2 < playerBestSectorsMs[1]) {
               playerBestSectorsMs[1] = s2;
             }
-            playerSectorStartMs = simTimeMs;
+            playerSectorStartMs = stepRaceClockMs;
             playerCurrentSector = 3;
           }
         }
 
         // Crossed start/finish line forward
         if (prevIdx > totalSamples * 0.85 && nextIdx < totalSamples * 0.15 && r.maxCheckpoint >= 2) {
-          const lapTime = simTimeMs - r.lapStartMs;
+          const lapTime = stepRaceClockMs - r.lapStartMs;
           if (r.isPlayer) {
             if (!currentLapInvalid && (r.bestLapMs === null || lapTime < r.bestLapMs)) {
               r.bestLapMs = lapTime;
             }
-            const s3 = simTimeMs - playerSectorStartMs;
+            const s3 = stepRaceClockMs - playerSectorStartMs;
             playerCurrentSectorsMs[2] = s3;
             playerLastLapMs = lapTime;
             playerLastCompletedSectorsMs = [...playerCurrentSectorsMs];
@@ -2494,19 +2546,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             currentLapInvalid = false;
             offTrackCutTimerSec = 0;
             playerCurrentSectorsMs = [null, null, null];
-            playerSectorStartMs = simTimeMs;
+            playerSectorStartMs = stepRaceClockMs;
             playerCurrentSector = 1;
             playerCurrentTraceMs.fill(0);
             playerLastTraceBin = -1;
           } else if (r.bestLapMs === null || lapTime < r.bestLapMs) {
             r.bestLapMs = lapTime;
           }
-          r.lapStartMs = simTimeMs;
+          r.lapStartMs = stepRaceClockMs;
           r.maxCheckpoint = 0;
 
           if (r.lap >= raceConfig.laps && !r.finished) {
             r.finished = true;
-            r.finishTimeMs = simTimeMs;
+            r.finishTimeMs = stepRaceClockMs;
           } else if (!r.finished) {
             r.lap += 1;
           }
@@ -2519,16 +2571,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           totalSamples - 1,
           Math.floor((ghostState.arcS / Math.max(1, builtTrack.totalLength)) * totalSamples)
         );
-        const curTan = builtTrack.tangents[gIdx];
-        const farTan = builtTrack.tangents[(gIdx + aiFarSteps) % totalSamples];
-        const cornerSharpness = 1 - Math.max(0, curTan.dot(farTan));
-        const cornerMult = Math.max(0.55, 1 - cornerSharpness * 0.85);
-        const targetGhostSpeed = maxSpeedMs * ghostState.paceFactor * cornerMult;
+        const gLookIdx = (gIdx + aiCornerLookSteps) % totalSamples;
+        const targetGhostSpeed = Math.min(
+          370 / 3.6,
+          Math.min(aiCornerSpeeds[gIdx], aiCornerSpeeds[gLookIdx]) * ghostState.paceFactor
+        );
 
         if (ghostState.speed < targetGhostSpeed) {
-          ghostState.speed = Math.min(targetGhostSpeed, ghostState.speed + accelRate * 0.9 * dt);
+          const gSpeedFrac = Math.max(0, ghostState.speed) / Math.max(1, maxSpeedMs);
+          const effGhostAccel = accelRate * Math.max(0.45, 1 - 0.34 * gSpeedFrac * gSpeedFrac);
+          ghostState.speed = Math.min(targetGhostSpeed, ghostState.speed + effGhostAccel * dt);
         } else {
-          ghostState.speed = Math.max(targetGhostSpeed, ghostState.speed - brakeRate * 0.65 * dt);
+          ghostState.speed = Math.max(targetGhostSpeed, ghostState.speed - brakeRate * 0.72 * dt);
         }
 
         const prevGhostArcS = ghostState.arcS;
@@ -2536,11 +2590,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         ghostState.totalMeters += stepDist;
         ghostState.arcS = (ghostState.arcS + stepDist) % builtTrack.totalLength;
         if (prevGhostArcS > builtTrack.totalLength * 0.85 && ghostState.arcS < builtTrack.totalLength * 0.15) {
-          const gLapMs = Math.round(simTimeMs - ghostState.lapStartMs);
+          const gLapMs = Math.round(stepRaceClockMs - ghostState.lapStartMs);
           if (gLapMs > 12000 && (ghostState.bestLapMs === null || gLapMs < ghostState.bestLapMs)) {
             ghostState.bestLapMs = gLapMs;
           }
-          ghostState.lapStartMs = simTimeMs;
+          ghostState.lapStartMs = stepRaceClockMs;
         }
         const gFrame = builtTrack.sampleAtArcLength(ghostState.arcS);
         ghostState.heading = Math.atan2(gFrame.tangent.x, gFrame.tangent.z);
@@ -2574,6 +2628,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     };
 
     const animate = (now: number) => {
+      if (effectDisposed) return;
       const frameStartCpu = performance.now();
       animId = requestAnimationFrame(animate);
       const pad = readGamepad();
@@ -2589,7 +2644,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       const rawDt = Math.max(0, (now - lastFrame) / 1000);
       const frameDt =
-        !raceStarted && countdownElapsed === 0 ? Math.min(0.016, rawDt) : Math.min(0.05, rawDt);
+        !raceStarted && countdownElapsed === 0 ? Math.min(0.016, rawDt) : Math.min(0.12, rawDt);
       lastFrame = now;
 
       // Dynamic resolution scaler ("Smooth performance") keeps HUD full-res while hitting target frame rate
@@ -2690,9 +2745,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           lightsOutTriggered = true;
           raceStarted = true;
           simTimeMs = 0;
+          raceClockMs = 0;
+          stepRaceClockMs = 0;
+          playerSectorStartMs = 0;
           racers.forEach((r) => {
             r.lapStartMs = 0;
           });
+          if (ghostState) {
+            ghostState.lapStartMs = 0;
+          }
           updateStartLights(0);
           setCountdownLights(0);
           setGoBanner(true);
@@ -2830,7 +2891,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           }
           if (ch3CrashTimer >= 1.55) {
             playerState.finished = true;
-            playerState.finishTimeMs = simTimeMs;
+            playerState.finishTimeMs = raceClockMs;
           }
         }
 
@@ -2887,7 +2948,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               if (!aiR.isPlayer) {
                 aiR.lap = raceConfig.laps + 1;
                 aiR.finished = true;
-                aiR.finishTimeMs = Math.max(1000, simTimeMs - (racers.length - aiIdx) * 420);
+                aiR.finishTimeMs = Math.max(1000, raceClockMs - (racers.length - aiIdx) * 420);
               }
             });
             playerState.lap = raceConfig.laps;
@@ -3000,9 +3061,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       }
 
       if (raceStarted) {
+        const clockBeforeMs = raceClockMs;
+        const clockDeltaMs = frameDt * 1000;
+        const clockAfterMs = clockBeforeMs + clockDeltaMs;
         physicsAccumulator += physDt;
+        const estSubSteps = Math.max(1, Math.min(16, Math.floor(physicsAccumulator / FIXED_DT)));
         let subSteps = 0;
-        while (physicsAccumulator >= FIXED_DT && subSteps < 10) {
+        while (physicsAccumulator >= FIXED_DT && subSteps < 16) {
+          stepRaceClockMs =
+            clockBeforeMs + ((subSteps + 1) / estSubSteps) * clockDeltaMs;
           racers.forEach((r) => {
             r.prevPos.copy(r.pos);
             r.prevHeading = r.heading;
@@ -3018,6 +3085,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           stepPhysics(FIXED_DT, throttleStep, brakeStep, steerInput, drsBoost, pad.connected);
           physicsAccumulator -= FIXED_DT;
           subSteps++;
+        }
+        raceClockMs = clockAfterMs;
+        stepRaceClockMs = clockAfterMs;
+        if (subSteps >= 16 && physicsAccumulator > FIXED_DT) {
+          physicsAccumulator = FIXED_DT * 0.5;
         }
 
         const alpha = THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1);
@@ -3502,13 +3574,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         );
       }
 
-      // Dynamic Speed-Widening Camera FOV (+12 deg at top speed), Corner Look-Ahead & Subtle Shake
+      // Dynamic Speed-Widening Camera FOV (+12 deg at top speed), Corner Look-Ahead & Optional Shake
       const desiredFov = baseCameraFov + Math.pow(speedNorm, 1.25) * 12;
-      if (Math.abs(desiredFov - camera.fov) > 0.08) {
-        camera.fov = desiredFov;
+      const fovDiff = desiredFov - camera.fov;
+      if (Math.abs(fovDiff) > 0.002) {
+        camera.fov += fovDiff * (1 - Math.exp(-10 * frameDt));
         camera.updateProjectionMatrix();
       }
       const camAlpha = raceStarted ? THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1) : 1;
+      const renderSimTimeMs = simTimeMs + (raceStarted ? camAlpha * FIXED_DT * 1000 : 0);
+      const shakeEnabled = settingsRef.current.cameraShake !== false;
       const camPlayerPos = renderPos.lerpVectors(playerState.prevPos, playerState.pos, camAlpha);
       const camPlayerHeading = lerpAngle(playerState.prevHeading, playerState.heading, camAlpha);
       const mode = cameraModeRef.current;
@@ -3517,11 +3592,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const fwdX = Math.sin(camPlayerHeading);
         const fwdZ = Math.cos(camPlayerHeading);
         const shakeAmt =
-          (speedNorm * speedNorm * 0.004 + playerState.dyn.kerbIntensity * 0.014) *
-          (raceStarted ? 1 : 0);
+          shakeEnabled && raceStarted
+            ? speedNorm * speedNorm * 0.004 + playerState.dyn.kerbIntensity * 0.014
+            : 0;
         desiredCamPos.set(
-          camPlayerPos.x + fwdX * 0.15 + Math.sin(simTimeMs * 0.08) * shakeAmt,
-          camPlayerPos.y + 0.92 + Math.cos(simTimeMs * 0.11) * shakeAmt,
+          camPlayerPos.x + fwdX * 0.15 + Math.sin(renderSimTimeMs * 0.08) * shakeAmt,
+          camPlayerPos.y + 0.92 + Math.cos(renderSimTimeMs * 0.11) * shakeAmt,
           camPlayerPos.z + fwdZ * 0.15
         );
         desiredLook.set(
@@ -3533,45 +3609,42 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         camera.lookAt(desiredLook);
       } else {
         const headRate = mode === 'TV Pod' ? 22 : mode === 'Far Chase' ? 8.5 : 10.5;
+        const lookRate = mode === 'TV Pod' ? 26 : 15;
+        // Subtle corner look-ahead blending spline heading into target look point
+        const lookAheadHeading = lerpAngle(camPlayerHeading, playerState.smoothSplineHeading, 0.25);
+
         if (camSnapRequested || !camInitialized) {
           smoothCamHeading = camPlayerHeading;
+          smoothLookHeading = lookAheadHeading;
+          camInitialized = true;
+          camSnapRequested = false;
         } else {
           smoothCamHeading +=
             wrapAngleDiff(camPlayerHeading, smoothCamHeading) *
             (1 - Math.exp(-headRate * frameDt));
+          smoothLookHeading +=
+            wrapAngleDiff(lookAheadHeading, smoothLookHeading) *
+            (1 - Math.exp(-lookRate * frameDt));
         }
 
-        // Subtle corner look-ahead blending spline heading into target look point
-        const lookAheadHeading = lerpAngle(camPlayerHeading, playerState.smoothSplineHeading, 0.25);
         const fwdX = Math.sin(smoothCamHeading);
         const fwdZ = Math.cos(smoothCamHeading);
         const dist = mode === 'Far Chase' ? 10.5 : mode === 'TV Pod' ? 3.1 : 6.8;
         const heightOffset = mode === 'Far Chase' ? 3.8 : mode === 'TV Pod' ? 1.55 : 2.35;
         const shake =
-          (speedNorm * speedNorm * 0.005 + playerState.dyn.kerbIntensity * 0.016) *
-          (raceStarted ? 1 : 0);
-        desiredCamPos.set(
-          camPlayerPos.x - fwdX * dist + Math.sin(simTimeMs * 0.07) * shake,
-          camPlayerPos.y + heightOffset + Math.cos(simTimeMs * 0.09) * shake,
+          shakeEnabled && raceStarted
+            ? speedNorm * speedNorm * 0.005 + playerState.dyn.kerbIntensity * 0.016
+            : 0;
+        smoothCamPos.set(
+          camPlayerPos.x - fwdX * dist + Math.sin(renderSimTimeMs * 0.07) * shake,
+          camPlayerPos.y + heightOffset + Math.cos(renderSimTimeMs * 0.09) * shake,
           camPlayerPos.z - fwdZ * dist
         );
-        desiredLook.set(
-          camPlayerPos.x + Math.sin(lookAheadHeading) * 9.5,
+        smoothCamLook.set(
+          camPlayerPos.x + Math.sin(smoothLookHeading) * 9.5,
           camPlayerPos.y + 0.75,
-          camPlayerPos.z + Math.cos(lookAheadHeading) * 9.5
+          camPlayerPos.z + Math.cos(smoothLookHeading) * 9.5
         );
-
-        if (camSnapRequested || !camInitialized) {
-          smoothCamPos.copy(desiredCamPos);
-          smoothCamLook.copy(desiredLook);
-          camInitialized = true;
-          camSnapRequested = false;
-        } else {
-          const posRate = mode === 'TV Pod' ? 24 : 11;
-          const lookRate = mode === 'TV Pod' ? 26 : 15;
-          smoothCamPos.lerp(desiredCamPos, 1 - Math.exp(-posRate * frameDt));
-          smoothCamLook.lerp(desiredLook, 1 - Math.exp(-lookRate * frameDt));
-        }
         camera.position.copy(smoothCamPos);
         camera.lookAt(smoothCamLook);
       }
@@ -3616,7 +3689,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           !pausedRef.current && raceStarted ? blurT * blurT * 0.0085 : 0.0;
       }
       if (heatHazePass) {
-        heatHazePass.uniforms.uTime.value = simTimeMs * 0.001;
+        heatHazePass.uniforms.uTime.value = renderSimTimeMs * 0.001;
         const modeNow = cameraModeRef.current;
         if (modeNow === 'Cockpit') {
           heatHazePass.uniforms.uExhaustStrength.value = 0.0;
@@ -3729,8 +3802,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         currentPlayerLapRef.current = playerState.lap;
         const curLapDisplayMs = raceStarted
-          ? (simTimeMs + (!pausedRef.current && !playerState.finished ? physicsAccumulator * 1000 : 0)) -
-            playerState.lapStartMs
+          ? Math.max(
+              0,
+              (playerState.finished ? playerState.finishTimeMs : raceClockMs) -
+                playerState.lapStartMs
+            )
           : 0;
         const refBestLapMs = playerState.bestLapMs ?? playerSavedBestLapMs;
         let deltaMs: number | null = null;
@@ -3818,6 +3894,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     animId = requestAnimationFrame(animate);
 
     return () => {
+      effectDisposed = true;
       ultraDisposed = true;
       cancelAnimationFrame(animId);
       if (goBannerTimeout !== null) clearTimeout(goBannerTimeout);

@@ -66,7 +66,15 @@ export interface SoftSmokeSystem {
     isWet: boolean;
     intensity: number;
   }) => void;
-  update: (dt: number, elapsedSec: number) => void;
+  emitCrashBurst: (params: {
+    wx: number;
+    wy: number;
+    wz: number;
+    vx: number;
+    vz: number;
+    severity: 'light' | 'medium' | 'heavy';
+  }) => void;
+  update: (dt: number, elapsedSec: number, sunDirWorld?: THREE.Vector3, camera?: THREE.Camera) => void;
   dispose: () => void;
 }
 
@@ -120,10 +128,14 @@ export function createSoftSmokeSystem(
   geo.setAttribute('aCell', cellAttr);
 
   const tintColor = new THREE.Color(sceneTintHex);
+  const sunDirVS = new THREE.Vector3(0.4, 0.75, 0.5).normalize();
+  const useLitSprites = quality !== 'Low';
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: getSoftSmokeAtlasTexture() },
       uTint: { value: tintColor },
+      uSunDirVS: { value: sunDirVS },
+      uLitSprites: { value: useLitSprites ? 1.0 : 0.0 },
       uPixelRatio: { value: typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1 },
     },
     vertexShader: `
@@ -136,6 +148,7 @@ export function createSoftSmokeSystem(
       varying float vAlpha;
       varying float vAngle;
       varying float vCell;
+      varying float vViewDepth;
       varying vec3 vColor;
       void main() {
         vAlpha = aAlpha;
@@ -143,20 +156,26 @@ export function createSoftSmokeSystem(
         vCell = aCell;
         vColor = color;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewDepth = -mvPos.z;
         gl_Position = projectionMatrix * mvPos;
-        gl_PointSize = clamp((aSize * uPixelRatio * 420.0) / max(1.0, -mvPos.z), 0.0, 220.0);
+        gl_PointSize = clamp((aSize * uPixelRatio * 420.0) / max(1.0, vViewDepth), 0.0, 220.0);
       }
     `,
     fragmentShader: `
       uniform sampler2D uMap;
       uniform vec3 uTint;
+      uniform vec3 uSunDirVS;
+      uniform float uLitSprites;
       varying float vAlpha;
       varying float vAngle;
       varying float vCell;
+      varying float vViewDepth;
       varying vec3 vColor;
       void main() {
         if (vAlpha <= 0.002) discard;
         vec2 centered = gl_PointCoord - 0.5;
+        float r2 = dot(centered * 2.0, centered * 2.0);
+        if (r2 > 1.0) discard;
         float c = cos(vAngle);
         float s = sin(vAngle);
         vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + 0.5;
@@ -165,11 +184,22 @@ export function createSoftSmokeSystem(
         float cy = floor(vCell * 0.5);
         vec2 atlasUv = (rot * 0.48 + 0.01) + vec2(cx * 0.5, cy * 0.5);
         vec4 tex = texture2D(uMap, atlasUv);
-        // Soft radial height/edge feathering prevents hard harsh edges against ground/chassis
-        float radialSoft = smoothstep(0.5, 0.22, length(centered));
-        float a = tex.a * vAlpha * radialSoft;
+        // Near-camera & far-distance depth fading + soft radial feathering (zero hard clipping)
+        float nearFade = smoothstep(1.2, 4.5, vViewDepth);
+        float farFade = 1.0 - smoothstep(105.0, 210.0, vViewDepth);
+        float radialSoft = smoothstep(0.5, 0.2, length(centered));
+        float a = tex.a * vAlpha * radialSoft * nearFade * farFade;
         if (a <= 0.002) discard;
-        vec3 lit = mix(vColor, vColor * uTint * 1.15, 0.35);
+
+        vec3 lit = vColor;
+        if (uLitSprites > 0.5) {
+          vec3 billN = normalize(vec3(centered.x * 2.0, -centered.y * 2.0, sqrt(max(0.02, 1.0 - r2))));
+          float ndotl = dot(billN, normalize(uSunDirVS)) * 0.5 + 0.5;
+          vec3 shade = mix(vec3(0.56, 0.60, 0.68), uTint * 1.18, smoothstep(0.15, 0.9, ndotl));
+          lit = vColor * shade;
+        } else {
+          lit = mix(vColor, vColor * uTint * 1.12, 0.3);
+        }
         gl_FragColor = vec4(lit, a);
       }
     `,
@@ -249,7 +279,56 @@ export function createSoftSmokeSystem(
     }
   };
 
-  const update = (dt: number, elapsedSec: number) => {
+  const emitCrashBurst: SoftSmokeSystem['emitCrashBurst'] = ({
+    wx,
+    wy,
+    wz,
+    vx,
+    vz,
+    severity,
+  }) => {
+    const baseCount = severity === 'heavy' ? 18 : severity === 'medium' ? 11 : 6;
+    const count = quality === 'Low' ? Math.ceil(baseCount * 0.5) : quality === 'Medium' ? Math.ceil(baseCount * 0.75) : baseCount;
+    for (let k = 0; k < count; k++) {
+      const i = cursor;
+      cursor = (cursor + 1) % poolSize;
+      const i3 = i * 3;
+      const ang = (k / Math.max(1, count)) * Math.PI * 2 + (i % 5) * 0.3;
+      const rad = 0.25 + (k % 3) * 0.22;
+      positions[i3] = wx + Math.cos(ang) * rad;
+      positions[i3 + 1] = wy + 0.28 + (k % 4) * 0.14;
+      positions[i3 + 2] = wz + Math.sin(ang) * rad;
+
+      const outSpd = (severity === 'heavy' ? 4.8 : severity === 'medium' ? 3.2 : 1.9) + (k % 3) * 0.6;
+      velX[i] = vx * 0.2 + Math.cos(ang) * outSpd;
+      velY[i] = 1.6 + (k % 4) * 0.55;
+      velZ[i] = vz * 0.2 + Math.sin(ang) * outSpd;
+
+      age[i] = 0;
+      maxLife[i] = severity === 'heavy' ? 1.45 + (k % 4) * 0.15 : 1.05 + (k % 3) * 0.12;
+      angles[i] = (i * 1.73) % (Math.PI * 2);
+      angVel[i] = (k % 2 === 0 ? 1 : -1) * 0.9;
+      cells[i] = i % 4;
+      seed[i] = (i * 0.77) % 6.28;
+
+      baseSize[i] = severity === 'heavy' ? 0.72 : severity === 'medium' ? 0.56 : 0.42;
+      sizes[i] = baseSize[i];
+      peakAlpha[i] = severity === 'heavy' ? 0.44 : severity === 'medium' ? 0.36 : 0.26;
+      alphas[i] = 0.08;
+
+      const dark = severity === 'heavy' ? 0.32 + (k % 3) * 0.07 : 0.52 + (k % 3) * 0.08;
+      colors[i3] = dark;
+      colors[i3 + 1] = dark * 0.98;
+      colors[i3 + 2] = dark * 0.95;
+    }
+  };
+
+  const _sunTmp = new THREE.Vector3();
+  const update: SoftSmokeSystem['update'] = (dt, elapsedSec, sunDirWorld, camera) => {
+    if (useLitSprites && sunDirWorld && camera) {
+      _sunTmp.copy(sunDirWorld).transformDirection(camera.matrixWorldInverse).normalize();
+      sunDirVS.copy(_sunTmp);
+    }
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const drag = Math.exp(-2.85 * safeDt);
     let anyActive = false;
@@ -299,5 +378,5 @@ export function createSoftSmokeSystem(
     mat.dispose();
   };
 
-  return { mesh, emitTyreParticle, update, dispose };
+  return { mesh, emitTyreParticle, emitCrashBurst, update, dispose };
 }

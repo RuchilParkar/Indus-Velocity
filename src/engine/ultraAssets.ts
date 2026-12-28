@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { GraphicsQuality, TimeOfDay } from '../types/game';
 
@@ -8,12 +11,16 @@ export type UltraPbrId =
   | 'Concrete034'
   | 'Grass001'
   | 'Gravel021'
-  | 'PaintedPlaster017';
+  | 'PaintedPlaster017'
+  | 'Rock030'
+  | 'Ground037';
 
 export interface UltraPbrSet {
   map: THREE.Texture;
   normalMap: THREE.Texture;
   roughnessMap: THREE.Texture;
+  aoMap: THREE.Texture;
+  ktx2Promise?: Promise<UltraPbrSet>;
 }
 
 const HDRI_URL_BY_TIME: Record<TimeOfDay, string> = {
@@ -23,9 +30,20 @@ const HDRI_URL_BY_TIME: Record<TimeOfDay, string> = {
 };
 
 const hdriCache = new Map<TimeOfDay, Promise<THREE.DataTexture>>();
-const pbrBaseCache = new Map<UltraPbrId, UltraPbrSet>();
+const pbrBaseCache = new Map<string, UltraPbrSet>();
+const pbrKtx2BaseCache = new Map<string, Promise<UltraPbrSet>>();
 const pbrVariantCache = new Map<string, UltraPbrSet>();
 const pendingTextureLoads = new Set<Promise<void>>();
+let sharedKtx2Loader: KTX2Loader | null = null;
+
+export function initKtx2Loader(renderer: THREE.WebGLRenderer): KTX2Loader {
+  if (!sharedKtx2Loader) {
+    sharedKtx2Loader = new KTX2Loader();
+    sharedKtx2Loader.setTranscoderPath('/assets/basis/');
+    sharedKtx2Loader.detectSupport(renderer);
+  }
+  return sharedKtx2Loader;
+}
 
 export function isMonzaUltra(trackId: string, quality: GraphicsQuality): boolean {
   return quality === 'Ultra' && trackId === 'himalayan-ridge';
@@ -58,12 +76,64 @@ export function loadMonzaHdri(timeOfDay: TimeOfDay): Promise<THREE.DataTexture> 
   return promise;
 }
 
-function loadPbrBaseSet(id: UltraPbrId): UltraPbrSet {
-  const cached = pbrBaseCache.get(id);
+function loadKtx2BaseSet(id: UltraPbrId, tier: 'high' | 'med'): Promise<UltraPbrSet> | null {
+  if (!sharedKtx2Loader) return null;
+  const cacheKey = `${id}-${tier}`;
+  const cached = pbrKtx2BaseCache.get(cacheKey);
+  if (cached) return cached;
+
+  const loader = sharedKtx2Loader;
+  const loadKtx = (suffix: 'Color' | 'NormalGL' | 'Roughness' | 'AO', isColor: boolean, isAo = false) =>
+    new Promise<THREE.CompressedTexture>((resolve, reject) => {
+      const url = `/assets/ultra/pbr_ktx2/${tier}/${id}_${suffix}.ktx2`;
+      loader.load(
+        url,
+        (tex) => {
+          tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          if (isAo) tex.channel = 0;
+          tex.needsUpdate = true;
+          resolve(tex);
+        },
+        undefined,
+        reject
+      );
+    });
+
+  const promise = Promise.all([
+    loadKtx('Color', true),
+    loadKtx('NormalGL', false),
+    loadKtx('Roughness', false),
+    loadKtx('AO', false, true),
+  ]).then(([map, normalMap, roughnessMap, aoMap]) => ({
+    map,
+    normalMap,
+    roughnessMap,
+    aoMap,
+  }));
+
+  pendingTextureLoads.add(
+    promise.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  pbrKtx2BaseCache.set(cacheKey, promise);
+  return promise;
+}
+
+function loadPbrBaseSet(id: UltraPbrId, tier: 'high' | 'med' = 'high'): UltraPbrSet {
+  const cacheKey = `${id}-${tier}`;
+  const cached = pbrBaseCache.get(cacheKey);
   if (cached) return cached;
 
   const loader = new THREE.TextureLoader();
-  const baseUrl = `/assets/ultra/pbr/${id}/${id}_1K-JPG`;
+  const useMedWebp = tier === 'med' && (id === 'Rock030' || id === 'Ground037');
+  const baseUrl = useMedWebp
+    ? `/assets/ultra/pbr_med/${id}/${id}_512`
+    : `/assets/ultra/pbr/${id}/${id}_1K-JPG`;
+  const ext = useMedWebp ? 'webp' : 'jpg';
 
   const loadTex = (suffix: 'Color' | 'NormalGL' | 'Roughness', isColor: boolean): THREE.Texture => {
     let done!: () => void;
@@ -73,7 +143,7 @@ function loadPbrBaseSet(id: UltraPbrId): UltraPbrSet {
     pendingTextureLoads.add(loadPromise);
 
     const tex = loader.load(
-      `${baseUrl}_${suffix}.jpg`,
+      `${baseUrl}_${suffix}.${ext}`,
       () => {
         tex.needsUpdate = true;
         pendingTextureLoads.delete(loadPromise);
@@ -94,51 +164,347 @@ function loadPbrBaseSet(id: UltraPbrId): UltraPbrSet {
     return tex;
   };
 
+  const roughnessMap = loadTex('Roughness', false);
+  const aoFallback = roughnessMap.clone();
+  aoFallback.colorSpace = THREE.NoColorSpace;
+  aoFallback.channel = 0;
+
   const set: UltraPbrSet = {
     map: loadTex('Color', true),
     normalMap: loadTex('NormalGL', false),
-    roughnessMap: loadTex('Roughness', false),
+    roughnessMap,
+    aoMap: aoFallback,
   };
-  pbrBaseCache.set(id, set);
+  pbrBaseCache.set(cacheKey, set);
   return set;
 }
 
 /**
- * Returns cached CC0 PBR maps from ambientCG cloned with the requested tiling repeat & anisotropy.
- * Shares decoded HTMLImageElement source across clones without duplicate image fetches.
+ * Returns cached CC0 PBR maps (Color, Normal, Roughness, AO) with requested repeat & anisotropy.
+ * Automatically upgrades materials to GPU-compressed KTX2 (512px Medium / 1024px High) when KTX2Loader is ready.
  */
 export function getUltraPbrSet(
   id: UltraPbrId,
   repeatX: number,
   repeatY: number,
-  anisotropy = 16
+  anisotropy = 16,
+  tier: 'high' | 'med' = 'high'
 ): UltraPbrSet {
-  const key = `${id}-${repeatX.toFixed(3)}-${repeatY.toFixed(3)}-${anisotropy}`;
+  const key = `${id}-${tier}-${repeatX.toFixed(3)}-${repeatY.toFixed(3)}-${anisotropy}`;
   const existing = pbrVariantCache.get(key);
   if (existing) return existing;
 
-  const base = loadPbrBaseSet(id);
-  const configure = (src: THREE.Texture): THREE.Texture => {
-    const tex = src.clone();
+  const base = loadPbrBaseSet(id, tier);
+  const configure = <T extends THREE.Texture>(src: T, isAo = false): T => {
+    const tex = src.clone() as T;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
     tex.anisotropy = anisotropy;
     tex.colorSpace = src.colorSpace;
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
+    if (isAo) tex.channel = 0;
+    if (!(tex instanceof THREE.CompressedTexture)) {
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+    }
     tex.needsUpdate = true;
     return tex;
   };
+
+  const ktx2Base = loadKtx2BaseSet(id, tier);
+  const ktx2Promise = ktx2Base
+    ? ktx2Base.then((kSet) => ({
+        map: configure(kSet.map),
+        normalMap: configure(kSet.normalMap),
+        roughnessMap: configure(kSet.roughnessMap),
+        aoMap: configure(kSet.aoMap, true),
+      }))
+    : undefined;
 
   const set: UltraPbrSet = {
     map: configure(base.map),
     normalMap: configure(base.normalMap),
     roughnessMap: configure(base.roughnessMap),
+    aoMap: configure(base.aoMap, true),
+    ktx2Promise,
   };
   pbrVariantCache.set(key, set);
   return set;
+}
+
+export function bindUltraPbrKtx2(
+  material: THREE.MeshStandardMaterial,
+  pbr: UltraPbrSet,
+  options: { applyColorMap?: boolean; aoIntensity?: number } = {}
+): void {
+  const applyColorMap = options.applyColorMap !== false;
+  material.aoMap = pbr.aoMap;
+  material.aoMapIntensity = options.aoIntensity ?? 0.65;
+  if (!pbr.ktx2Promise) return;
+  void pbr.ktx2Promise
+    .then((kSet) => {
+      if (applyColorMap) material.map = kSet.map;
+      material.normalMap = kSet.normalMap;
+      material.roughnessMap = kSet.roughnessMap;
+      material.aoMap = kSet.aoMap;
+      material.needsUpdate = true;
+    })
+    .catch(() => {
+      // Keep JPG/WebP fallback if KTX2 decode fails
+    });
+}
+
+const heightKtx2Cache = new Map<string, Promise<THREE.CompressedTexture>>();
+
+export function loadHeightKtx2(
+  id: 'PaintedPlaster017' | 'Concrete034' | 'Gravel021',
+  tier: 'high' | 'med',
+  repeatX = 1,
+  repeatY = 1,
+  anisotropy = 8
+): Promise<THREE.CompressedTexture> | null {
+  if (!sharedKtx2Loader) return null;
+  const key = `${id}-${tier}`;
+  let basePromise = heightKtx2Cache.get(key);
+  if (!basePromise) {
+    const loader = sharedKtx2Loader;
+    basePromise = new Promise<THREE.CompressedTexture>((resolve, reject) => {
+      loader.load(
+        `/assets/ultra/pbr_ktx2/${tier}/${id}_Height.ktx2`,
+        (tex) => {
+          tex.colorSpace = THREE.NoColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.needsUpdate = true;
+          resolve(tex);
+        },
+        undefined,
+        reject
+      );
+    });
+    heightKtx2Cache.set(key, basePromise);
+  }
+  return basePromise.then((src) => {
+    const tex = src.clone();
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = anisotropy;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  });
+}
+
+export interface PomOptions {
+  steps?: number;
+  scale?: number;
+  fadeStart?: number;
+  fadeEnd?: number;
+}
+
+/**
+ * Tangent-space Parallax Occlusion Mapping (POM) using screen-space cotangent frame,
+ * smoothly faded with camera distance and grazing angles so surfaces never swim.
+ */
+export function applyParallaxOcclusionShader(
+  material: THREE.MeshStandardMaterial,
+  heightPromise: Promise<THREE.CompressedTexture> | null,
+  options: PomOptions = {}
+): void {
+  if (!heightPromise) return;
+  const steps = Math.max(2, Math.round(options.steps ?? 8));
+  const scale = options.scale ?? 0.028;
+  const fadeStart = options.fadeStart ?? 14.0;
+  const fadeEnd = options.fadeEnd ?? 32.0;
+
+  const prevCompile = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey?.bind(material);
+  const uPomHeightMap: { value: THREE.Texture | null } = { value: null };
+  const uPomHasMap = { value: 0 };
+
+  void heightPromise
+    .then((tex) => {
+      uPomHeightMap.value = tex;
+      uPomHasMap.value = 1;
+    })
+    .catch(() => {
+      // Keep flat UV sampling if height map fails
+    });
+
+  material.customProgramCacheKey = () => {
+    const base = prevKey ? prevKey() : '';
+    return `${base}|pom-s${steps}`;
+  };
+
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prevCompile) {
+      prevCompile.call(material, shader, renderer);
+    }
+
+    shader.uniforms.uPomHeightMap = uPomHeightMap;
+    shader.uniforms.uPomHasMap = uPomHasMap;
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+uniform sampler2D uPomHeightMap;
+uniform float uPomHasMap;
+vec2 pomUvOffset = vec2(0.0);
+
+vec2 computePomOffset(vec2 uv, vec3 viewPos, vec3 viewNormal) {
+  if (uPomHasMap < 0.5) return vec2(0.0);
+  float dist = length(viewPos);
+  float distFade = 1.0 - smoothstep(${fadeStart.toFixed(2)}, ${fadeEnd.toFixed(2)}, dist);
+  if (distFade <= 0.001) return vec2(0.0);
+
+  vec3 V = normalize(viewPos);
+  vec3 N = normalize(viewNormal);
+  float ndotv = abs(dot(N, V));
+  float angleFade = smoothstep(0.18, 0.55, ndotv);
+  float strength = ${scale.toFixed(4)} * distFade * angleFade;
+  if (strength <= 0.0001) return vec2(0.0);
+
+  vec3 dp1 = dFdx(-viewPos);
+  vec3 dp2 = dFdy(-viewPos);
+  vec2 duv1 = dFdx(uv);
+  vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(dp2, N);
+  vec3 dp1perp = cross(N, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+  mat3 TBN = mat3(T * invmax, B * invmax, N);
+  vec3 viewDirTS = normalize(transpose(TBN) * V);
+
+  vec2 p = (viewDirTS.xy / max(0.28, abs(viewDirTS.z))) * strength;
+  vec2 deltaUv = p / float(${steps});
+  float layerDepth = 1.0 / float(${steps});
+  float curLayerDepth = 0.0;
+  vec2 curUv = uv;
+  float curDepth = 1.0 - texture2D(uPomHeightMap, curUv).r;
+
+  for (int i = 0; i < ${steps}; i++) {
+    if (curLayerDepth >= curDepth) break;
+    curUv -= deltaUv;
+    curDepth = 1.0 - texture2D(uPomHeightMap, curUv).r;
+    curLayerDepth += layerDepth;
+  }
+
+  vec2 prevUv = curUv + deltaUv;
+  float afterDepth = curDepth - curLayerDepth;
+  float beforeDepth = (1.0 - texture2D(uPomHeightMap, prevUv).r) - curLayerDepth + layerDepth;
+  float weight = clamp(afterDepth / (afterDepth - beforeDepth + 1e-5), 0.0, 1.0);
+  vec2 finalUv = mix(curUv, prevUv, weight);
+  return clamp(finalUv - uv, vec2(-0.045), vec2(0.045));
+}
+`
+      )
+      .replace(/\bvMapUv\b(?!\s*;)/g, '(vMapUv + pomUvOffset)')
+      .replace(/\bvNormalMapUv\b/g, '(vNormalMapUv + pomUvOffset)')
+      .replace(/\bvRoughnessMapUv\b/g, '(vRoughnessMapUv + pomUvOffset)')
+      .replace(/\bvAoMapUv\b/g, '(vAoMapUv + pomUvOffset)')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        /* glsl */ `#include <clipping_planes_fragment>
+#ifdef USE_MAP
+  #ifdef FLAT_SHADED
+    vec3 pomGeoNormal = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) );
+  #else
+    vec3 pomGeoNormal = normalize( vNormal );
+    #ifdef DOUBLE_SIDED
+      pomGeoNormal *= ( gl_FrontFacing ? 1.0 : - 1.0 );
+    #endif
+  #endif
+  pomUvOffset = computePomOffset(vMapUv, vViewPosition, pomGeoNormal);
+#endif
+`
+      );
+  };
+}
+
+export interface AtmosphericFogOptions {
+  enabled: boolean;
+  baseY?: number;
+  heightFalloff?: number;
+  heightWeight?: number;
+  nearClearM?: number;
+  fadeSpanM?: number;
+}
+
+const DEFAULT_FOG_PARS_VERTEX = THREE.ShaderChunk.fog_pars_vertex;
+const DEFAULT_FOG_VERTEX = THREE.ShaderChunk.fog_vertex;
+const DEFAULT_FOG_PARS_FRAGMENT = THREE.ShaderChunk.fog_pars_fragment;
+const DEFAULT_FOG_FRAGMENT = THREE.ShaderChunk.fog_fragment;
+
+/**
+ * Configures distance + height-based atmospheric fog in Three.js fog shader chunks.
+ * Keeps a clear near-camera braking/corner visibility zone and smoothly layers valley mist.
+ */
+export function configureAtmosphericFogShader(options: AtmosphericFogOptions): void {
+  if (!options.enabled) {
+    THREE.ShaderChunk.fog_pars_vertex = DEFAULT_FOG_PARS_VERTEX;
+    THREE.ShaderChunk.fog_vertex = DEFAULT_FOG_VERTEX;
+    THREE.ShaderChunk.fog_pars_fragment = DEFAULT_FOG_PARS_FRAGMENT;
+    THREE.ShaderChunk.fog_fragment = DEFAULT_FOG_FRAGMENT;
+    return;
+  }
+
+  const baseY = (options.baseY ?? 0).toFixed(2);
+  const falloff = (options.heightFalloff ?? 0.038).toFixed(4);
+  const weight = (options.heightWeight ?? 0.5).toFixed(3);
+  const nearClear = (options.nearClearM ?? 68.0).toFixed(1);
+  const fadeEnd = ((options.nearClearM ?? 68.0) + (options.fadeSpanM ?? 90.0)).toFixed(1);
+
+  THREE.ShaderChunk.fog_pars_vertex = /* glsl */ `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying float vFogWorldY;
+#endif
+`;
+
+  THREE.ShaderChunk.fog_vertex = /* glsl */ `
+#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  vec4 fogWp = vec4( transformed, 1.0 );
+  #ifdef USE_INSTANCING
+    fogWp = instanceMatrix * fogWp;
+  #endif
+  fogWp = modelMatrix * fogWp;
+  vFogWorldY = fogWp.y;
+#endif
+`;
+
+  THREE.ShaderChunk.fog_pars_fragment = /* glsl */ `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying float vFogWorldY;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear;
+    uniform float fogFar;
+  #endif
+#endif
+`;
+
+  THREE.ShaderChunk.fog_fragment = /* glsl */ `
+#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float distFog = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+    float nearClearMask = smoothstep( ${nearClear}, ${fadeEnd}, vFogDepth );
+    float hAbove = max( 0.0, vFogWorldY - (${baseY}) );
+    float heightFactor = exp( - hAbove * ${falloff} );
+    float fogFactor = clamp( distFog * nearClearMask * mix( 1.0 - ${weight}, 1.0 + ${weight}, heightFactor ), 0.0, 0.94 );
+  #else
+    float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+  #endif
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+#endif
+`;
 }
 
 export async function waitForUltraPbrReady(): Promise<void> {
@@ -445,4 +811,86 @@ export function createUltraMonzaRacingLineTexture(
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
+}
+
+export type MonzaSceneryModelId =
+  | 'fir_sapling'
+  | 'shrub_01'
+  | 'grass_medium_01'
+  | 'rock_moss_set_01'
+  | 'concrete_road_barrier'
+  | 'old_tyre';
+
+export interface MonzaModelPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+}
+
+const monzaModelCache = new Map<string, Promise<MonzaModelPart[]>>();
+let sharedGltfLoader: GLTFLoader | null = null;
+
+function getMonzaGltfLoader(): GLTFLoader {
+  if (!sharedGltfLoader) {
+    sharedGltfLoader = new GLTFLoader();
+    sharedGltfLoader.setMeshoptDecoder(MeshoptDecoder);
+  }
+  return sharedGltfLoader;
+}
+
+/**
+ * Loads a Meshopt + WebP compressed CC0 Monza scenery GLB on demand.
+ * Medium uses the lightweight decimated 512px tier; High/Ultra use 1024px.
+ */
+export function loadMonzaSceneryModel(
+  id: MonzaSceneryModelId,
+  quality: GraphicsQuality
+): Promise<MonzaModelPart[]> {
+  const tier = quality === 'High' || quality === 'Ultra' ? 'high' : 'med';
+  const key = `${tier}:${id}`;
+  const cached = monzaModelCache.get(key);
+  if (cached) return cached;
+
+  const loader = getMonzaGltfLoader();
+  const url = `/assets/ultra/models/monza/${tier}/${id}.glb`;
+
+  const promise = new Promise<MonzaModelPart[]>((resolve, reject) => {
+    loader.load(
+      url,
+      (gltf) => {
+        const parts: MonzaModelPart[] = [];
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
+        const centerX = Number.isFinite(box.min.x) ? (box.min.x + box.max.x) * 0.5 : 0;
+        const centerZ = Number.isFinite(box.min.z) ? (box.min.z + box.max.z) * 0.5 : 0;
+        const normMat = new THREE.Matrix4().makeTranslation(-centerX, -minY, -centerZ);
+
+        gltf.scene.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+          const geo = obj.geometry.clone();
+          geo.applyMatrix4(obj.matrixWorld);
+          geo.applyMatrix4(normMat);
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const mat = mats[0] ?? new THREE.MeshStandardMaterial({ color: 0x556b4d, roughness: 0.85 });
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (mat.alphaMap || mat.transparent || mat.alphaTest > 0) {
+              mat.alphaTest = Math.max(0.35, mat.alphaTest);
+              mat.transparent = false;
+              mat.side = THREE.DoubleSide;
+            }
+          }
+          parts.push({ geometry: geo, material: mat });
+        });
+        resolve(parts);
+      },
+      undefined,
+      (err) => {
+        monzaModelCache.delete(key);
+        reject(err);
+      }
+    );
+  });
+
+  monzaModelCache.set(key, promise);
+  return promise;
 }

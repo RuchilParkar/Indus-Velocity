@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { CarLivery, FormulaCar, GraphicsQuality, TyreCompound } from '../types/game';
 import { mergeStaticChildMeshes } from './meshBatcher';
 import {
+  getBrakeDiscEmissiveMap,
   getCarbonWeaveTexture,
   getPaintFlakeNormalMap,
+  getRainLightEmissiveMap,
   getSponsorDecalTexture,
   getSteeringWheelTexture,
   getTyreRubberTexture,
@@ -52,6 +54,45 @@ interface LoftStation {
   halfHTop: number;
   halfHBot: number;
   roundness?: number;
+}
+
+function applyMetallicFlakeShader(
+  mat: THREE.MeshPhysicalMaterial,
+  quality: GraphicsQuality,
+  sparkleStrength = 0.2
+): void {
+  if (quality === 'Low') return;
+  const isFull = quality === 'High' || quality === 'Ultra';
+  const fadeStart = isFull ? 11.0 : 8.0;
+  const fadeEnd = isFull ? 30.0 : 22.0;
+  const sparkle = isFull ? sparkleStrength : sparkleStrength * 0.55;
+
+  mat.customProgramCacheKey = () => `car_flake_${quality}_${sparkle.toFixed(2)}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `vec3 preFlakeNormal = normal;
+float flakeStability = 0.0;
+#include <normal_fragment_maps>
+#ifdef USE_NORMALMAP
+  float flakeDistFade = 1.0 - smoothstep(${fadeStart.toFixed(1)}, ${fadeEnd.toFixed(1)}, length(vViewPosition));
+  float flakeMipFade = clamp(1.0 - length(fwidth(vNormalMapUv)) * 16.0, 0.0, 1.0);
+  flakeStability = flakeDistFade * flakeMipFade;
+  normal = normalize(mix(preFlakeNormal, normal, 0.25 + 0.75 * flakeStability));
+#endif`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        /* glsl */ `#ifdef USE_NORMALMAP
+  vec3 vDirFlake = normalize(vViewPosition);
+  float flakeGlint = pow(max(dot(reflect(-vDirFlake, normal), vDirFlake), 0.0), 28.0);
+  float microContrast = length(normal - preFlakeNormal);
+  gl_FragColor.rgb += gl_FragColor.rgb * flakeGlint * microContrast * ${sparkle.toFixed(3)} * flakeStability;
+#endif
+#include <dithering_fragment>`
+      );
+  };
 }
 
 function addWheelBrakeAndSidewall(
@@ -456,7 +497,7 @@ export function buildFormulaCar(
   const group = new THREE.Group();
 
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
-  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
   const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
   const compoundWord = opts.tyreCompound ?? 'Medium';
@@ -474,6 +515,7 @@ export function buildFormulaCar(
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.08, 0.08),
   });
+  applyMetallicFlakeShader(primaryMat, quality, 0.24);
 
   const secondaryMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.secondary),
@@ -485,6 +527,7 @@ export function buildFormulaCar(
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.06, 0.06),
   });
+  applyMetallicFlakeShader(secondaryMat, quality, 0.16);
 
   const accentMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.accent),
@@ -530,9 +573,11 @@ export function buildFormulaCar(
     polygonOffsetUnits: -1,
   });
 
+  const brakeDiscEmissive = quality === 'Low' ? null : getBrakeDiscEmissiveMap(quality, anisotropy);
   const brakeGlowMat = new THREE.MeshStandardMaterial({
     color: 0x8f97a3,
     emissive: new THREE.Color(0xff4d00),
+    emissiveMap: brakeDiscEmissive,
     emissiveIntensity: 0,
     metalness: 0.78,
     roughness: 0.3,
@@ -1057,7 +1102,14 @@ export function buildFormulaCar(
   const wheelOledTex = getSteeringWheelTexture(livery.accent, quality, anisotropy);
   const wheelScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(0.115, 0.078),
-    new THREE.MeshBasicMaterial({ map: wheelOledTex })
+    new THREE.MeshStandardMaterial({
+      map: wheelOledTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: wheelOledTex,
+      emissiveIntensity: quality === 'Low' ? 0.55 : quality === 'Medium' ? 1.05 : 1.3,
+      roughness: 0.25,
+      metalness: 0.1,
+    })
   );
   wheelScreen.position.set(0, 0.566, -0.321);
   wheelScreen.rotation.x = -0.32;
@@ -1385,10 +1437,12 @@ export function buildFormulaCar(
   crashPod.position.set(0, 0.29, 2.10);
   group.add(crashPod);
 
+  const rainLightEmissive = quality === 'Low' ? null : getRainLightEmissiveMap(quality, anisotropy);
   const rearLightMat = new THREE.MeshStandardMaterial({
     color: 0xff1100,
     emissive: new THREE.Color(0xe10600),
-    emissiveIntensity: 1.8,
+    emissiveMap: rainLightEmissive,
+    emissiveIntensity: 1.6,
     roughness: 0.2,
   });
   const rearLight = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.12, 0.05), rearLightMat);
@@ -1835,7 +1889,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   const anisotropy = opts.anisotropy ?? 4;
   const group = new THREE.Group();
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
-  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
   const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
   const compoundWord = opts.tyreCompound ?? 'Medium';
@@ -1852,6 +1906,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.08, 0.08),
   });
+  applyMetallicFlakeShader(stealthBlackMat, quality, 0.18);
 
   const glossObsidianMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x0c0d12),
@@ -1924,9 +1979,11 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     polygonOffsetUnits: -1,
   });
 
+  const brakeDiscEmissive = quality === 'Low' ? null : getBrakeDiscEmissiveMap(quality, anisotropy);
   const brakeGlowMat = new THREE.MeshStandardMaterial({
     color: 0x8f97a3,
     emissive: new THREE.Color(0xff4d00),
+    emissiveMap: brakeDiscEmissive,
     emissiveIntensity: 0,
     metalness: 0.78,
     roughness: 0.3,
@@ -2628,7 +2685,7 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const anisotropy = opts.anisotropy ?? 4;
   const group = new THREE.Group();
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
-  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
   const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
   const compoundWord = opts.tyreCompound ?? 'Medium';
@@ -2646,6 +2703,7 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.08, 0.08),
   });
+  applyMetallicFlakeShader(obsidianMat, quality, 0.22);
 
   const satinObsidianMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.secondary) : new THREE.Color(0x11131a),
@@ -2736,9 +2794,11 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     polygonOffsetUnits: -1,
   });
 
+  const brakeDiscEmissive = quality === 'Low' ? null : getBrakeDiscEmissiveMap(quality, anisotropy);
   const brakeGlowMat = new THREE.MeshStandardMaterial({
     color: 0x8f97a3,
     emissive: new THREE.Color(0xff4d00),
+    emissiveMap: brakeDiscEmissive,
     emissiveIntensity: 0,
     metalness: 0.78,
     roughness: 0.3,
@@ -3654,7 +3714,7 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const group = new THREE.Group();
 
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
-  const flakeNormal = getPaintFlakeNormalMap(quality, anisotropy);
+  const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
   const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
   const compoundWord = opts.tyreCompound ?? 'Soft';
@@ -3674,6 +3734,7 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.05, 0.05),
   });
+  applyMetallicFlakeShader(pearlWhiteMat, quality, 0.22);
 
   // Real gold-leaf metallic accent (#C9A227)
   const goldLeafMat = new THREE.MeshPhysicalMaterial({
