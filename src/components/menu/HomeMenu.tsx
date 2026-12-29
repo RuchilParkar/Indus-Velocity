@@ -121,9 +121,9 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
             </span>
           </div>
 
-          <h1 className="mt-2 font-poster font-black uppercase leading-[0.84] tracking-[-0.02em] text-[clamp(3.6rem,17vw,4.75rem)] text-right whitespace-nowrap">
+          <h1 className="mt-2 font-poster font-black uppercase leading-[0.84] tracking-[-0.02em] text-[clamp(2.5rem,11vw,3.8rem)] text-right whitespace-nowrap">
             <span style={{ color: heroInk, textShadow: '4px 4px 0 #0b0c10' }}>
-              VELOCE{' '}
+              INDUS{' '}
             </span>
             <span
               style={{
@@ -131,7 +131,7 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
                 textShadow: isLightHero ? '4px 4px 0 #f2efe9' : '4px 4px 0 #0b0c10',
               }}
             >
-              X
+              VELOCITY
             </span>
           </h1>
           <div className="mt-1 text-right font-mono-tech text-xs font-bold" style={{ color: heroSubInk }}>
@@ -261,7 +261,7 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
             ))}
           </nav>
 
-          {/* RIGHT ZONE: Calm Hero Field framing "VELOCE X" */}
+          {/* RIGHT ZONE: Calm Hero Field framing "INDUS VELOCITY" */}
           <div className="flex-1 min-w-0 h-full flex flex-col justify-between items-end text-right py-2 pr-4 xl:pr-8">
             {/* Top-Right Quiet Campaign & Driver Link */}
             <div className="flex items-center gap-6 text-base font-medium" style={{ color: heroSubInk }}>
@@ -290,12 +290,12 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
                 Season 2026 · {selectedCar.team}
               </p>
 
-              <h1 className="font-poster font-black uppercase leading-[0.82] tracking-[-0.02em] text-[clamp(6.2rem,11.6vw,13.5rem)] select-none whitespace-nowrap">
+              <h1 className="font-poster font-black uppercase leading-[0.82] tracking-[-0.02em] text-[clamp(4.4rem,7.8vw,9.2rem)] select-none whitespace-nowrap">
                 <span style={{ color: heroInk, textShadow: wordShadow }}>
-                  VELOCE{' '}
+                  INDUS{' '}
                 </span>
                 <span style={{ color: secondWordColor, textShadow: wordShadow }}>
-                  X
+                  VELOCITY
                 </span>
               </h1>
 

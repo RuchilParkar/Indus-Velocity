@@ -23,9 +23,12 @@ import { StoryCutsceneModal } from '../story/StoryCutsceneModal';
 import { StoryPortrait } from '../story/StoryPortrait';
 import {
   CameraMode,
+  CockpitHudMode,
+  DashStyle,
   GraphicsQuality,
   HelmetConfig,
   RaceResultEntry,
+  SpeedUnit,
   StoryAchievementId,
   StoryCampaignChapter,
   StoryChapter,
@@ -45,6 +48,7 @@ import {
   toggleFullscreenSafe,
 } from '../../utils/device';
 import { MobileControls, TouchDriveState } from './MobileControls';
+import { LiveDashData, WrapAroundDash } from './WrapAroundDash';
 
 const TOUCH_TUTORIAL_KEY = 'indus_velocity_touch_tutorial_v1';
 
@@ -63,6 +67,7 @@ export interface RaceTelemetry {
   currentSector: 1 | 2 | 3;
   sectorTimesMs: [number | null, number | null, number | null];
   bestSectorsMs: [number | null, number | null, number | null];
+  overallBestSectorsMs?: [number | null, number | null, number | null];
   gapAheadMs: number | null;
   ghostGapSec: number | null;
   ghostBestLapMs: number | null;
@@ -123,6 +128,10 @@ interface RaceHUDProps {
   touchControlOpacity: number;
   touchLeftHanded: boolean;
   touchHaptics: boolean;
+  cockpitHud?: CockpitHudMode;
+  dashStyle?: DashStyle;
+  speedUnit?: SpeedUnit;
+  dashDataRef?: React.MutableRefObject<LiveDashData>;
   manualTransmission?: boolean;
   touchStateRef: React.MutableRefObject<TouchDriveState>;
   countdownLights: number;
@@ -157,6 +166,7 @@ interface RaceHUDProps {
   onPostCutsceneOpenChange?: (open: boolean) => void;
   onExitToMenu: () => void;
   onCycleCamera: () => void;
+  onLookBackChange?: (active: boolean) => void;
 }
 
 export const RaceHUD: React.FC<RaceHUDProps> = ({
@@ -168,6 +178,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   touchControlOpacity,
   touchLeftHanded,
   touchHaptics,
+  cockpitHud = 'Minimal',
+  dashStyle = 'Wrap-around',
+  speedUnit = 'kmh',
+  dashDataRef,
   manualTransmission = false,
   touchStateRef,
   countdownLights,
@@ -202,6 +216,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onStoryStyxDeploy,
   onExitToMenu,
   onCycleCamera,
+  onLookBackChange,
 }) => {
   const gamepad = useConnectedGamepad();
   const [isFullscreen, setIsFullscreen] = useState(() => isDocumentFullscreen());
@@ -267,8 +282,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
     setIsFullscreen(await toggleFullscreenSafe());
   };
 
-  const rpmSegments = 14;
-  const activeSegments = Math.round(telemetry.rpmRatio * rpmSegments);
   const lowFuel = telemetry.isRealRace && telemetry.fuelPct <= 25;
   const wornTyres = telemetry.isRealRace && telemetry.tyrePct <= 30;
   const compoundInfo = TYRE_COMPOUNDS[telemetry.tyreCompound];
@@ -284,12 +297,6 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
     () => telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' '),
     [telemetry.minimapPoints]
   );
-
-  // SVG speedometer semi-circle RPM arc (r = 40, arc length = pi * 40 ≈ 125.66)
-  const rpmArcLen = Math.PI * 40;
-  const rpmArcOffset = rpmArcLen * (1 - Math.min(1, Math.max(0, telemetry.rpmRatio)));
-  const rpmStrokeColor =
-    telemetry.rpmRatio > 0.85 ? '#E10600' : telemetry.rpmRatio > 0.6 ? '#FACC15' : '#F4F5F7';
 
   return (
     <div
@@ -582,41 +589,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               drsAvailable={telemetry.drsAvailable}
               drsActive={telemetry.drsActive}
               manualTransmission={manualTransmission}
+              cameraMode={telemetry.cameraMode}
+              onCycleCamera={onCycleCamera}
+              onLookBackChange={onLookBackChange}
               onQuickPit={onQuickPit}
             />
 
-            {/* Small Centered Speedometer with Large Gear & Thin RPM Arc */}
-            <div
-              data-testid="mobile-hud-speedo"
-              className="pointer-events-none absolute left-1/2 -translate-x-1/2 bottom-1 flex flex-col items-center justify-end bg-[#101218]/55 backdrop-blur-md border border-white/10 rounded-xl px-3 pt-1 pb-1.5 min-w-[96px]"
-            >
-              <svg viewBox="0 0 100 32" className="w-20 h-6 overflow-visible">
-                <path
-                  d="M 10 46 A 40 40 0 0 1 90 46"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.14)"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  transform="translate(0, -18)"
-                />
-                <path
-                  d="M 10 46 A 40 40 0 0 1 90 46"
-                  fill="none"
-                  stroke={rpmStrokeColor}
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  strokeDasharray={rpmArcLen}
-                  strokeDashoffset={rpmArcOffset}
-                  transform="translate(0, -18)"
-                />
-              </svg>
-              <div className="font-mono-tech text-2xl font-bold leading-none text-[#E10600] -mt-1">
-                {telemetry.gear}
-              </div>
-              <div className="font-mono-tech text-[11px] font-semibold text-[#F4F5F7] mt-0.5 leading-none">
-                {telemetry.speedKmh} <span className="text-[9px] text-[#8E95A3]">km/h</span>
-              </div>
-            </div>
+            {/* Mobile Speedometer uses Compact WrapAroundDash below (hidden in Cockpit view) */}
           </div>
 
           {/* Mobile Pit Compound Selector Bottom Sheet (only while pitting) */}
@@ -719,20 +698,29 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   {[0, 1, 2].map((idx) => {
                     const secMs = telemetry.sectorTimesMs[idx];
                     const bestSecMs = telemetry.bestSectorsMs[idx];
-                    const isBest = secMs !== null && bestSecMs !== null && secMs <= bestSecMs + 1;
+                    const overallSecMs = telemetry.overallBestSectorsMs?.[idx] ?? null;
+                    const isOverallBest =
+                      secMs !== null && overallSecMs !== null && secMs <= overallSecMs + 1;
+                    const isPersonalBest =
+                      !isOverallBest && secMs !== null && bestSecMs !== null && secMs <= bestSecMs + 1;
+                    const isSlower = secMs !== null && !isOverallBest && !isPersonalBest;
                     const isActive = telemetry.currentSector === idx + 1 && secMs === null;
                     return (
                       <div
                         key={idx}
                         className={`rounded px-1 py-0.5 text-center ${
-                          isBest
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : isActive
-                              ? 'bg-white/10 text-[#F4F5F7]'
-                              : 'bg-black/25 text-[#8E95A3]'
+                          isOverallBest
+                            ? 'bg-purple-500/25 text-purple-300'
+                            : isPersonalBest
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : isSlower
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : isActive
+                                  ? 'bg-white/10 text-[#F4F5F7]'
+                                  : 'bg-black/25 text-[#8E95A3]'
                         }`}
                       >
-                        S{idx + 1} {secMs !== null ? `${(secMs / 1000).toFixed(2)}` : '--.--'}
+                        S{idx + 1} {secMs !== null ? `${(secMs / 1000).toFixed(3)}` : '--.---'}
                       </div>
                     );
                   })}
@@ -1003,105 +991,55 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               <div />
             )}
 
-            <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
-              {gamepad.connected ? (
-                <>
-                  <span>RT/LT Drive</span>
-                  <span>LS Steer</span>
-                  <span>B/RB DRS</span>
-                  {telemetry.isRealRace && <span>LB Pit</span>}
-                  <span>Y Cam</span>
-                  <span>Back Reset</span>
-                  <span>Start Pause</span>
-                </>
-              ) : (
-                <>
-                  <span>W/S Drive</span>
-                  <span>A/D Steer</span>
-                  <span>Space DRS</span>
-                  {telemetry.isRealRace && <span>B Pit</span>}
-                  <span>C Cam</span>
-                  <span>R Reset</span>
-                  <span>Esc Pause</span>
-                </>
-              )}
-            </div>
-
-            <div className="iv-glass-panel-strong px-4.5 py-3.5 min-w-[236px] border-r-2 border-r-[#ff3b1f]">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  {/* Broadcast RPM Arc Gauge */}
-                  <div className="relative w-14 h-12 flex items-end justify-center shrink-0">
-                    <svg viewBox="0 0 100 56" className="w-14 h-12 overflow-visible">
-                      <path
-                        d="M 10 48 A 40 40 0 0 1 90 48"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.12)"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d="M 10 48 A 40 40 0 0 1 90 48"
-                        fill="none"
-                        stroke={rpmStrokeColor}
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                        strokeDasharray={rpmArcLen}
-                        strokeDashoffset={rpmArcOffset}
-                      />
-                    </svg>
-                    <span className="absolute bottom-0 font-hero italic font-black text-2xl leading-none text-[#ff4526]">
-                      {telemetry.gear}
-                    </span>
-                  </div>
-
-                  <div>
-                    <div className="font-hero italic font-black text-3xl leading-none text-white tabular-nums">
-                      {telemetry.speedKmh}
-                    </div>
-                    <div className="text-[10px] font-display font-bold uppercase tracking-[0.2em] text-[#8d99b0] mt-1">
-                      KM/H
-                    </div>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  {telemetry.drsActive ? (
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-[10px] font-display font-bold text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.4)]">
-                      DRS
-                    </span>
-                  ) : telemetry.drsAvailable ? (
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-[#22d3ee]/16 border border-[#22d3ee]/50 text-[10px] font-display font-bold text-[#7eeeff]">
-                      DRS RDY
-                    </span>
-                  ) : (
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[10px] font-mono-tech text-[#7f8ba3]">
-                      GEAR
-                    </span>
-                  )}
-                </div>
+            {(telemetry.cameraMode === 'Cockpit' ? cockpitHud === 'Full' : dashStyle !== 'Wrap-around') && (
+              <div className="hidden lg:flex items-center gap-3 text-[11px] text-[#8E95A3] bg-[#101218]/85 px-3.5 py-1.5 rounded-md border border-white/[0.07]">
+                {gamepad.connected ? (
+                  <>
+                    <span>RT/LT Drive</span>
+                    <span>LS Steer</span>
+                    <span>B/RB DRS</span>
+                    {telemetry.isRealRace && <span>LB Pit</span>}
+                    <span>Y Cam</span>
+                    {telemetry.cameraMode === 'Cockpit' && <span>RS Look</span>}
+                    <span>Back Reset</span>
+                    <span>Start Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <span>W/S Drive</span>
+                    <span>A/D Steer</span>
+                    <span>Space DRS</span>
+                    {telemetry.isRealRace && <span>B Pit</span>}
+                    <span>1 Driver / C Cam</span>
+                    {telemetry.cameraMode === 'Cockpit' && <span>J/L/V Look</span>}
+                    <span>R Reset</span>
+                    <span>Esc Pause</span>
+                  </>
+                )}
               </div>
+            )}
 
-              <div className="mt-2.5 flex items-center gap-1">
-                {Array.from({ length: rpmSegments }).map((_, idx) => {
-                  const lit = idx < activeSegments;
-                  const color =
-                    idx >= rpmSegments - 3
-                      ? 'bg-[#ff2b1a] shadow-[0_0_6px_rgba(255,43,26,0.75)]'
-                      : idx >= rpmSegments - 6
-                        ? 'bg-[#f5b942] shadow-[0_0_5px_rgba(245,185,66,0.55)]'
-                        : 'bg-[#22d3ee]';
-                  return (
-                    <div
-                      key={idx}
-                      className={`h-1.5 flex-1 rounded-[1.5px] transition-colors ${
-                        lit ? color : 'bg-white/[0.09]'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-            </div>
+            {telemetry.cameraMode !== 'Cockpit' && dashDataRef && (
+              <WrapAroundDash
+                dashDataRef={dashDataRef}
+                dashStyle={dashStyle}
+                speedUnit={speedUnit}
+                isMobile={showTouchControls}
+              />
+            )}
+
+            {telemetry.cameraMode === 'Cockpit' && onLookBackChange && (
+              <button
+                type="button"
+                onPointerDown={() => onLookBackChange(true)}
+                onPointerUp={() => onLookBackChange(false)}
+                onPointerLeave={() => onLookBackChange(false)}
+                onPointerCancel={() => onLookBackChange(false)}
+                className="pointer-events-auto px-3 py-1.5 rounded-full bg-[#090d16]/85 border border-white/20 text-[10px] font-display font-bold uppercase tracking-[0.14em] text-[#F4F5F7] hover:border-[#E10600] cursor-pointer"
+              >
+                Look Back (V)
+              </button>
+            )}
           </div>
         </>
       )}
@@ -1112,7 +1050,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           <div className="paddock-panel w-full max-w-sm p-6 border-t-2 border-t-[#E10600]">
             <div className="flex items-center gap-2 text-xs text-[#A1A7B3]">
               <Pause className="w-4 h-4 text-[#8E95A3]" strokeWidth={1.5} />
-              <span>Veloce X · Session paused</span>
+              <span>Indus Velocity · Session paused</span>
             </div>
             <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
               {trackName}
@@ -1498,7 +1436,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-white/[0.08] shrink-0">
                   <div>
                     <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#A1A7B3] mb-0.5">
-                      Veloce X · Precision. Speed. Dominance.
+                      Indus Velocity · Precision. Speed. Dominance.
                     </div>
                     <h2 className="font-display text-lg md:text-2xl font-semibold text-[#F4F5F7]">
                       {storyChapter ? storyChapter.trackDisplayName : trackName} — Official Scoreboard
@@ -1619,20 +1557,39 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                                   YOU
                                 </span>
                               )}
+                              {entry.scripted && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-mono-tech text-[#CBD5E1]">
+                                  SCRIPTED
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-2 px-2 text-[#8E95A3] hidden sm:table-cell">
                             {entry.carName}
                           </td>
                           <td className="py-2 px-2 text-right font-mono-tech text-[#A1A7B3]">
-                            {formatRaceTime(entry.bestLapMs)}
+                            {entry.bestLapMs === null ? '--' : formatRaceTime(entry.bestLapMs)}
                           </td>
                           <td className="py-2 px-3 text-right font-mono-tech">
-                            <div className="font-medium text-[#F4F5F7]">
-                              {entry.position === 1
-                                ? formatRaceTime(entry.totalTimeMs)
-                                : `+${(entry.gapMs / 1000).toFixed(3)}s`}
-                            </div>
+                            {!entry.finished ? (
+                              <div className="font-medium text-amber-400">
+                                DNF (L{entry.completedLaps ?? 0}/{entry.totalLaps ?? telemetry.totalLaps})
+                              </div>
+                            ) : (
+                              <div>
+                                <div className="font-medium text-[#F4F5F7]">
+                                  {entry.position === 1
+                                    ? formatRaceTime(entry.totalTimeMs)
+                                    : `+${(entry.gapMs / 1000).toFixed(3)}s`}
+                                </div>
+                                {((entry.penaltyMs ?? 0) + (entry.resetPenaltyMs ?? 0) > 0) && (
+                                  <div className="text-[10px] text-amber-300">
+                                    Raw {formatRaceTime(entry.rawTimeMs ?? entry.totalTimeMs)} +{' '}
+                                    {(((entry.penaltyMs ?? 0) + (entry.resetPenaltyMs ?? 0)) / 1000).toFixed(1)}s pen
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       ))}

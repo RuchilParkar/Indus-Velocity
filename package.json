@@ -1,8 +1,8 @@
 {
-  "name": "veloce-x",
+  "name": "indus-velocity",
   "private": true,
   "version": "1.0.0",
-  "description": "Veloce X — Precision. Speed. Dominance.",
+  "description": "Indus Velocity — Precision. Speed. Dominance.",
   "type": "module",
   "scripts": {
     "dev": "vite",

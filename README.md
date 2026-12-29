@@ -1,8 +1,8 @@
-# Veloce X — 3D Formula Racing
+# Indus Velocity — 3D Formula Racing
 
 > **Precision. Speed. Dominance.**
 
-**Veloce X** is a browser-based 3D Formula racing simulator built with **React**, **TypeScript**, **Three.js**, **Tailwind CSS**, and a procedural **Web Audio API** sound engine. It supports **desktop keyboards**, **Xbox/PlayStation controllers (Web Gamepad API)**, and **mobile touch browsers** in both portrait and landscape orientations.
+**Indus Velocity** is a browser-based 3D Formula racing simulator built with **React**, **TypeScript**, **Three.js**, **Tailwind CSS**, and a procedural **Web Audio API** sound engine. It supports **desktop keyboards**, **Xbox/PlayStation controllers (Web Gamepad API)**, and **mobile touch browsers** in both portrait and landscape orientations.
 
 ---
 

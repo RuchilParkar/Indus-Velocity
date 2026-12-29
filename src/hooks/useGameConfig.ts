@@ -114,6 +114,11 @@ function getDefaultSettings(): GameSettings {
     smoothPerformance: true,
     cameraShake: true,
     steeringSensitivity: 100,
+    cockpitFov: 100,
+    headMotion: 'Normal',
+    cockpitHud: 'Minimal',
+    dashStyle: 'Wrap-around',
+    speedUnit: 'kmh',
   };
 }
 
@@ -188,6 +193,17 @@ export function useGameConfig() {
       smoothPerformance: loaded.smoothPerformance !== false,
       cameraShake: loaded.cameraShake !== false,
       steeringSensitivity: Math.min(150, Math.max(50, Number(loaded.steeringSensitivity) || 100)),
+      cockpitFov: Math.min(120, Math.max(80, Number(loaded.cockpitFov) || 100)),
+      headMotion:
+        loaded.headMotion === 'Off' || loaded.headMotion === 'Low' || loaded.headMotion === 'Normal'
+          ? loaded.headMotion
+          : 'Normal',
+      cockpitHud: loaded.cockpitHud === 'Full' ? 'Full' : 'Minimal',
+      dashStyle:
+        loaded.dashStyle === 'Compact' || loaded.dashStyle === 'Minimal'
+          ? loaded.dashStyle
+          : 'Wrap-around',
+      speedUnit: loaded.speedUnit === 'mph' ? 'mph' : 'kmh',
     };
   });
 

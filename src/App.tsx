@@ -211,6 +211,14 @@ export function App() {
     setIsRacing(true);
   };
 
+  const nextStoryNode = useMemo(
+    () =>
+      STORY_CAMPAIGN_CHAPTERS.find(
+        (ch) => !storyProgress.completedNodeIds.includes(ch.id) && isStoryNodeUnlocked(ch.id)
+      ) ?? null,
+    [storyProgress.completedNodeIds, isStoryNodeUnlocked]
+  );
+
   if (isRacing) {
     return (
       <RaceScene
@@ -269,14 +277,6 @@ export function App() {
   const driverLevel = Math.max(
     1,
     1 + storyProgress.completedNodeIds.length + Math.floor(credits / 250000)
-  );
-
-  const nextStoryNode = useMemo(
-    () =>
-      STORY_CAMPAIGN_CHAPTERS.find(
-        (ch) => !storyProgress.completedNodeIds.includes(ch.id) && isStoryNodeUnlocked(ch.id)
-      ) ?? null,
-    [storyProgress.completedNodeIds, isStoryNodeUnlocked]
   );
 
   const activeLapRecord = getLapRecord(raceConfig.trackId, raceConfig.carId);

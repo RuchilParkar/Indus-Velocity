@@ -24,6 +24,7 @@ import {
   TouchSteeringMode,
 } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
+import { runTimingSelfTest, TimingSelfTestResult } from '../../engine/timingSelfTest';
 import { useConnectedGamepad } from '../../input/gamepad';
 import {
   canUseFullscreenApi,
@@ -123,6 +124,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [nameDraft, setNameDraft] = useState(driverName);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [timingTestResult, setTimingTestResult] = useState<TimingSelfTestResult | null>(null);
   const activeControls =
     controlTab === 'controller'
       ? GAMEPAD_CONTROLS
@@ -158,7 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center gap-2.5">
                 <User className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
                 <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
-                  Veloce X · Driver profile
+                  Indus Velocity · Driver profile
                 </h2>
               </div>
               <span className="text-[11px] text-[#6E7685]">Saved on this device</span>
@@ -249,6 +251,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {settings.cameraShake !== false ? 'On' : 'Off'}
                 </button>
               </div>
+              {(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && (
+                <div className="mt-3 pt-3 border-t border-white/[0.07] space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setTimingTestResult(runTimingSelfTest())}
+                    className="px-3 py-1.5 rounded bg-[#181B22] hover:bg-[#222631] border border-cyan-500/40 text-xs font-mono-tech text-cyan-300 cursor-pointer"
+                  >
+                    Run 30/60/144 FPS Timing Self-Test
+                  </button>
+                  {timingTestResult && (
+                    <div className="text-[11px] font-mono-tech text-[#CBD5E1] bg-[#0B0D12] p-2 rounded border border-white/10">
+                      <span className={timingTestResult.passed ? 'text-emerald-400' : 'text-red-400'}>
+                        {timingTestResult.passed ? 'PASS' : 'FAIL'}
+                      </span>{' '}
+                      · Max diff across 30/60/144 FPS: {timingTestResult.maxDiffMs.toFixed(3)} ms
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
@@ -328,11 +349,125 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         : 'bg-[#14171E] border-white/[0.07] text-[#A1A7B3] hover:border-white/[0.16]'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-[#F4F5F7]">{cam.id}</div>
+                    <div className="text-xs font-semibold text-[#F4F5F7]">
+                      {cam.id === 'Cockpit' ? 'Driver View (Cockpit)' : cam.id}
+                    </div>
                     <div className="text-[11px] text-[#6E7685] mt-1">{cam.desc}</div>
                   </button>
                 );
               })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+              <div className="bg-[#14171E] border border-white/[0.07] rounded-md p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#F4F5F7]">Driver view FOV</span>
+                  <span className="font-mono-tech text-[#E10600]">{settings.cockpitFov ?? 100}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={80}
+                  max={120}
+                  step={1}
+                  value={settings.cockpitFov ?? 100}
+                  onChange={(e) => onUpdateSettings({ cockpitFov: Number(e.target.value) })}
+                  className="w-full accent-[#E10600] cursor-pointer"
+                />
+              </div>
+
+              <div className="bg-[#14171E] border border-white/[0.07] rounded-md p-3 space-y-2">
+                <div className="text-xs font-semibold text-[#F4F5F7]">Head motion</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['Off', 'Low', 'Normal'] as const).map((hm) => (
+                    <button
+                      key={hm}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ headMotion: hm });
+                      }}
+                      className={`py-1.5 rounded text-xs font-semibold border cursor-pointer ${
+                        (settings.headMotion ?? 'Normal') === hm
+                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                          : 'bg-[#101218] border-white/[0.07] text-[#A1A7B3]'
+                      }`}
+                    >
+                      {hm}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#14171E] border border-white/[0.07] rounded-md p-3 space-y-2">
+                <div className="text-xs font-semibold text-[#F4F5F7]">Cockpit HUD</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['Minimal', 'Full'] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ cockpitHud: ch });
+                      }}
+                      className={`py-1.5 rounded text-xs font-semibold border cursor-pointer ${
+                        (settings.cockpitHud ?? 'Minimal') === ch
+                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                          : 'bg-[#101218] border-white/[0.07] text-[#A1A7B3]'
+                      }`}
+                    >
+                      {ch}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div className="bg-[#14171E] border border-white/[0.07] rounded-md p-3 space-y-2">
+                <div className="text-xs font-semibold text-[#F4F5F7]">Speedometer dash style</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['Wrap-around', 'Compact', 'Minimal'] as const).map((ds) => (
+                    <button
+                      key={ds}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ dashStyle: ds });
+                      }}
+                      className={`py-1.5 rounded text-xs font-semibold border cursor-pointer ${
+                        (settings.dashStyle ?? 'Wrap-around') === ds
+                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                          : 'bg-[#101218] border-white/[0.07] text-[#A1A7B3]'
+                      }`}
+                    >
+                      {ds}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#14171E] border border-white/[0.07] rounded-md p-3 space-y-2">
+                <div className="text-xs font-semibold text-[#F4F5F7]">Speed unit</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['kmh', 'mph'] as const).map((unit) => (
+                    <button
+                      key={unit}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ speedUnit: unit });
+                      }}
+                      className={`py-1.5 rounded text-xs font-semibold border uppercase cursor-pointer ${
+                        (settings.speedUnit ?? 'kmh') === unit
+                          ? 'bg-[#1D202A] border-[#E10600] text-[#F4F5F7]'
+                          : 'bg-[#101218] border-white/[0.07] text-[#A1A7B3]'
+                      }`}
+                    >
+                      {unit === 'kmh' ? 'km/h' : 'mph'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <div className="pt-2 flex flex-wrap gap-6">

@@ -13,6 +13,33 @@ import {
   getTyreTreadNormalMap,
 } from './proceduralTextures';
 
+export interface WheelDashboardData {
+  gear: number; // -1 = R, 0 = N, 1..8
+  speedKmh: number;
+  rpmRatio: number; // 0..1
+  lap: number;
+  totalLaps: number;
+  position: number;
+  totalCars: number;
+  deltaMs: number | null;
+  ersRatio: number; // 0..1
+  drsAvailable: boolean;
+  drsActive: boolean;
+  brakeBias: number;
+  tyreCompound: TyreCompound;
+  tyreWearPct: number;
+  fuelPct: number;
+  pitLimiter: boolean;
+  flagState: 'none' | 'yellow' | 'red' | 'green';
+  radioMessage: string | null;
+}
+
+export interface WheelDashboardController {
+  texture: THREE.CanvasTexture;
+  update: (data: WheelDashboardData) => void;
+  dispose: () => void;
+}
+
 export interface CarBuildOptions {
   castShadow?: boolean;
   ghost?: boolean;
@@ -25,6 +52,7 @@ export interface CarBuildOptions {
   anisotropy?: number;
   driverLabel?: string;
   tyreCompound?: TyreCompound;
+  liveWheelDashboard?: boolean;
 }
 
 export interface FormulaCarRig {
@@ -45,6 +73,13 @@ export interface FormulaCarRig {
   floorGlowMats?: THREE.MeshStandardMaterial[];
   tyreCompoundRingMats?: THREE.MeshStandardMaterial[];
   brakeGlowMats?: THREE.MeshStandardMaterial[];
+  helmetGroup?: THREE.Group;
+  steeringWheelGroup?: THREE.Group;
+  wheelTurnPivot?: THREE.Group;
+  shiftLedMats?: THREE.MeshStandardMaterial[];
+  wheelDashboard?: WheelDashboardController;
+  mirrorLeftMesh?: THREE.Mesh;
+  mirrorRightMesh?: THREE.Mesh;
 }
 
 interface LoftStation {
@@ -359,7 +394,7 @@ function finalizeCarGroundContact(
   const skipSet = new Set<THREE.Object3D>(skipBatchObjects);
   mergeStaticChildMeshes(bodyPivot, { skipObjects: skipSet });
   skipBatchObjects.forEach((sb) => {
-    if (sb instanceof THREE.Group) {
+    if (sb instanceof THREE.Group && !sb.userData?.noMerge) {
       mergeStaticChildMeshes(sb);
     }
   });
@@ -398,6 +433,393 @@ function finalizeCarGroundContact(
   group.updateMatrixWorld(true);
 
   return { bodyPivot, groundOffset: 0 };
+}
+
+function createFlippedMirrorPlaneGeo(width: number, height: number): THREE.PlaneGeometry {
+  const geo = new THREE.PlaneGeometry(width, height);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setX(i, 1 - uv.getX(i));
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function createWheelDashboardController(accentColor: string, anisotropy = 4): WheelDashboardController {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d')!;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(8, anisotropy);
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+
+  const update = (d: WheelDashboardData) => {
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#07090e';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle carbon-tech bezel border
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // Top bar: Pit / Flag | Pos & Lap | DRS
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(8, 8, w - 16, 48);
+
+    // Left status pill (PIT LIMITER or FLAG)
+    if (d.pitLimiter) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(14, 14, 118, 36);
+      ctx.fillStyle = '#05070a';
+      ctx.font = 'bold 21px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('PIT LIM', 73, 39);
+    } else if (d.flagState !== 'none') {
+      const flagBg =
+        d.flagState === 'red' ? '#ef4444' : d.flagState === 'yellow' ? '#eab308' : '#22c55e';
+      ctx.fillStyle = flagBg;
+      ctx.fillRect(14, 14, 118, 36);
+      ctx.fillStyle = '#05070a';
+      ctx.font = 'bold 21px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        d.flagState === 'red' ? 'RED FLG' : d.flagState === 'yellow' ? 'YEL FLG' : 'GREEN',
+        73,
+        39
+      );
+    } else {
+      ctx.fillStyle = '#1c2434';
+      ctx.fillRect(14, 14, 118, 36);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 18px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('TRACK OK', 73, 38);
+    }
+
+    // Center Pos & Lap
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 24px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`P${d.position}/${d.totalCars}   L${d.lap}/${d.totalLaps}`, w / 2, 40);
+
+    // Right DRS pill
+    if (d.drsActive) {
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(w - 122, 14, 108, 36);
+      ctx.fillStyle = '#05070a';
+    } else if (d.drsAvailable) {
+      ctx.fillStyle = '#0f291e';
+      ctx.fillRect(w - 122, 14, 108, 36);
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w - 122, 14, 108, 36);
+      ctx.fillStyle = '#4ade80';
+    } else {
+      ctx.fillStyle = '#1c2434';
+      ctx.fillRect(w - 122, 14, 108, 36);
+      ctx.fillStyle = '#64748b';
+    }
+    ctx.font = 'bold 22px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('DRS', w - 68, 39);
+
+    // Main Gear (center-left)
+    ctx.fillStyle = '#0d121c';
+    ctx.fillRect(14, 66, 168, 178);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 66, 168, 178);
+
+    const gearText = d.gear === 0 ? 'N' : d.gear < 0 ? 'R' : String(d.gear);
+    ctx.fillStyle = d.rpmRatio > 0.92 ? '#38bdf8' : '#ffffff';
+    ctx.font = '900 112px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(gearText, 98, 176);
+
+    // Delta below gear
+    if (d.deltaMs !== null && Number.isFinite(d.deltaMs)) {
+      const sign = d.deltaMs <= 0 ? '-' : '+';
+      const sec = Math.abs(d.deltaMs / 1000).toFixed(2);
+      ctx.fillStyle = d.deltaMs <= 0 ? '#22c55e' : '#ef4444';
+      ctx.font = 'bold 24px "JetBrains Mono", monospace';
+      ctx.fillText(`${sign}${sec}s`, 98, 226);
+    } else {
+      ctx.fillStyle = '#64748b';
+      ctx.font = 'bold 20px "JetBrains Mono", monospace';
+      ctx.fillText('---.--', 98, 226);
+    }
+
+    // Center-right telemetry grid
+    // Speed
+    ctx.fillStyle = '#0d121c';
+    ctx.fillRect(194, 66, 160, 102);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SPEED KM/H', 206, 88);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 54px "JetBrains Mono", monospace';
+    ctx.fillText(String(Math.max(0, Math.round(d.speedKmh))).padStart(3, '0'), 206, 148);
+
+    // Brake Bias & Fuel
+    ctx.fillStyle = '#0d121c';
+    ctx.fillRect(194, 176, 160, 68);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('BBAL', 206, 198);
+    ctx.fillText('FUEL', 286, 198);
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold 26px "JetBrains Mono", monospace';
+    ctx.fillText(`${Math.round(d.brakeBias)}%`, 206, 232);
+    ctx.fillStyle = d.fuelPct < 15 ? '#ef4444' : '#e2e8f0';
+    ctx.fillText(`${Math.round(d.fuelPct)}%`, 286, 232);
+
+    // Right column: Tyre Compound + Wear
+    ctx.fillStyle = '#0d121c';
+    ctx.fillRect(364, 66, 134, 178);
+    const tyreColor =
+      d.tyreCompound === 'Soft' ? '#ef4444' : d.tyreCompound === 'Hard' ? '#f8fafc' : '#facc15';
+    ctx.strokeStyle = tyreColor;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(431, 122, 34, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = tyreColor;
+    ctx.font = '900 32px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.tyreCompound[0], 431, 133);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText('TYRE LIFE', 431, 184);
+    ctx.fillStyle = d.tyreWearPct < 30 ? '#ef4444' : '#f8fafc';
+    ctx.font = 'bold 28px "JetBrains Mono", monospace';
+    ctx.fillText(`${Math.round(d.tyreWearPct)}%`, 431, 222);
+
+    // Bottom ERS Battery Bar
+    ctx.fillStyle = '#111622';
+    ctx.fillRect(14, 256, w - 28, 48);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 16px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('ERS', 24, 286);
+
+    const barX = 76;
+    const barW = w - 166;
+    const barH = 24;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(barX, 268, barW, barH);
+    const ersFillW = Math.max(0, Math.min(1, d.ersRatio)) * barW;
+    ctx.fillStyle = d.ersRatio > 0.25 ? '#06b6d4' : '#f59e0b';
+    ctx.fillRect(barX, 268, ersFillW, barH);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 20px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(d.ersRatio * 100)}%`, w - 22, 287);
+
+    // Optional Radio Message Overlay
+    if (d.radioMessage) {
+      ctx.fillStyle = 'rgba(8, 12, 20, 0.94)';
+      ctx.fillRect(12, 210, w - 24, 98);
+      ctx.strokeStyle = '#22c55e';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(12, 210, w - 24, 98);
+      ctx.fillStyle = '#22c55e';
+      ctx.font = 'bold 17px "JetBrains Mono", monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('TEAM RADIO // PIT WALL', 26, 238);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(d.radioMessage.slice(0, 40), 26, 274);
+    }
+
+    texture.needsUpdate = true;
+  };
+
+  update({
+    gear: 1,
+    speedKmh: 0,
+    rpmRatio: 0.3,
+    lap: 1,
+    totalLaps: 3,
+    position: 1,
+    totalCars: 6,
+    deltaMs: null,
+    ersRatio: 1,
+    drsAvailable: false,
+    drsActive: false,
+    brakeBias: 56,
+    tyreCompound: 'Medium',
+    tyreWearPct: 100,
+    fuelPct: 100,
+    pitLimiter: false,
+    flagState: 'none',
+    radioMessage: null,
+  });
+
+  return {
+    texture,
+    update,
+    dispose: () => texture.dispose(),
+  };
+}
+
+function createDetailedCockpitWheel(
+  wheelOffset: [number, number, number],
+  accentColor: string,
+  gloveColor: string,
+  carbonMat: THREE.Material,
+  quality: GraphicsQuality,
+  anisotropy: number,
+  liveDashboard = false
+): {
+  steeringWheelGroup: THREE.Group;
+  wheelTurnPivot: THREE.Group;
+  shiftLedMats: THREE.MeshStandardMaterial[];
+  wheelDashboard?: WheelDashboardController;
+} {
+  const steeringWheelGroup = new THREE.Group();
+  steeringWheelGroup.position.set(wheelOffset[0], wheelOffset[1], wheelOffset[2]);
+  steeringWheelGroup.rotation.x = -0.32;
+  steeringWheelGroup.userData.noMerge = true;
+
+  const wheelTurnPivot = new THREE.Group();
+  steeringWheelGroup.add(wheelTurnPivot);
+
+  // Main butterfly carbon wheel chassis
+  const wheelPlate = new THREE.Mesh(new THREE.BoxGeometry(0.242, 0.132, 0.02), carbonMat);
+  wheelTurnPivot.add(wheelPlate);
+
+  const upperBrow = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.024, 0.022), carbonMat);
+  upperBrow.position.set(0, 0.068, 0.002);
+  wheelTurnPivot.add(upperBrow);
+
+  const lowerChin = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.022, 0.02), carbonMat);
+  lowerChin.position.set(0, -0.068, 0.001);
+  wheelTurnPivot.add(lowerChin);
+
+  const rubberGripMat = new THREE.MeshStandardMaterial({
+    color: 0x161920,
+    roughness: 0.85,
+    metalness: 0.08,
+  });
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(gloveColor).lerp(new THREE.Color(0x14171f), 0.72),
+    roughness: 0.78,
+    metalness: 0.08,
+  });
+  const cuffMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(gloveColor),
+    roughness: 0.55,
+    metalness: 0.12,
+  });
+
+  // Side grips, shift paddles & driver's gloved hands
+  [-1, 1].forEach((side) => {
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.118, 10), rubberGripMat);
+    grip.position.set(side * 0.114, -0.003, 0.005);
+    wheelTurnPivot.add(grip);
+
+    // Carbon rear shift paddle
+    const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.026, 0.006), carbonMat);
+    paddle.position.set(side * 0.072, 0.015, -0.022);
+    paddle.rotation.z = side * 0.12;
+    wheelTurnPivot.add(paddle);
+
+    // Driver gloved hand wrapping grip (palm, fingers, thumb, cuff)
+    const handGroup = new THREE.Group();
+    handGroup.position.set(side * 0.116, -0.005, 0.012);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.075, 0.042), gloveMat);
+    palm.position.set(side * 0.012, 0, 0.008);
+    handGroup.add(palm);
+
+    const fingers = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.068, 0.028), gloveMat);
+    fingers.position.set(side * -0.008, -0.002, -0.004);
+    handGroup.add(fingers);
+
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.032), gloveMat);
+    thumb.position.set(side * -0.014, 0.034, 0.016);
+    thumb.rotation.z = side * -0.35;
+    handGroup.add(thumb);
+
+    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.085, 8), cuffMat);
+    wrist.rotation.x = Math.PI / 2 - 0.15;
+    wrist.position.set(side * 0.02, -0.042, 0.055);
+    handGroup.add(wrist);
+
+    wheelTurnPivot.add(handGroup);
+  });
+
+  // 3 metallic rotary dials along the bottom
+  const dialColors = [0xef4444, 0xfacc15, 0x06b6d4];
+  [-0.042, 0, 0.042].forEach((dx, idx) => {
+    const dial = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10),
+      new THREE.MeshStandardMaterial({ color: dialColors[idx], metalness: 0.65, roughness: 0.25 })
+    );
+    dial.rotation.x = Math.PI / 2;
+    dial.position.set(dx, -0.052, 0.014);
+    wheelTurnPivot.add(dial);
+  });
+
+  // 6 tactile colored buttons flanking the screen
+  const btnSpec: Array<[number, number, number]> = [
+    [-0.082, 0.028, 0xef4444],
+    [-0.082, 0.002, 0x22c55e],
+    [-0.082, -0.024, 0x3b82f6],
+    [0.082, 0.028, 0xfacc15],
+    [0.082, 0.002, 0x06b6d4],
+    [0.082, -0.024, 0xf97316],
+  ];
+  btnSpec.forEach(([bx, by, col]) => {
+    const btn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.007, 0.007, 0.008, 8),
+      new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.3 })
+    );
+    btn.rotation.x = Math.PI / 2;
+    btn.position.set(bx, by, 0.012);
+    wheelTurnPivot.add(btn);
+  });
+
+  // 15 top RPM shift LEDs (5 green, 5 red, 5 blue)
+  const shiftLedMats: THREE.MeshStandardMaterial[] = [];
+  const ledGeo = new THREE.BoxGeometry(0.0065, 0.0065, 0.005);
+  for (let i = 0; i < 15; i++) {
+    const ledColor = i < 5 ? 0x22c55e : i < 10 ? 0xef4444 : 0x38bdf8;
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      emissive: new THREE.Color(ledColor),
+      emissiveIntensity: 0.05,
+      roughness: 0.25,
+    });
+    shiftLedMats.push(ledMat);
+    const ledMesh = new THREE.Mesh(ledGeo, ledMat);
+    ledMesh.position.set(-0.068 + i * (0.136 / 14), 0.066, 0.014);
+    wheelTurnPivot.add(ledMesh);
+  }
+
+  // Live or cached OLED telemetry screen
+  let wheelDashboard: WheelDashboardController | undefined;
+  let screenTex: THREE.Texture;
+  if (liveDashboard) {
+    wheelDashboard = createWheelDashboardController(accentColor, anisotropy);
+    screenTex = wheelDashboard.texture;
+  } else {
+    screenTex = getSteeringWheelTexture(accentColor, quality, anisotropy);
+  }
+
+  const wheelScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.124, 0.076),
+    new THREE.MeshBasicMaterial({ map: screenTex })
+  );
+  wheelScreen.position.set(0, 0.008, 0.013);
+  wheelTurnPivot.add(wheelScreen);
+
+  return { steeringWheelGroup, wheelTurnPivot, shiftLedMats, wheelDashboard };
 }
 
 function addCockpitOrigamiCrane(
@@ -1087,51 +1509,42 @@ export function buildFormulaCar(
   );
   group.add(steerColumn);
 
-  const wheelPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.022), carbonMat);
-  wheelPlate.position.set(0, 0.56, -0.335);
-  wheelPlate.rotation.x = -0.32;
-  group.add(wheelPlate);
-
-  [-1, 1].forEach((side) => {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.115, 8), carbonMat);
-    grip.position.set(side * 0.115, 0.555, -0.33);
-    grip.rotation.x = -0.32;
-    group.add(grip);
-  });
-
-  const wheelOledTex = getSteeringWheelTexture(livery.accent, quality, anisotropy);
-  const wheelScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.115, 0.078),
-    new THREE.MeshStandardMaterial({
-      map: wheelOledTex,
-      emissive: new THREE.Color(0xffffff),
-      emissiveMap: wheelOledTex,
-      emissiveIntensity: quality === 'Low' ? 0.55 : quality === 'Medium' ? 1.05 : 1.3,
-      roughness: 0.25,
-      metalness: 0.1,
-    })
+  const wheelOffset: [number, number, number] = design.cockpit?.wheelOffset ?? [0, 0.56, -0.335];
+  const {
+    steeringWheelGroup,
+    wheelTurnPivot,
+    shiftLedMats,
+    wheelDashboard,
+  } = createDetailedCockpitWheel(
+    wheelOffset,
+    livery.accent,
+    livery.primary,
+    carbonMat,
+    quality,
+    anisotropy,
+    Boolean(opts.liveWheelDashboard)
   );
-  wheelScreen.position.set(0, 0.566, -0.321);
-  wheelScreen.rotation.x = -0.32;
-  group.add(wheelScreen);
+  group.add(steeringWheelGroup);
 
   // Driver Helmet with Curved Tinted Visor, Aero Spoiler, Brow Strip & HANS Collar
+  const helmetGroup = new THREE.Group();
+  helmetGroup.userData.noMerge = true;
   const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 18, 14), helmetMat);
   helmet.scale.set(0.95, 1.0, 1.12);
   helmet.position.set(0, 0.65, 0.02);
   enableShadows(helmet);
-  group.add(helmet);
+  helmetGroup.add(helmet);
 
   const helmetSpoiler = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.11), accentMat);
   helmetSpoiler.position.set(0, 0.75, 0.12);
   helmetSpoiler.rotation.x = -0.28;
-  group.add(helmetSpoiler);
+  helmetGroup.add(helmetSpoiler);
 
   const hansCollar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.028, 8, 14, Math.PI * 1.15), carbonMat);
   hansCollar.rotation.x = Math.PI / 2 - 0.15;
   hansCollar.rotation.z = -Math.PI * 0.075;
   hansCollar.position.set(0, 0.54, 0.04);
-  group.add(hansCollar);
+  helmetGroup.add(hansCollar);
 
   const visor = new THREE.Mesh(
     new THREE.CylinderGeometry(0.158, 0.158, 0.07, 16, 1, false, -0.85, 1.7),
@@ -1139,7 +1552,7 @@ export function buildFormulaCar(
   );
   visor.rotation.y = Math.PI;
   visor.position.set(0, 0.66, 0.0);
-  group.add(visor);
+  helmetGroup.add(visor);
 
   const visorStrip = new THREE.Mesh(
     new THREE.CylinderGeometry(0.16, 0.16, 0.018, 14, 1, false, -0.8, 1.6),
@@ -1147,7 +1560,8 @@ export function buildFormulaCar(
   );
   visorStrip.rotation.y = Math.PI;
   visorStrip.position.set(0, 0.692, 0.0);
-  group.add(visorStrip);
+  helmetGroup.add(visorStrip);
+  group.add(helmetGroup);
 
   // Sculpted Curved Halo with Aero Fairing & Shoulder Winglets
   const haloCurve = new THREE.CatmullRomCurve3([
@@ -1203,7 +1617,9 @@ export function buildFormulaCar(
   );
   group.add(haloPillar);
 
-  // Dual-Stalk Sculpted Aero Wing Mirrors with Chrome Reflective Glass (reuses rimMat for zero extra draw call)
+  // Dual-Stalk Sculpted Aero Wing Mirrors with Chrome Reflective Glass
+  let mirrorLeftMesh: THREE.Mesh | undefined;
+  let mirrorRightMesh: THREE.Mesh | undefined;
   [-1, 1].forEach((side) => {
     const innerStalk = createTubeLink(
       new THREE.Vector3(side * 0.30, 0.54, -0.45),
@@ -1220,9 +1636,11 @@ export function buildFormulaCar(
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.065, 0.10), primaryMat);
     housing.position.set(side * 0.51, 0.62, -0.48);
     housing.rotation.y = side * 0.22;
-    const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.044), rimMat);
+    const mirrorGlass = new THREE.Mesh(createFlippedMirrorPlaneGeo(0.11, 0.044), rimMat);
     mirrorGlass.position.set(side * 0.50, 0.62, -0.428);
     mirrorGlass.rotation.y = side * 0.22;
+    if (side < 0) mirrorLeftMesh = mirrorGlass;
+    else mirrorRightMesh = mirrorGlass;
     group.add(innerStalk, lowerStay, housing, mirrorGlass);
   });
 
@@ -1777,7 +2195,15 @@ export function buildFormulaCar(
     contactShadow,
     wheelPivots,
     tireMeshes,
-    [frontWingGroup, rearLight, drsPivot]
+    [
+      frontWingGroup,
+      rearLight,
+      drsPivot,
+      steeringWheelGroup,
+      helmetGroup,
+      ...(mirrorLeftMesh ? [mirrorLeftMesh] : []),
+      ...(mirrorRightMesh ? [mirrorRightMesh] : []),
+    ]
   );
 
   // Lower-detail LOD silhouette for distant AI cars (toggled by RaceScene beyond ~52m)
@@ -1822,6 +2248,13 @@ export function buildFormulaCar(
     suspensionArms,
     tyreCompoundRingMats,
     brakeGlowMats: [brakeGlowMat],
+    helmetGroup,
+    steeringWheelGroup,
+    wheelTurnPivot,
+    shiftLedMats,
+    wheelDashboard,
+    mirrorLeftMesh,
+    mirrorRightMesh,
   };
 }
 
@@ -2097,7 +2530,19 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   enableShadows(hull);
   group.add(hull);
 
-  // Full Enclosed Mirrored-Black Fighter Canopy + Jagged Crimson Brow Frame
+  // Full Enclosed Mirrored-Black Fighter Canopy + Jagged Crimson Brow Frame + Interior Steering Wheel
+  const wheelOffsetHyper: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.57, -0.36];
+  const hyperWheel = createDetailedCockpitWheel(
+    wheelOffsetHyper,
+    (liveryOv ?? _car.livery).accent,
+    (liveryOv ?? _car.livery).primary,
+    satinCarbonMat,
+    opts.quality ?? 'Medium',
+    opts.anisotropy ?? 4,
+    Boolean(opts.liveWheelDashboard)
+  );
+  group.add(hyperWheel.steeringWheelGroup);
+
   const canopyGeo = new THREE.SphereGeometry(0.32, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
   canopyGeo.scale(1.04, 0.78, 2.6);
   const canopy = new THREE.Mesh(canopyGeo, canopyGlassMat);
@@ -2110,6 +2555,9 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   canopySpine.position.set(0, 0.85, -0.22);
   canopySpine.rotation.x = 0.06;
   group.add(canopySpine);
+
+  let hyperMirrorLeft: THREE.Mesh | undefined;
+  let hyperMirrorRight: THREE.Mesh | undefined;
 
   // Twin Sculpted Swept-Back Obsidian Devil Horns + Glowing Under-Veins
   [-1, 1].forEach((side) => {
@@ -2299,9 +2747,11 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.062, 0.10), glossObsidianMat);
     mirrorHousing.position.set(side * 0.57, 0.67, -0.48);
     mirrorHousing.rotation.y = side * 0.22;
-    const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.042), gunmetalMat);
+    const mirrorGlass = new THREE.Mesh(createFlippedMirrorPlaneGeo(0.11, 0.042), gunmetalMat);
     mirrorGlass.position.set(side * 0.56, 0.67, -0.428);
     mirrorGlass.rotation.y = side * 0.22;
+    if (side < 0) hyperMirrorLeft = mirrorGlass;
+    else hyperMirrorRight = mirrorGlass;
     group.add(mirrorStalk, mirrorHousing, mirrorGlass);
 
     // Chiseled Aero Bridges connecting Nose/Hull to Front Wheel Shrouds
@@ -2622,7 +3072,14 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     contactShadow,
     wheelPivots,
     tireMeshes,
-    [frontWingGroup, rearLight, drsPivot]
+    [
+      frontWingGroup,
+      rearLight,
+      drsPivot,
+      hyperWheel.steeringWheelGroup,
+      ...(hyperMirrorLeft ? [hyperMirrorLeft] : []),
+      ...(hyperMirrorRight ? [hyperMirrorRight] : []),
+    ]
   );
 
   // Lower-detail LOD silhouette for distant AI cars (toggled by RaceScene beyond ~52m)
@@ -2668,6 +3125,12 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     drsFlap: drsPivot,
     suspensionArms,
     brakeGlowMats: [brakeGlowMat],
+    steeringWheelGroup: hyperWheel.steeringWheelGroup,
+    wheelTurnPivot: hyperWheel.wheelTurnPivot,
+    shiftLedMats: hyperWheel.shiftLedMats,
+    wheelDashboard: hyperWheel.wheelDashboard,
+    mirrorLeftMesh: hyperMirrorLeft,
+    mirrorRightMesh: hyperMirrorRight,
   };
 }
 
@@ -3000,6 +3463,20 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   cockpitWell.position.set(0, 0.56, -0.06);
   group.add(cockpitWell);
 
+  const wheelOffsetHades: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.565, -0.34];
+  const hadesWheel = createDetailedCockpitWheel(
+    wheelOffsetHades,
+    (liveryOv ?? _car.livery).accent,
+    (liveryOv ?? _car.livery).primary,
+    forgedCarbonMat,
+    opts.quality ?? 'Medium',
+    opts.anisotropy ?? 4,
+    Boolean(opts.liveWheelDashboard)
+  );
+  group.add(hadesWheel.steeringWheelGroup);
+
+  const hadesHelmetGroup = new THREE.Group();
+  hadesHelmetGroup.userData.noMerge = true;
   const helmetMat = new THREE.MeshPhysicalMaterial({
     color: opts.helmetColorOverride
       ? new THREE.Color(opts.helmetColorOverride)
@@ -3017,7 +3494,7 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   helmet.scale.set(0.95, 1.0, 1.12);
   helmet.position.set(0, 0.65, 0.02);
   enableShadows(helmet);
-  group.add(helmet);
+  hadesHelmetGroup.add(helmet);
 
   const helmetCrownVisor = new THREE.Mesh(
     new THREE.CylinderGeometry(0.159, 0.159, 0.065, 14, 1, false, -0.85, 1.7),
@@ -3025,7 +3502,7 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   );
   helmetCrownVisor.rotation.y = Math.PI;
   helmetCrownVisor.position.set(0, 0.66, 0.0);
-  group.add(helmetCrownVisor);
+  hadesHelmetGroup.add(helmetCrownVisor);
 
   [-1, 1].forEach((side) => {
     const crack = new THREE.Mesh(
@@ -3035,8 +3512,9 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     crack.position.set(side * 0.065, 0.77, 0.01);
     crack.rotation.z = side * 0.32;
     crack.rotation.y = side * -0.25;
-    group.add(crack);
+    hadesHelmetGroup.add(crack);
   });
+  group.add(hadesHelmetGroup);
 
   // Dark mirrored canopy shield + halo arch trimmed in deep-red & ember crown
   const canopyGeo = new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
@@ -3099,6 +3577,8 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   group.add(dorsalEmberSpine);
 
   // --- WIDE SIDEPODS WITH MOLTEN EMBER-ORANGE & DEEP-RED GLOWING LINES ---
+  let hadesMirrorLeft: THREE.Mesh | undefined;
+  let hadesMirrorRight: THREE.Mesh | undefined;
   [-1, 1].forEach((side) => {
     const podStations: LoftStation[] = [
       { z: -0.7, yCenter: 0.4, halfW: 0.24, halfHTop: 0.14, halfHBot: 0.09, roundness: 0.55 },
@@ -3157,9 +3637,11 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.095), obsidianMat);
     mirrorHousing.position.set(side * 0.54, 0.65, -0.48);
     mirrorHousing.rotation.y = side * 0.25;
-    const mirrorLens = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.04), darkBronzeMetalMat);
+    const mirrorLens = new THREE.Mesh(createFlippedMirrorPlaneGeo(0.105, 0.04), darkBronzeMetalMat);
     mirrorLens.position.set(side * 0.53, 0.65, -0.43);
     mirrorLens.rotation.y = side * 0.25;
+    if (side < 0) hadesMirrorLeft = mirrorLens;
+    else hadesMirrorRight = mirrorLens;
     group.add(stalk, mirrorHousing, mirrorLens);
   });
 
@@ -3599,7 +4081,16 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     contactShadow,
     wheelPivots,
     tireMeshes,
-    [frontWingGroup, rearLight, drsPivot, ...exhaustPlumeMeshes]
+    [
+      frontWingGroup,
+      rearLight,
+      drsPivot,
+      ...exhaustPlumeMeshes,
+      hadesWheel.steeringWheelGroup,
+      hadesHelmetGroup,
+      ...(hadesMirrorLeft ? [hadesMirrorLeft] : []),
+      ...(hadesMirrorRight ? [hadesMirrorRight] : []),
+    ]
   );
 
   if (isGhost) {
@@ -3670,6 +4161,13 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     exhaustPlumeMeshes: isGhost ? [] : exhaustPlumeMeshes,
     tyreCompoundRingMats: isGhost ? [] : [tyreCompoundRingMat],
     brakeGlowMats: isGhost ? [] : [brakeGlowMat],
+    helmetGroup: hadesHelmetGroup,
+    steeringWheelGroup: hadesWheel.steeringWheelGroup,
+    wheelTurnPivot: hadesWheel.wheelTurnPivot,
+    shiftLedMats: hadesWheel.shiftLedMats,
+    wheelDashboard: hadesWheel.wheelDashboard,
+    mirrorLeftMesh: hadesMirrorLeft,
+    mirrorRightMesh: hadesMirrorRight,
   };
 }
 
@@ -3999,27 +4497,20 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   );
   group.add(steerColumn);
 
-  const wheelPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.022), carbonMat);
-  wheelPlate.position.set(0, 0.56, -0.335);
-  wheelPlate.rotation.x = -0.32;
-  group.add(wheelPlate);
-
-  [-1, 1].forEach((side) => {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.115, 8), carbonMat);
-    grip.position.set(side * 0.115, 0.555, -0.33);
-    grip.rotation.x = -0.32;
-    group.add(grip);
-  });
-
-  const wheelOledTex = getSteeringWheelTexture('#C9A227', quality, anisotropy);
-  const wheelScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.115, 0.078),
-    new THREE.MeshBasicMaterial({ map: wheelOledTex })
+  const wheelOffsetAurora: [number, number, number] = car.design.cockpit?.wheelOffset ?? [0, 0.56, -0.335];
+  const auroraWheel = createDetailedCockpitWheel(
+    wheelOffsetAurora,
+    '#C9A227',
+    '#F5F2EA',
+    carbonMat,
+    quality,
+    anisotropy,
+    Boolean(opts.liveWheelDashboard)
   );
-  wheelScreen.position.set(0, 0.566, -0.321);
-  wheelScreen.rotation.x = -0.32;
-  group.add(wheelScreen);
+  group.add(auroraWheel.steeringWheelGroup);
 
+  const auroraHelmetGroup = new THREE.Group();
+  auroraHelmetGroup.userData.noMerge = true;
   const helmetMat = new THREE.MeshPhysicalMaterial({
     color: opts.helmetColorOverride ? new THREE.Color(opts.helmetColorOverride) : new THREE.Color('#F5F2EA'),
     metalness: 0.4,
@@ -4029,11 +4520,11 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.155, 16, 12), helmetMat);
   helmet.scale.set(0.95, 1.0, 1.12);
   helmet.position.set(0, 0.65, 0.02);
-  group.add(helmet);
+  auroraHelmetGroup.add(helmet);
 
   const helmetGoldCrest = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.018, 0.18), goldLeafMat);
   helmetGoldCrest.position.set(0, 0.79, 0.02);
-  group.add(helmetGoldCrest);
+  auroraHelmetGroup.add(helmetGoldCrest);
 
   const visor = new THREE.Mesh(
     new THREE.CylinderGeometry(0.159, 0.159, 0.065, 14, 1, false, -0.85, 1.7),
@@ -4041,7 +4532,8 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   );
   visor.rotation.y = Math.PI;
   visor.position.set(0, 0.66, 0.0);
-  group.add(visor);
+  auroraHelmetGroup.add(visor);
+  group.add(auroraHelmetGroup);
 
   addCockpitOrigamiCrane(group, 'gold');
 
@@ -4058,6 +4550,8 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   group.add(createTubeLink(new THREE.Vector3(0, 0.8, -0.35), new THREE.Vector3(0, 0.6, -0.54), 0.023, goldLeafMat));
 
   // Swept Sidepods + Gold-Leaf Contour Lines
+  let auroraMirrorLeft: THREE.Mesh | undefined;
+  let auroraMirrorRight: THREE.Mesh | undefined;
   [-1, 1].forEach((side) => {
     const podStations: LoftStation[] = [
       { z: -0.7, yCenter: 0.4, halfW: 0.24, halfHTop: 0.14, halfHBot: 0.09, roundness: 0.55 },
@@ -4093,9 +4587,11 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.095), goldLeafMat);
     mirrorHousing.position.set(side * 0.54, 0.65, -0.48);
     mirrorHousing.rotation.y = side * 0.25;
-    const mirrorLens = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.04), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.95, roughness: 0.05 }));
+    const mirrorLens = new THREE.Mesh(createFlippedMirrorPlaneGeo(0.105, 0.04), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.95, roughness: 0.05 }));
     mirrorLens.position.set(side * 0.53, 0.65, -0.43);
     mirrorLens.rotation.y = side * 0.25;
+    if (side < 0) auroraMirrorLeft = mirrorLens;
+    else auroraMirrorRight = mirrorLens;
     group.add(stalk, mirrorHousing, mirrorLens);
   });
 
@@ -4379,7 +4875,16 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     contactShadow,
     wheelPivots,
     tireMeshes,
-    [frontWingGroup, rearLight, drsPivot, ...exhaustPlumeMeshes]
+    [
+      frontWingGroup,
+      rearLight,
+      drsPivot,
+      ...exhaustPlumeMeshes,
+      auroraWheel.steeringWheelGroup,
+      auroraHelmetGroup,
+      ...(auroraMirrorLeft ? [auroraMirrorLeft] : []),
+      ...(auroraMirrorRight ? [auroraMirrorRight] : []),
+    ]
   );
 
   return {
@@ -4399,5 +4904,12 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     floorGlowMats: [floorGlowMat],
     tyreCompoundRingMats: [tyreCompoundRingMat],
     brakeGlowMats: [brakeGlowMat],
+    helmetGroup: auroraHelmetGroup,
+    steeringWheelGroup: auroraWheel.steeringWheelGroup,
+    wheelTurnPivot: auroraWheel.wheelTurnPivot,
+    shiftLedMats: auroraWheel.shiftLedMats,
+    wheelDashboard: auroraWheel.wheelDashboard,
+    mirrorLeftMesh: auroraMirrorLeft,
+    mirrorRightMesh: auroraMirrorRight,
   };
 }

@@ -124,7 +124,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               isCompact ? 'text-2xl' : 'text-3xl'
             }`}
           >
-            VELOCE <span className="text-[#ffe600]">X</span>
+            INDUS <span className="text-[#ffe600]">VELOCITY</span>
           </span>
         </button>
 

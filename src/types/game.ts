@@ -21,6 +21,14 @@ export type GraphicsQuality = 'Low' | 'Medium' | 'High' | 'Ultra';
 
 export type CameraMode = 'Chase' | 'Cockpit' | 'TV Pod' | 'Far Chase';
 
+export type HeadMotionMode = 'Off' | 'Low' | 'Normal';
+
+export type CockpitHudMode = 'Minimal' | 'Full';
+
+export type DashStyle = 'Wrap-around' | 'Compact' | 'Minimal';
+
+export type SpeedUnit = 'kmh' | 'mph';
+
 export type TouchControlsMode = 'Auto' | 'On' | 'Off';
 
 export type TouchSteeringMode = 'Buttons' | 'Slide' | 'Tilt';
@@ -84,6 +92,15 @@ export type CarBodyVariant =
   | 'corsaro-corsa'
   | 'nocturne-batwing';
 
+export type HaloStyle = 'open' | 'canopy' | 'crane';
+
+export interface CockpitSpec {
+  eyeOffset: [number, number, number];
+  wheelOffset: [number, number, number];
+  haloStyle: HaloStyle;
+  mirrorOffset?: [number, number, number];
+}
+
 export interface CarDesign {
   noseStyle: NoseStyle;
   sidepodStyle: SidepodStyle;
@@ -98,6 +115,7 @@ export interface CarDesign {
   isHyperPrototype?: boolean;
   isHadesPrototype?: boolean;
   isAuroraSignature?: boolean;
+  cockpit?: CockpitSpec;
 }
 
 export interface FormulaCar {
@@ -184,6 +202,11 @@ export interface GameSettings {
   smoothPerformance: boolean;
   cameraShake: boolean;
   steeringSensitivity: number; // 50..150 (%)
+  cockpitFov: number; // 80..120 (degrees)
+  headMotion: HeadMotionMode;
+  cockpitHud: CockpitHudMode;
+  dashStyle: DashStyle;
+  speedUnit: SpeedUnit;
 }
 
 export interface RaceConfig {
@@ -203,10 +226,16 @@ export interface RaceResultEntry {
   carName: string;
   isPlayer: boolean;
   position: number;
+  rawTimeMs?: number;
   totalTimeMs: number;
   gapMs: number;
+  intervalMs?: number;
   bestLapMs: number | null;
   penaltyMs?: number;
+  resetPenaltyMs?: number;
+  completedLaps?: number;
+  totalLaps?: number;
+  scripted?: boolean;
   finished: boolean;
 }
 

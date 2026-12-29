@@ -16,6 +16,8 @@ export interface RacingGamepadState {
   resetPressed: boolean;
   pitPressed: boolean;
   pitCompound: TyreCompound | null;
+  lookX: number;
+  lookBack: boolean;
 }
 
 export interface ConnectedGamepadInfo {
@@ -81,6 +83,8 @@ export function createRacingGamepadReader() {
         resetPressed: false,
         pitPressed: false,
         pitCompound: null,
+        lookX: 0,
+        lookBack: false,
       };
     }
 
@@ -116,6 +120,8 @@ export function createRacingGamepadReader() {
       resetPressed: justPressed(8),
       pitPressed: justPressed(4),
       pitCompound,
+      lookX: applyStickCurve(gp.axes[2] ?? 0, 0.16),
+      lookBack: pressed(11) || (gp.axes[3] ?? 0) > 0.65,
     };
 
     prevButtons = gp.buttons.map((b) => Boolean(b?.pressed));

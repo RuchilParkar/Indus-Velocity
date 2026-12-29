@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Compass, Flame, Wrench } from 'lucide-react';
 import { soundEngine } from '../../audio/soundEngine';
-import { TouchControlSize, TouchSteeringMode } from '../../types/game';
+import { CameraMode, TouchControlSize, TouchSteeringMode } from '../../types/game';
 
 export interface TouchDriveState {
   throttle: boolean;
@@ -25,6 +25,9 @@ interface MobileControlsProps {
   drsAvailable: boolean;
   drsActive: boolean;
   manualTransmission?: boolean;
+  cameraMode?: CameraMode;
+  onCycleCamera?: () => void;
+  onLookBackChange?: (active: boolean) => void;
   onQuickPit: () => void;
 }
 
@@ -249,6 +252,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   drsAvailable,
   drsActive,
   manualTransmission = false,
+  cameraMode = 'Chase',
+  onCycleCamera,
+  onLookBackChange,
   onQuickPit,
 }) => {
   const idleOpacity = Math.min(0.85, Math.max(0.2, controlOpacity / 100));
@@ -481,8 +487,44 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         leftHanded ? 'items-start' : 'items-end'
       }`}
     >
-      {/* Contextual PIT, Manual Shift & DRS arc row above pedals so neither overlaps top-right minimap */}
-      <div className="flex items-center gap-2">
+      {/* Contextual PIT, Camera, Look Back, Manual Shift & DRS arc row */}
+      <div className="flex items-center gap-1.5">
+        {cameraMode === 'Cockpit' && onLookBackChange && (
+          <button
+            type="button"
+            aria-label="Look back"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              vibratePulse(haptics, 10);
+              onLookBackChange(true);
+            }}
+            onPointerUp={() => onLookBackChange(false)}
+            onPointerLeave={() => onLookBackChange(false)}
+            onPointerCancel={() => onLookBackChange(false)}
+            style={{ opacity: Math.min(0.92, idleOpacity + 0.25) }}
+            className="h-9 px-2.5 rounded-full bg-[#101218]/80 border border-white/25 text-[#F4F5F7] font-mono-tech text-[10px] font-bold active:scale-95"
+          >
+            REAR
+          </button>
+        )}
+        {onCycleCamera && (
+          <button
+            type="button"
+            aria-label="Switch camera"
+            onClick={() => {
+              vibratePulse(haptics, 12);
+              onCycleCamera();
+            }}
+            style={{ opacity: Math.min(0.92, idleOpacity + 0.25) }}
+            className={`h-9 px-2.5 rounded-full border font-mono-tech text-[10px] font-bold active:scale-95 ${
+              cameraMode === 'Cockpit'
+                ? 'bg-[#E10600]/80 border-[#ff5247] text-white'
+                : 'bg-[#101218]/75 border-white/25 text-[#F4F5F7]'
+            }`}
+          >
+            {cameraMode === 'Cockpit' ? 'DRV' : 'CAM'}
+          </button>
+        )}
         {manualTransmission && (
           <div className="flex items-center gap-1">
             <button

@@ -1,4 +1,4 @@
-# Veloce X — Architecture & Code Notes
+# Indus Velocity — Architecture & Code Notes
 
 > Generated from inspecting `README.md`, `package.json`, and all 37 source files in `src/`. Where `README.md` differs from code, these notes reflect the actual implementation in `src/`.
 

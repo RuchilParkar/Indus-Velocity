@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from 'react';
 
 export interface DeviceModeState {
@@ -54,7 +55,7 @@ export function canUseFullscreenApi(): boolean {
   };
   return Boolean(
     document.fullscreenEnabled !== false &&
-      (typeof el.requestFullscreen === 'function' || typeof el.webkitRequestFullscreen === 'function')
+    (typeof el.requestFullscreen === 'function' || typeof el.webkitRequestFullscreen === 'function')
   );
 }
 

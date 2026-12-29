@@ -58,6 +58,7 @@ import {
   RadioToastMessage,
   StoryEventUiState,
 } from '../race/RaceHUD';
+import { LiveDashData } from '../race/WrapAroundDash';
 import { TouchDriveState } from '../race/MobileControls';
 import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
 
@@ -144,7 +145,13 @@ interface RacerState {
   completedLaps: number;
   maxCheckpoint: number; // 0..3 quarter checkpoints to prevent reverse crossing
   lapStartMs: number;
+  lapTimesMs: number[];
   bestLapMs: number | null;
+  sectorStartMs: number;
+  currentSector: 1 | 2 | 3;
+  penaltyMs: number;
+  resetPenaltyMs: number;
+  scriptedFinish?: boolean;
   finished: boolean;
   finishTimeMs: number;
   laneOffset: number;
@@ -442,6 +449,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const [showTimingDebug, setShowTimingDebug] = useState(false);
+  const timingDebugRef = useRef<HTMLDivElement | null>(null);
   const [postCutsceneOpen, setPostCutsceneOpen] = useState(false);
   const [raceKey, setRaceKey] = useState(0);
   const [results, setResults] = useState<RaceResultEntry[] | null>(null);
@@ -559,6 +568,32 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
   });
   const quickPitTriggerRef = useRef<(() => void) | null>(null);
   const resetCarTriggerRef = useRef<(() => void) | null>(null);
+  const cockpitLookBackRef = useRef(false);
+  const dashDataRef = useRef<LiveDashData>({
+    speedKmh: 0,
+    rpmRatio: 0.2,
+    maxRpm: 13200,
+    gear: 'N',
+    throttle: 0,
+    brake: 0,
+    ersRatio: 1,
+    ersDeploying: false,
+    ersRecharging: false,
+    drsAvailable: false,
+    drsActive: false,
+    boostReady: false,
+    overtakeActive: false,
+    driverName: storyChapter || trialChapter ? NR_CHARACTER_PROFILE.name : driverName,
+    position: 1,
+    totalRacers: raceConfig.aiCount + 1,
+    tyreCompound: raceConfig.startingTyre ?? 'Medium',
+    tyrePct: 100,
+    fuelPct: 100,
+    sector: 1,
+    isRealRace: raceConfig.raceCategory === 'Real Race',
+  });
+  const radioMessageRef = useRef<string | null>(null);
+  radioMessageRef.current = radioToast ? `${radioToast.speaker}: ${radioToast.text}` : null;
   const storyHoldStopBtnRef = useRef(false);
   const storyStyxOutsideBtnRef = useRef(false);
   const storyStrategyHandlerRef = useRef<((choice: 'undercut' | 'overcut') => void) | null>(null);
@@ -1022,6 +1057,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             : driverNameRef.current || 'Racer'
           : undefined,
         tyreCompound: isPlayer ? raceConfig.startingTyre ?? 'Medium' : 'Medium',
+        liveWheelDashboard: isPlayer,
       });
       scene.add(rig.group);
 
@@ -1093,7 +1129,12 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         completedLaps: 0,
         maxCheckpoint: 0,
         lapStartMs: 0,
+        lapTimesMs: [],
         bestLapMs: null,
+        sectorStartMs: 0,
+        currentSector: 1,
+        penaltyMs: 0,
+        resetPenaltyMs: 0,
         finished: false,
         finishTimeMs: 0,
         laneOffset,
@@ -1385,6 +1426,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
       if (code === 'Escape' || code === 'KeyP') {
         setIsPaused((prev) => !prev);
+      } else if (code === 'F3') {
+        e.preventDefault();
+        setShowTimingDebug((prev) => !prev);
       } else if (code === 'KeyE' && !pausedRef.current) {
         pendingShiftUp = true;
       } else if (code === 'KeyQ' && !pausedRef.current) {
@@ -1394,6 +1438,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const next = CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length];
         cameraModeRef.current = next;
         onUpdateCameraModeRef.current(next);
+      } else if ((code === 'Digit1' && !isPitting) || code === 'Numpad1') {
+        cameraModeRef.current = 'Cockpit';
+        onUpdateCameraModeRef.current('Cockpit');
       } else if (code === 'KeyB' && isRealRace && !pausedRef.current) {
         const { station, sampleDelta } = findNearestPitStation();
         if (sampleDelta <= pitQuickSamples && pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94)) {
@@ -1498,11 +1545,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         : null;
     let playerCurrentSectorsMs: [number | null, number | null, number | null] = [null, null, null];
     let playerLastCompletedSectorsMs: [number | null, number | null, number | null] = [null, null, null];
-    let playerSectorStartMs = 0;
+    let overallBestSectorsMs: [number | null, number | null, number | null] = [null, null, null];
     let playerCurrentSector: 1 | 2 | 3 = 1;
     const playerCurrentTraceMs = new Array<number>(TRACE_BINS).fill(0);
     let playerLastTraceBin = -1;
     let simTimeMs = 0;
+    let simStepsTotal = 0;
+    let realRaceClockMs = 0;
     let raceClockMs = 0;
     let stepPrevClockMs = 0;
     let stepRaceClockMs = 0;
@@ -1768,6 +1817,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     }
 
     const FIXED_DT = 1 / 120;
+    const FIXED_DT_MS = FIXED_DT * 1000;
     let physicsAccumulator = 0;
     let animId = 0;
     let effectDisposed = false;
@@ -1879,8 +1929,6 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     );
     const renderPos = new THREE.Vector3();
     const renderNormal = new THREE.Vector3();
-    const desiredCamPos = new THREE.Vector3();
-    const desiredLook = new THREE.Vector3();
 
     // Pooled Zero-Allocation Smoke & Bottoming Spark Particle Bursts (never marks the road)
     const fxCount = isLow ? 20 : isHigh ? 56 : 36;
@@ -1932,6 +1980,88 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     }
 
     const baseCameraFov = isPortrait ? 74 : 64;
+    let activeCamNear = 0.15;
+
+    // Cockpit wing mirror render targets (disabled on Low quality)
+    const mirrorW = isHigh ? 256 : 192;
+    const mirrorH = isHigh ? 128 : 96;
+    const mirrorLeftTarget = !isLow
+      ? new THREE.WebGLRenderTarget(mirrorW, mirrorH, { depthBuffer: true, stencilBuffer: false })
+      : null;
+    const mirrorRightTarget = !isLow
+      ? new THREE.WebGLRenderTarget(mirrorW, mirrorH, { depthBuffer: true, stencilBuffer: false })
+      : null;
+    const mirrorLeftMat = mirrorLeftTarget
+      ? new THREE.MeshBasicMaterial({ map: mirrorLeftTarget.texture })
+      : null;
+    const mirrorRightMat = mirrorRightTarget
+      ? new THREE.MeshBasicMaterial({ map: mirrorRightTarget.texture })
+      : null;
+    const mirrorLeftCam = new THREE.PerspectiveCamera(56, mirrorW / mirrorH, 0.25, 320);
+    const mirrorRightCam = new THREE.PerspectiveCamera(56, mirrorW / mirrorH, 0.25, 320);
+
+    // Pre-allocated cockpit & mirror math temporaries (zero frame allocations)
+    const _cockpitEyeLocal = new THREE.Vector3();
+    const _cockpitLookLocal = new THREE.Vector3();
+    const _cockpitUpLocal = new THREE.Vector3();
+    const _cockpitEyeWorld = new THREE.Vector3();
+    const _cockpitLookWorld = new THREE.Vector3();
+    const _cockpitUpWorld = new THREE.Vector3();
+    const _mirrorPosLocal = new THREE.Vector3();
+    const _mirrorLookLocal = new THREE.Vector3();
+    const _mirrorPosWorld = new THREE.Vector3();
+    const _mirrorLookWorld = new THREE.Vector3();
+    const _mirrorUpWorld = new THREE.Vector3();
+
+    let cockpitHeadX = 0;
+    let cockpitHeadY = 0;
+    let cockpitHeadZ = 0;
+    let cockpitHeadRoll = 0;
+    let cockpitLookYaw = 0;
+    let cockpitPrevSpeed = 0;
+    let cockpitPrevSteer = 0;
+    let lastMirrorUpdateMs = 0;
+    let nextMirrorSide: 0 | 1 = 0;
+    let lastWheelDashUpdateMs = 0;
+    let lastKnownDeltaMs: number | null = null;
+    let lastKnownPlayerPos = 1;
+    let touchLookYawOffset = 0;
+    let activeTouchLookId: number | null = null;
+    let activeTouchLookStartX = 0;
+
+    const onCockpitTouchStart = (e: TouchEvent) => {
+      if (cameraModeRef.current !== 'Cockpit' || activeTouchLookId !== null) return;
+      const t = e.changedTouches[0];
+      if (!t) return;
+      // Only middle/upper half of screen drags look-around so bottom steering controls remain unaffected
+      if (t.clientY < window.innerHeight * 0.55) {
+        activeTouchLookId = t.identifier;
+        activeTouchLookStartX = t.clientX;
+      }
+    };
+    const onCockpitTouchMove = (e: TouchEvent) => {
+      if (activeTouchLookId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        const t = e.changedTouches[i];
+        if (t.identifier === activeTouchLookId) {
+          const dx = t.clientX - activeTouchLookStartX;
+          touchLookYawOffset = THREE.MathUtils.clamp(-dx * 0.006, -0.95, 0.95);
+        }
+      }
+    };
+    const onCockpitTouchEnd = (e: TouchEvent) => {
+      if (activeTouchLookId === null) return;
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchLookId) {
+          activeTouchLookId = null;
+          touchLookYawOffset = 0;
+        }
+      }
+    };
+    renderer.domElement.addEventListener('touchstart', onCockpitTouchStart, { passive: true });
+    renderer.domElement.addEventListener('touchmove', onCockpitTouchMove, { passive: true });
+    renderer.domElement.addEventListener('touchend', onCockpitTouchEnd, { passive: true });
+    renderer.domElement.addEventListener('touchcancel', onCockpitTouchEnd, { passive: true });
     let lastHapticMs = 0;
     const pulseTouchHaptic = (ms: number) => {
       if (!settingsRef.current.touchHaptics) return;
@@ -2347,46 +2477,60 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         else if (quarter === 2 && r.maxCheckpoint === 1) r.maxCheckpoint = 2;
         else if (quarter === 3 && r.maxCheckpoint === 2) r.maxCheckpoint = 3;
 
-        if (r.isPlayer && raceStarted && !r.finished) {
-          const curLapElapsed = stepRaceClockMs - r.lapStartMs;
-          const bin = Math.min(TRACE_BINS - 1, Math.floor(lapFrac * TRACE_BINS));
-          if (bin > playerLastTraceBin && r.maxCheckpoint >= 0) {
-            for (let b = playerLastTraceBin + 1; b <= bin; b++) {
-              playerCurrentTraceMs[b] = curLapElapsed;
-            }
-            playerLastTraceBin = bin;
-          }
-          if (playerCurrentSector === 1 && lapFrac >= 1 / 3 && r.maxCheckpoint >= 1) {
+        if (raceStarted && !r.finished) {
+          if (r.currentSector === 1 && lapFrac >= 1 / 3 && r.maxCheckpoint >= 1) {
             const sFrac =
               lapFrac > prevFrac ? THREE.MathUtils.clamp((1 / 3 - prevFrac) / (lapFrac - prevFrac), 0, 1) : 1;
             const s1ClockMs = stepPrevClockMs + sFrac * (stepRaceClockMs - stepPrevClockMs);
-            const s1 = s1ClockMs - playerSectorStartMs;
-            playerCurrentSectorsMs[0] = s1;
-            if (playerBestSectorsMs[0] === null || s1 < playerBestSectorsMs[0]) {
-              playerBestSectorsMs[0] = s1;
+            const s1 = s1ClockMs - r.sectorStartMs;
+            if (overallBestSectorsMs[0] === null || s1 < overallBestSectorsMs[0]) {
+              overallBestSectorsMs[0] = s1;
             }
-            playerSectorStartMs = s1ClockMs;
-            playerCurrentSector = 2;
-          } else if (playerCurrentSector === 2 && lapFrac >= 2 / 3 && r.maxCheckpoint >= 2) {
+            r.sectorStartMs = s1ClockMs;
+            r.currentSector = 2;
+            if (r.isPlayer) {
+              playerCurrentSectorsMs[0] = s1;
+              if (playerBestSectorsMs[0] === null || s1 < playerBestSectorsMs[0]) {
+                playerBestSectorsMs[0] = s1;
+              }
+              playerCurrentSector = 2;
+            }
+          } else if (r.currentSector === 2 && lapFrac >= 2 / 3 && r.maxCheckpoint >= 2) {
             const sFrac =
               lapFrac > prevFrac ? THREE.MathUtils.clamp((2 / 3 - prevFrac) / (lapFrac - prevFrac), 0, 1) : 1;
             const s2ClockMs = stepPrevClockMs + sFrac * (stepRaceClockMs - stepPrevClockMs);
-            const s2 = s2ClockMs - playerSectorStartMs;
-            playerCurrentSectorsMs[1] = s2;
-            if (playerBestSectorsMs[1] === null || s2 < playerBestSectorsMs[1]) {
-              playerBestSectorsMs[1] = s2;
+            const s2 = s2ClockMs - r.sectorStartMs;
+            if (overallBestSectorsMs[1] === null || s2 < overallBestSectorsMs[1]) {
+              overallBestSectorsMs[1] = s2;
             }
-            playerSectorStartMs = s2ClockMs;
-            playerCurrentSector = 3;
+            r.sectorStartMs = s2ClockMs;
+            r.currentSector = 3;
+            if (r.isPlayer) {
+              playerCurrentSectorsMs[1] = s2;
+              if (playerBestSectorsMs[1] === null || s2 < playerBestSectorsMs[1]) {
+                playerBestSectorsMs[1] = s2;
+              }
+              playerCurrentSector = 3;
+            }
+          }
+          if (r.isPlayer) {
+            const curLapElapsed = stepRaceClockMs - r.lapStartMs;
+            const bin = Math.min(TRACE_BINS - 1, Math.floor(lapFrac * TRACE_BINS));
+            if (bin > playerLastTraceBin && r.maxCheckpoint >= 0) {
+              for (let b = playerLastTraceBin + 1; b <= bin; b++) {
+                playerCurrentTraceMs[b] = curLapElapsed;
+              }
+              playerLastTraceBin = bin;
+            }
           }
         }
 
-        // Crossed start/finish line forward (using continuous arcLength at s = 0 with sub-step interpolation)
+        // Crossed start/finish line forward: requires all 4 quarter checkpoints (maxCheckpoint === 3)
         if (
           !r.finished &&
           prevArcS > builtTrack.totalLength * 0.85 &&
           proj.arcS < builtTrack.totalLength * 0.15 &&
-          r.maxCheckpoint >= 2
+          r.maxCheckpoint === 3
         ) {
           const distBeforeLine = builtTrack.totalLength - prevArcS;
           const distAfterLine = proj.arcS;
@@ -2395,11 +2539,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             crossSpan > 1e-4 ? THREE.MathUtils.clamp(distBeforeLine / crossSpan, 0, 1) : 1;
           const crossClockMs = stepPrevClockMs + crossFrac * (stepRaceClockMs - stepPrevClockMs);
           const lapTime = crossClockMs - r.lapStartMs;
+          r.lapTimesMs.push(lapTime);
+          r.bestLapMs = Math.min(...r.lapTimesMs);
+
+          const s3 = crossClockMs - r.sectorStartMs;
+          if (overallBestSectorsMs[2] === null || s3 < overallBestSectorsMs[2]) {
+            overallBestSectorsMs[2] = s3;
+          }
+
           if (r.isPlayer) {
-            if (r.bestLapMs === null || lapTime < r.bestLapMs) {
-              r.bestLapMs = lapTime;
-            }
-            const s3 = crossClockMs - playerSectorStartMs;
             playerCurrentSectorsMs[2] = s3;
             playerLastLapMs = lapTime;
             playerLastCompletedSectorsMs = [...playerCurrentSectorsMs];
@@ -2418,8 +2566,6 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               playerLastCompletedSectorsMs,
               completedTrace
             );
-          } else if (r.bestLapMs === null || lapTime < r.bestLapMs) {
-            r.bestLapMs = lapTime;
           }
           r.completedLaps += 1;
           r.maxCheckpoint = 0;
@@ -2430,9 +2576,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           } else {
             r.lap = r.completedLaps + 1;
             r.lapStartMs = crossClockMs;
+            r.sectorStartMs = crossClockMs;
+            r.currentSector = 1;
             if (r.isPlayer) {
               playerCurrentSectorsMs = [null, null, null];
-              playerSectorStartMs = crossClockMs;
               playerCurrentSector = 1;
               playerCurrentTraceMs.fill(0);
               playerLastTraceBin = -1;
@@ -2624,12 +2771,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           lightsOutTriggered = true;
           raceStarted = true;
           simTimeMs = 0;
+          simStepsTotal = 0;
+          realRaceClockMs = 0;
           raceClockMs = 0;
+          physicsAccumulator = 0;
           stepPrevClockMs = 0;
           stepRaceClockMs = 0;
-          playerSectorStartMs = 0;
           racers.forEach((r) => {
             r.lapStartMs = 0;
+            r.sectorStartMs = 0;
+            r.currentSector = 1;
           });
           if (ghostState) {
             ghostState.lapStartMs = 0;
@@ -2828,6 +2979,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 aiR.completedLaps = raceConfig.laps;
                 aiR.lap = raceConfig.laps;
                 aiR.finished = true;
+                aiR.scriptedFinish = true;
                 aiR.finishTimeMs = Math.max(1000, raceClockMs - (racers.length - aiIdx) * 420);
               }
             });
@@ -2909,7 +3061,6 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       }
 
       const steerInput = effectiveSteer;
-      const physDt = frameDt * activeTimeScale;
       const throttleStep = effectiveThrottle;
       const brakeStep = effectiveBrake;
 
@@ -2942,14 +3093,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       }
 
       if (raceStarted) {
-        const clockBeforeMs = raceClockMs;
-        const clockDeltaMs = frameDt * 1000;
-        const clockAfterMs = clockBeforeMs + clockDeltaMs;
-        physicsAccumulator += physDt;
-        const plannedSteps = Math.min(16, Math.floor(physicsAccumulator / FIXED_DT));
+        realRaceClockMs += rawDt * 1000 * activeTimeScale;
+        physicsAccumulator += rawDt * activeTimeScale;
+        const MAX_STEPS_PER_FRAME = 48;
+        const availableSteps = Math.floor(physicsAccumulator / FIXED_DT);
+        if (availableSteps > MAX_STEPS_PER_FRAME) {
+          console.warn(
+            `[Timing] Frame spike required ${availableSteps} physics steps (capped at ${MAX_STEPS_PER_FRAME}).`
+          );
+        }
+        const plannedSteps = Math.min(MAX_STEPS_PER_FRAME, availableSteps);
         for (let stepIdx = 0; stepIdx < plannedSteps; stepIdx++) {
-          stepPrevClockMs = clockBeforeMs + (stepIdx / plannedSteps) * clockDeltaMs;
-          stepRaceClockMs = clockBeforeMs + ((stepIdx + 1) / plannedSteps) * clockDeltaMs;
+          stepPrevClockMs = simStepsTotal * FIXED_DT_MS;
+          simStepsTotal += 1;
+          stepRaceClockMs = simStepsTotal * FIXED_DT_MS;
           racers.forEach((r) => {
             r.prevPos.copy(r.pos);
             r.prevHeading = r.heading;
@@ -2965,12 +3122,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           stepPhysics(FIXED_DT, throttleStep, brakeStep, steerInput, drsBoost, pad.connected);
           physicsAccumulator -= FIXED_DT;
         }
-        raceClockMs = clockAfterMs;
-        stepPrevClockMs = clockAfterMs;
-        stepRaceClockMs = clockAfterMs;
-        if (plannedSteps >= 16 && physicsAccumulator > FIXED_DT) {
-          physicsAccumulator = FIXED_DT * 0.5;
+        if (availableSteps > MAX_STEPS_PER_FRAME) {
+          physicsAccumulator = Math.min(physicsAccumulator, FIXED_DT * 2);
         }
+        raceClockMs = simStepsTotal * FIXED_DT_MS;
+        simTimeMs = raceClockMs;
+        stepPrevClockMs = raceClockMs;
+        stepRaceClockMs = raceClockMs;
 
         const alpha = THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1);
         const visualDamp = 1 - Math.exp(-12 * frameDt);
@@ -2997,6 +3155,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           r.rig.frontSteerPivots.forEach((pivot) => {
             pivot.rotation.y = THREE.MathUtils.lerp(pivot.rotation.y, targetSteer * 0.34, visualDamp);
           });
+          if (r.rig.wheelTurnPivot) {
+            r.rig.wheelTurnPivot.rotation.z = THREE.MathUtils.lerp(
+              r.rig.wheelTurnPivot.rotation.z,
+              targetSteer * 0.72,
+              visualDamp
+            );
+          }
 
           r.rig.wheelPivots.forEach((pivot) => {
             const baseY =
@@ -3191,59 +3356,79 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         (fxGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
         (fxGeo.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
 
-        // If player finished, show full race scoreboard with realistic finish times/gaps & award prize Rs
+        // If player finished, simulate remaining AI cars at accelerated fixed-step rate until they finish (or DNF)
         if (playerState.finished && !resultsReported) {
           resultsReported = true;
-          const baseSorted = [...racers].sort((a, b) => {
-            if (a.finished && b.finished) return a.finishTimeMs - b.finishTimeMs;
-            if (a.finished) return -1;
-            if (b.finished) return 1;
-            return getRaceProgress(b) - getRaceProgress(a);
-          });
+          const MAX_AI_CATCHUP_STEPS = 120 * 150;
+          let catchupSteps = 0;
+          while (
+            catchupSteps < MAX_AI_CATCHUP_STEPS &&
+            racers.some((r) => !r.isPlayer && !r.finished)
+          ) {
+            stepPrevClockMs = simStepsTotal * FIXED_DT_MS;
+            simStepsTotal += 1;
+            stepRaceClockMs = simStepsTotal * FIXED_DT_MS;
+            stepPhysics(FIXED_DT, 0, 0, 0, 0, false);
+            catchupSteps += 1;
+          }
+          raceClockMs = simStepsTotal * FIXED_DT_MS;
+
           const rawPlayerFinishMs = playerState.finishTimeMs;
-          const avgLapMs = Math.max(18000, rawPlayerFinishMs / Math.max(1, raceConfig.laps));
-          const playerProg = getRaceProgress(playerState);
           const hadesRacer = racers.find((r) => !r.isPlayer && r.name === 'Hades');
 
-          let timedEntries = baseSorted.map((r) => {
-            if (r.finished) {
-              return { racer: r, totalTimeMs: r.finishTimeMs };
-            }
-            const gapSamples = Math.max(1, playerProg - getRaceProgress(r));
-            const paceScale = 1 / Math.max(0.65, r.aiTargetSpeedFactor);
+          let timedEntries = racers.map((r) => {
+            const rawMs = r.finished ? r.finishTimeMs : 0;
+            const totalTimeMs = r.finished ? rawMs + r.penaltyMs + r.resetPenaltyMs : 0;
             return {
               racer: r,
-              totalTimeMs: Math.round(
-                rawPlayerFinishMs + (gapSamples / totalSamples) * avgLapMs * paceScale
-              ),
+              rawTimeMs: rawMs,
+              totalTimeMs,
+              scripted: Boolean(r.scriptedFinish),
             };
           });
 
-          // If Styx outside-line + Deploy QTE succeeded in Ch6, lock exact +0.004s photo finish ahead of Hades
-          if (ch6StyxPassWin && hadesRacer) {
+          // Explicit Story Ch6 Styx QTE scripted photo finish (+0.004s ahead of Hades)
+          if (ch6StyxPassWin && activeCampaign?.scriptedEvent === 'ch6-valdora-finale' && hadesRacer) {
             timedEntries = timedEntries.map((entry) => {
               if (entry.racer.isPlayer) {
-                return { racer: entry.racer, totalTimeMs: rawPlayerFinishMs };
+                return { ...entry, rawTimeMs: rawPlayerFinishMs, totalTimeMs: rawPlayerFinishMs, scripted: true };
               }
               if (entry.racer === hadesRacer) {
-                return { racer: entry.racer, totalTimeMs: rawPlayerFinishMs + 4 };
+                return {
+                  ...entry,
+                  rawTimeMs: rawPlayerFinishMs + 4,
+                  totalTimeMs: rawPlayerFinishMs + 4,
+                  scripted: true,
+                };
               }
-              return {
-                racer: entry.racer,
-                totalTimeMs: Math.max(entry.totalTimeMs, rawPlayerFinishMs + 1200),
-              };
+              const adjusted = entry.racer.finished
+                ? Math.max(entry.totalTimeMs, rawPlayerFinishMs + 1200)
+                : 0;
+              return { ...entry, totalTimeMs: adjusted, scripted: true };
             });
-            timedEntries.sort((a, b) => a.totalTimeMs - b.totalTimeMs);
           }
+
+          timedEntries.sort((a, b) => {
+            if (a.racer.finished && b.racer.finished) return a.totalTimeMs - b.totalTimeMs;
+            if (a.racer.finished) return -1;
+            if (b.racer.finished) return 1;
+            if (b.racer.completedLaps !== a.racer.completedLaps) {
+              return b.racer.completedLaps - a.racer.completedLaps;
+            }
+            return getRaceProgress(b.racer) - getRaceProgress(a.racer);
+          });
 
           const playerFinishPos = timedEntries.findIndex((entry) => entry.racer.isPlayer) + 1;
           const hadesEntry = timedEntries.find((entry) => entry.racer === hadesRacer);
           const playerTimed = timedEntries.find((entry) => entry.racer.isPlayer);
           const hadesAhead = Boolean(
-            hadesEntry && playerTimed && hadesEntry.totalTimeMs < playerTimed.totalTimeMs
+            hadesEntry &&
+              hadesEntry.racer.finished &&
+              playerTimed &&
+              hadesEntry.totalTimeMs < playerTimed.totalTimeMs
           );
           const photoFinishGapSec =
-            hadesEntry && playerTimed && !hadesAhead
+            hadesEntry && hadesEntry.racer.finished && playerTimed && !hadesAhead
               ? Math.max(0.001, (hadesEntry.totalTimeMs - playerTimed.totalTimeMs) / 1000)
               : null;
 
@@ -3286,7 +3471,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 hadesAhead,
                 photoFinishGapSec,
                 isStyxPassWin: ch6StyxPassWin,
-                penaltyMs: 0,
+                penaltyMs: playerState.penaltyMs + playerState.resetPenaltyMs,
               }
             );
             setStoryResult(outcome);
@@ -3297,8 +3482,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             const finalGhostBestLapMs = ghostState
               ? ghostState.bestLapMs ?? ghostState.expectedLapMs
               : null;
-            const finalPlayerBestLapMs =
-              playerState.bestLapMs ?? Math.round(rawPlayerFinishMs / Math.max(1, raceConfig.laps));
+            const finalPlayerBestLapMs = playerState.bestLapMs;
             const beatGhostLap = Boolean(
               finalGhostBestLapMs !== null &&
                 finalPlayerBestLapMs !== null &&
@@ -3313,30 +3497,42 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 playerBestLapMs: finalPlayerBestLapMs,
                 ghostBestLapMs: finalGhostBestLapMs,
                 pitStopsDone,
-                penaltyMs: 0,
+                penaltyMs: playerState.penaltyMs + playerState.resetPenaltyMs,
               }
             );
             setStoryResult(outcome);
           }
 
-          const leaderTimeMs = timedEntries[0]?.totalTimeMs ?? playerState.finishTimeMs;
+          const leaderTimeMs =
+            timedEntries.find((e) => e.racer.finished)?.totalTimeMs ?? playerState.finishTimeMs;
 
           setResults(
-            timedEntries.map(({ racer: r, totalTimeMs }, idx) => {
-              const gapMs = Math.max(0, totalTimeMs - leaderTimeMs);
+            timedEntries.map(({ racer: r, rawTimeMs, totalTimeMs, scripted }, idx) => {
+              const gapMs = r.finished ? Math.max(0, totalTimeMs - leaderTimeMs) : 0;
+              const prevEntry = idx > 0 ? timedEntries[idx - 1] : null;
+              const intervalMs =
+                r.finished && prevEntry && prevEntry.racer.finished
+                  ? Math.max(0, totalTimeMs - prevEntry.totalTimeMs)
+                  : 0;
               const bestLapMs =
-                r.bestLapMs ?? Math.round(totalTimeMs / Math.max(1, raceConfig.laps));
+                r.lapTimesMs.length > 0 ? Math.min(...r.lapTimesMs) : r.bestLapMs;
               return {
                 id: r.id,
                 name: r.name,
                 carName: r.carName,
                 isPlayer: r.isPlayer,
                 position: idx + 1,
+                rawTimeMs,
                 totalTimeMs,
                 gapMs,
+                intervalMs,
                 bestLapMs,
-                penaltyMs: 0,
-                finished: true,
+                penaltyMs: r.penaltyMs,
+                resetPenaltyMs: r.resetPenaltyMs,
+                completedLaps: r.completedLaps,
+                totalLaps: raceConfig.laps,
+                scripted,
+                finished: r.finished,
               };
             })
           );
@@ -3358,6 +3554,27 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         gearNum === 'N'
           ? 0.18 + throttle * 0.25
           : playerState.dyn.rpmRatio;
+
+      // Update live wrap-around dash ref at full frame rate (zero React re-renders)
+      const drsAvailNow =
+        raceStarted &&
+        !playerState.finished &&
+        playerState.speed > 25 &&
+        (!ch6ErsFaultTriggered || ch6ErsChargesRemaining > 0);
+      dashDataRef.current.speedKmh = speedKmhNow;
+      dashDataRef.current.rpmRatio = rpmRatio;
+      dashDataRef.current.maxRpm = playerCar.physics.maxRpm;
+      dashDataRef.current.gear = gearNum;
+      dashDataRef.current.throttle = throttleStep;
+      dashDataRef.current.brake = brakeStep;
+      dashDataRef.current.ersRatio =
+        drsBoost > 0 ? 0.45 : drsAvailNow ? 1.0 : 0.35;
+      dashDataRef.current.ersDeploying = drsBoost > 0;
+      dashDataRef.current.ersRecharging = brakeStep > 0.08;
+      dashDataRef.current.drsAvailable = drsAvailNow;
+      dashDataRef.current.drsActive = drsBoost > 0;
+      dashDataRef.current.boostReady = drsAvailNow;
+      dashDataRef.current.overtakeActive = drsBoost > 0;
 
       if (gearNum !== lastGear) {
         const prevG = Number(lastGear);
@@ -3450,11 +3667,30 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         );
       }
 
-      // Dynamic Speed-Widening Camera FOV (+12 deg at top speed), Corner Look-Ahead & Optional Shake
-      const desiredFov = baseCameraFov + Math.pow(speedNorm, 1.25) * 12;
+      const mode = cameraModeRef.current;
+
+      // Dynamic Speed-Widening Camera FOV (+12 deg external, +5 deg Cockpit around user's 80..120 setting)
+      const targetBaseFov =
+        mode === 'Cockpit'
+          ? THREE.MathUtils.clamp(settingsRef.current.cockpitFov ?? 100, 80, 120)
+          : baseCameraFov;
+      const desiredFov =
+        mode === 'Cockpit'
+          ? targetBaseFov + Math.pow(speedNorm, 1.35) * 5
+          : targetBaseFov + Math.pow(speedNorm, 1.25) * 12;
+      const targetNear = mode === 'Cockpit' ? 0.08 : 0.15;
+      let projDirty = false;
+      if (Math.abs(targetNear - activeCamNear) > 0.001) {
+        camera.near = targetNear;
+        activeCamNear = targetNear;
+        projDirty = true;
+      }
       const fovDiff = desiredFov - camera.fov;
       if (Math.abs(fovDiff) > 0.002) {
         camera.fov += fovDiff * (1 - Math.exp(-10 * frameDt));
+        projDirty = true;
+      }
+      if (projDirty) {
         camera.updateProjectionMatrix();
       }
       const camAlpha = raceStarted ? THREE.MathUtils.clamp(physicsAccumulator / FIXED_DT, 0, 1) : 1;
@@ -3462,28 +3698,170 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       const shakeEnabled = settingsRef.current.cameraShake !== false;
       const camPlayerPos = renderPos.lerpVectors(playerState.prevPos, playerState.pos, camAlpha);
       const camPlayerHeading = lerpAngle(playerState.prevHeading, playerState.heading, camAlpha);
-      const mode = cameraModeRef.current;
+
+      // Hide player helmet/head in Cockpit view only (visible in external cams & AI cars)
+      if (playerState.rig.helmetGroup) {
+        playerState.rig.helmetGroup.visible = mode !== 'Cockpit';
+      }
+
+      // Update player steering wheel shift LEDs & 25 Hz OLED telemetry screen
+      if (playerState.rig.shiftLedMats && playerState.rig.shiftLedMats.length > 0) {
+        const rpmFrac = THREE.MathUtils.clamp(rpmRatio, 0, 1);
+        const limiterFlash = rpmFrac >= 0.94 && Math.sin(renderSimTimeMs * 0.075) > 0;
+        const leds = playerState.rig.shiftLedMats;
+        for (let i = 0; i < leds.length; i++) {
+          const threshold = 0.52 + (i / leds.length) * 0.43;
+          const lit = limiterFlash || rpmFrac >= threshold;
+          leds[i].emissiveIntensity = lit ? (i >= 10 || limiterFlash ? 3.2 : 2.1) : 0.04;
+        }
+      }
+      if (playerState.rig.wheelDashboard) {
+        const dashInterval = mode === 'Cockpit' ? 40 : 120;
+        if (now - lastWheelDashUpdateMs >= dashInterval) {
+          lastWheelDashUpdateMs = now;
+          const rpmFrac = THREE.MathUtils.clamp(rpmRatio, 0, 1);
+          const gearDisplay = gearNum === 'R' ? -1 : gearNum === 'N' ? 0 : Number(gearNum) || 1;
+          const ersRatio =
+            drsBoost > 0
+              ? 0.45
+              : playerState.speed > 25 && (!ch6ErsFaultTriggered || ch6ErsChargesRemaining > 0)
+                ? 1.0
+                : 0.35;
+          const flagState: 'none' | 'yellow' | 'red' | 'green' =
+            raceStarted && simTimeMs < 2400
+              ? 'green'
+              : playerState.dyn.kerbIntensity > 0.6
+                ? 'yellow'
+                : 'none';
+          playerState.rig.wheelDashboard.update({
+            gear: gearDisplay,
+            speedKmh: Math.round(Math.abs(playerState.speed) * 3.6),
+            rpmRatio: rpmFrac,
+            lap: playerState.lap,
+            totalLaps: raceConfig.laps,
+            position: lastKnownPlayerPos,
+            totalCars: racers.length,
+            deltaMs: lastKnownDeltaMs,
+            ersRatio,
+            drsAvailable:
+              raceStarted &&
+              !playerState.finished &&
+              playerState.speed > 25 &&
+              (!ch6ErsFaultTriggered || ch6ErsChargesRemaining > 0),
+            drsActive: drsBoost > 0,
+            brakeBias: settingsRef.current.brakeBias ?? 56,
+            tyreCompound: activeTyre,
+            tyreWearPct: Math.round(tyrePct),
+            fuelPct: Math.round(fuelPct),
+            pitLimiter: isPitting,
+            flagState,
+            radioMessage: radioMessageRef.current,
+          });
+        }
+      }
 
       if (mode === 'Cockpit') {
-        const fwdX = Math.sin(camPlayerHeading);
-        const fwdZ = Math.cos(camPlayerHeading);
-        const shakeAmt =
+        playerState.rig.group.updateMatrixWorld(true);
+        const bodyMatWorld = playerState.rig.bodyPivot.matrixWorld;
+        const eyeSpec = playerCar.design.cockpit?.eyeOffset ?? [0, 0.71, -0.04];
+        const headMotionSetting = settingsRef.current.headMotion ?? 'Normal';
+        const hmMult = headMotionSetting === 'Off' ? 0 : headMotionSetting === 'Low' ? 0.45 : 1.0;
+
+        // Longitudinal & lateral g-force head movement + steering apex look-ahead
+        const longAccel = frameDt > 0.001 ? (playerState.speed - cockpitPrevSpeed) / frameDt : 0;
+        cockpitPrevSpeed = playerState.speed;
+        const latSteer = THREE.MathUtils.lerp(cockpitPrevSteer, steerInput, 1 - Math.exp(-10 * frameDt));
+        cockpitPrevSteer = latSteer;
+
+        const targetHeadZ = THREE.MathUtils.clamp(-longAccel * 0.0012, -0.022, 0.028) * hmMult;
+        const targetHeadX = THREE.MathUtils.clamp(-latSteer * speedNorm * 0.024, -0.026, 0.026) * hmMult;
+        const targetRoll = THREE.MathUtils.clamp(latSteer * speedNorm * 0.022, -0.024, 0.024) * hmMult;
+        const vibAmp =
           shakeEnabled && raceStarted
-            ? speedNorm * speedNorm * 0.004 + playerState.dyn.kerbIntensity * 0.014
+            ? (0.0008 + speedNorm * speedNorm * 0.0018 + playerState.dyn.kerbIntensity * 0.009) *
+              (hmMult > 0 ? hmMult : 0.4)
             : 0;
-        desiredCamPos.set(
-          camPlayerPos.x + fwdX * 0.15 + Math.sin(renderSimTimeMs * 0.08) * shakeAmt,
-          camPlayerPos.y + 0.92 + Math.cos(renderSimTimeMs * 0.11) * shakeAmt,
-          camPlayerPos.z + fwdZ * 0.15
+        const vibX = Math.sin(renderSimTimeMs * 0.085) * vibAmp * 0.55;
+        const vibY = Math.cos(renderSimTimeMs * 0.125) * vibAmp;
+
+        const headDamp = 1 - Math.exp(-12 * frameDt);
+        cockpitHeadX += (targetHeadX - cockpitHeadX) * headDamp;
+        cockpitHeadY += (vibY - cockpitHeadY) * headDamp;
+        cockpitHeadZ += (targetHeadZ - cockpitHeadZ) * headDamp;
+        cockpitHeadRoll += (targetRoll - cockpitHeadRoll) * headDamp;
+
+        // Look left/right/back + corner apex look-ahead
+        const shiftHeld = Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
+        const keyLookLeft = Boolean(keys['KeyJ'] || (shiftHeld && (keys['KeyA'] || keys['ArrowLeft'])));
+        const keyLookRight = Boolean(keys['KeyL'] || (shiftHeld && (keys['KeyD'] || keys['ArrowRight'])));
+        const keyLookBack = Boolean(keys['KeyV'] || cockpitLookBackRef.current || pad.lookBack);
+        let targetLookYaw = latSteer * 0.14 * hmMult + touchLookYawOffset;
+        if (keyLookBack) {
+          targetLookYaw = Math.PI;
+        } else if (keyLookLeft) {
+          targetLookYaw = 0.85;
+        } else if (keyLookRight) {
+          targetLookYaw = -0.85;
+        } else if (Math.abs(pad.lookX) > 0.02) {
+          targetLookYaw = -pad.lookX * 0.88;
+        }
+        cockpitLookYaw = lerpAngle(cockpitLookYaw, targetLookYaw, 1 - Math.exp(-14 * frameDt));
+
+        _cockpitEyeLocal.set(
+          eyeSpec[0] + cockpitHeadX + vibX,
+          eyeSpec[1] - 0.02 + cockpitHeadY + vibY,
+          eyeSpec[2] + cockpitHeadZ
         );
-        desiredLook.set(
-          camPlayerPos.x + fwdX * 18,
-          camPlayerPos.y + 0.72,
-          camPlayerPos.z + fwdZ * 18
+        const lookDist = 18;
+        _cockpitLookLocal.set(
+          _cockpitEyeLocal.x - Math.sin(cockpitLookYaw) * lookDist,
+          _cockpitEyeLocal.y - 1.55,
+          _cockpitEyeLocal.z - Math.cos(cockpitLookYaw) * lookDist
         );
-        camera.position.copy(desiredCamPos);
-        camera.lookAt(desiredLook);
+        _cockpitUpLocal.set(Math.sin(cockpitHeadRoll), Math.cos(cockpitHeadRoll), 0).normalize();
+
+        _cockpitEyeWorld.copy(_cockpitEyeLocal).applyMatrix4(bodyMatWorld);
+        _cockpitLookWorld.copy(_cockpitLookLocal).applyMatrix4(bodyMatWorld);
+        _cockpitUpWorld.copy(_cockpitUpLocal).transformDirection(bodyMatWorld);
+
+        camera.position.copy(_cockpitEyeWorld);
+        camera.up.copy(_cockpitUpWorld);
+        camera.lookAt(_cockpitLookWorld);
+
+        // Throttled low-res wing mirror render targets (~20 fps alternating left/right, disabled on Low)
+        if (!isLow && mirrorLeftTarget && mirrorRightTarget && mirrorLeftMat && mirrorRightMat) {
+          if (playerState.rig.mirrorLeftMesh && playerState.rig.mirrorLeftMesh.material !== mirrorLeftMat) {
+            playerState.rig.mirrorLeftMesh.material = mirrorLeftMat;
+          }
+          if (playerState.rig.mirrorRightMesh && playerState.rig.mirrorRightMesh.material !== mirrorRightMat) {
+            playerState.rig.mirrorRightMesh.material = mirrorRightMat;
+          }
+          if (now - lastMirrorUpdateMs >= 26) {
+            lastMirrorUpdateMs = now;
+            const side = nextMirrorSide === 0 ? -1 : 1;
+            const mirrorTarget = nextMirrorSide === 0 ? mirrorLeftTarget : mirrorRightTarget;
+            const mirrorCam = nextMirrorSide === 0 ? mirrorLeftCam : mirrorRightCam;
+            const mSpec = playerCar.design.cockpit?.mirrorOffset ?? [0.50, 0.62, -0.428];
+            _mirrorPosLocal.set(side * (mSpec[0] + 0.04), mSpec[1] + 0.01, mSpec[2] + 0.14);
+            _mirrorLookLocal.set(side * (mSpec[0] + 1.8), mSpec[1] - 0.08, mSpec[2] + 12.0);
+            _mirrorPosWorld.copy(_mirrorPosLocal).applyMatrix4(bodyMatWorld);
+            _mirrorLookWorld.copy(_mirrorLookLocal).applyMatrix4(bodyMatWorld);
+            _mirrorUpWorld.set(0, 1, 0).transformDirection(bodyMatWorld);
+
+            mirrorCam.position.copy(_mirrorPosWorld);
+            mirrorCam.up.copy(_mirrorUpWorld);
+            mirrorCam.lookAt(_mirrorLookWorld);
+
+            const prevTarget = renderer.getRenderTarget();
+            renderer.setRenderTarget(mirrorTarget);
+            renderer.clear();
+            renderer.render(scene, mirrorCam);
+            renderer.setRenderTarget(prevTarget);
+            nextMirrorSide = nextMirrorSide === 0 ? 1 : 0;
+          }
+        }
       } else {
+        camera.up.set(0, 1, 0);
         const headRate = mode === 'TV Pod' ? 22 : mode === 'Far Chase' ? 8.5 : 10.5;
         const lookRate = mode === 'TV Pod' ? 26 : 15;
         // Subtle corner look-ahead blending spline heading into target look point
@@ -3594,6 +3972,18 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       if (now - lastHudSync > 65) {
         lastHudSync = now;
         const frameMsNow = +(frameDt * 1000).toFixed(2);
+        if (timingDebugRef.current) {
+          const fmt = (ms: number) => {
+            const s = ms / 1000;
+            const m = Math.floor(s / 60);
+            const sec = Math.floor(s % 60);
+            const mil = Math.floor(ms % 1000);
+            return `${m}:${String(sec).padStart(2, '0')}.${String(mil).padStart(3, '0')}`;
+          };
+          const driftMs = raceClockMs - realRaceClockMs;
+          const fpsNow = frameDt > 0.0001 ? Math.round(1 / frameDt) : 0;
+          timingDebugRef.current.textContent = `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz) | ${fpsNow} FPS`;
+        }
         (window as unknown as Record<string, unknown>).__indusPerfStats = {
           quality: qualityPreset,
           triangles: renderer.info.render.triangles,
@@ -3704,6 +4094,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             ? playerLastCompletedSectorsMs
             : playerCurrentSectorsMs;
 
+        lastKnownDeltaMs = deltaMs;
+        lastKnownPlayerPos = playerPos;
+
+        dashDataRef.current.position = playerPos;
+        dashDataRef.current.totalRacers = totalRacers;
+        dashDataRef.current.tyreCompound = activeTyre;
+        dashDataRef.current.tyrePct = Math.round(tyrePct);
+        dashDataRef.current.fuelPct = Math.round(fuelPct);
+        dashDataRef.current.sector = playerCurrentSector;
+
         setTelemetry({
           speedKmh: Math.round(Math.abs(playerState.speed) * 3.6),
           rpmRatio,
@@ -3719,6 +4119,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           currentSector: playerCurrentSector,
           sectorTimesMs: displayedSectors,
           bestSectorsMs: playerBestSectorsMs,
+          overallBestSectorsMs: [...overallBestSectorsMs],
           gapAheadMs,
           ghostGapSec,
           ghostBestLapMs: ghostState ? ghostState.bestLapMs ?? ghostState.expectedLapMs : null,
@@ -3779,6 +4180,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('orientationchange', onOrientationPause);
       window.screen?.orientation?.removeEventListener?.('change', onOrientationPause);
+      renderer.domElement.removeEventListener('touchstart', onCockpitTouchStart);
+      renderer.domElement.removeEventListener('touchmove', onCockpitTouchMove);
+      renderer.domElement.removeEventListener('touchend', onCockpitTouchEnd);
+      renderer.domElement.removeEventListener('touchcancel', onCockpitTouchEnd);
+      mirrorLeftTarget?.dispose();
+      mirrorRightTarget?.dispose();
+      mirrorLeftMat?.dispose();
+      mirrorRightMat?.dispose();
+      playerState.rig.wheelDashboard?.dispose();
       smokeSystem.dispose();
       csm?.remove();
       csm?.dispose();
@@ -3838,6 +4248,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       className="race-canvas-root fixed inset-0 w-full bg-[#090A0C] overflow-hidden select-none"
     >
       <div ref={containerRef} className="race-canvas-root fixed inset-0 w-full h-full" />
+      {showTimingDebug && (
+        <div
+          ref={timingDebugRef}
+          className="pointer-events-none fixed top-2 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded bg-black/85 border border-cyan-400/50 font-mono-tech text-[11px] text-cyan-300 whitespace-nowrap"
+        >
+          SIM 0:00.000 | REAL 0:00.000 | DRIFT +0.0ms | STEPS 0 (120Hz)
+        </div>
+      )}
       <RaceHUD
         telemetry={telemetry}
         showMinimap={settings.showMinimap}
@@ -3847,6 +4265,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         touchControlOpacity={settings.touchControlOpacity ?? 45}
         touchLeftHanded={Boolean(settings.touchLeftHanded)}
         touchHaptics={settings.touchHaptics ?? true}
+        cockpitHud={settings.cockpitHud ?? 'Minimal'}
+        dashStyle={settings.dashStyle ?? 'Wrap-around'}
+        speedUnit={settings.speedUnit ?? 'kmh'}
+        dashDataRef={dashDataRef}
         manualTransmission={settings.transmissionMode === 'Manual'}
         touchStateRef={touchStateRef}
         countdownLights={countdownLights}
@@ -3901,6 +4323,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         onCycleCamera={() => {
           const idx = CAMERA_ORDER.indexOf(settings.cameraMode);
           onUpdateCameraMode(CAMERA_ORDER[(idx + 1) % CAMERA_ORDER.length]);
+        }}
+        onLookBackChange={(active) => {
+          cockpitLookBackRef.current = active;
         }}
       />
     </div>

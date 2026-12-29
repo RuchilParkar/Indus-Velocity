@@ -83,6 +83,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       rearWingStyle: 'standard',
       finStyle: 'shark-fin',
       wheelStyle: 'open-spoke',
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -136,6 +142,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       wheelStyle: 'aero-disc',
       hasNoseCanards: true,
       hasFloorWinglets: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -190,6 +202,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       wheelStyle: 'gold-lip',
       bodyVariant: 'verdant-twin-keel',
       hasTwinExhaust: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -241,6 +259,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       rearWingStyle: 'low-drag',
       finStyle: 'teardrop',
       wheelStyle: 'aero-disc',
+      cockpit: {
+        eyeOffset: [0, 0.705, -0.035],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -295,6 +319,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       wheelStyle: 'turbine',
       bodyVariant: 'mirage-arrow',
       hasFloorWinglets: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -347,6 +377,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       finStyle: 'v-tail',
       wheelStyle: 'turbine',
       hasFrontFenders: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -401,6 +437,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       wheelStyle: 'aero-disc',
       bodyVariant: 'cryo-fan',
       hasNoseCanards: true,
+      cockpit: {
+        eyeOffset: [0, 0.705, -0.035],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -452,6 +494,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       rearWingStyle: 'split-endplate',
       finStyle: 'shark-fin',
       wheelStyle: 'open-spoke',
+      cockpit: {
+        eyeOffset: [0, 0.715, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -507,6 +555,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       bodyVariant: 'fujin-duckbill',
       hasFrontFenders: true,
       hasFloorWinglets: true,
+      cockpit: {
+        eyeOffset: [0, 0.715, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -559,6 +613,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       finStyle: 't-wing',
       wheelStyle: 'gold-lip',
       hasTwinExhaust: true,
+      cockpit: {
+        eyeOffset: [0, 0.715, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -614,6 +674,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       bodyVariant: 'corsaro-corsa',
       hasFloorWinglets: true,
       hasNoseCanards: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -666,6 +732,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       finStyle: 'shark-fin',
       wheelStyle: 'open-spoke',
       hasFloorWinglets: true,
+      cockpit: {
+        eyeOffset: [0, 0.705, -0.035],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -720,6 +792,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       hasNoseCanards: true,
       hasFloorWinglets: true,
       hasTwinExhaust: true,
+      cockpit: {
+        eyeOffset: [0, 0.71, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -777,6 +855,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       hasNoseCanards: true,
       hasFloorWinglets: true,
       hasTwinExhaust: true,
+      cockpit: {
+        eyeOffset: [0, 0.715, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'open',
+        mirrorOffset: [0.50, 0.62, -0.428],
+      },
     },
   },
   {
@@ -834,6 +918,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       hasTwinExhaust: true,
       hasNoseCanards: true,
       isHyperPrototype: true,
+      cockpit: {
+        eyeOffset: [0, 0.72, -0.06],
+        wheelOffset: [0, 0.57, -0.36],
+        haloStyle: 'canopy',
+        mirrorOffset: [0.56, 0.67, -0.428],
+      },
     },
   },
   {
@@ -892,6 +982,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       hasTwinExhaust: true,
       hasNoseCanards: true,
       isHadesPrototype: true,
+      cockpit: {
+        eyeOffset: [0, 0.725, -0.04],
+        wheelOffset: [0, 0.565, -0.34],
+        haloStyle: 'canopy',
+        mirrorOffset: [0.53, 0.65, -0.43],
+      },
     },
   },
   {
@@ -950,6 +1046,12 @@ export const FORMULA_CARS: FormulaCar[] = [
       hasTwinExhaust: true,
       hasNoseCanards: true,
       isAuroraSignature: true,
+      cockpit: {
+        eyeOffset: [0, 0.725, -0.04],
+        wheelOffset: [0, 0.56, -0.335],
+        haloStyle: 'crane',
+        mirrorOffset: [0.53, 0.65, -0.43],
+      },
     },
   },
 ];
