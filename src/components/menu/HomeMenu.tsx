@@ -115,26 +115,28 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
           }}
         >
           <div className="flex items-center justify-between gap-2 text-sm font-medium" style={{ color: heroSubInk }}>
-            <span>Season 2026 · {selectedCar.team}</span>
+            <span>Precision. Speed. Dominance.</span>
             <span className="font-mono-tech text-xs">
               {driverName} · Lv {driverLevel}
             </span>
           </div>
 
-          <h1 className="mt-2 font-poster font-black uppercase leading-[0.82] tracking-[-0.02em] text-[64px] text-right">
-            <span className="block" style={{ color: heroInk, textShadow: '4px 4px 0 #0b0c10' }}>
-              INDUS
+          <h1 className="mt-2 font-poster font-black uppercase leading-[0.84] tracking-[-0.02em] text-[clamp(3.6rem,17vw,4.75rem)] text-right whitespace-nowrap">
+            <span style={{ color: heroInk, textShadow: '4px 4px 0 #0b0c10' }}>
+              VELOCE{' '}
             </span>
             <span
-              className="block"
               style={{
                 color: secondWordColor,
                 textShadow: isLightHero ? '4px 4px 0 #f2efe9' : '4px 4px 0 #0b0c10',
               }}
             >
-              VELOCITY
+              X
             </span>
           </h1>
+          <div className="mt-1 text-right font-mono-tech text-xs font-bold" style={{ color: heroSubInk }}>
+            Season 2026 · #{selectedCar.number} {selectedCar.team}
+          </div>
         </div>
 
         {/* Diagonal yellow seam rule */}
@@ -259,7 +261,7 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
             ))}
           </nav>
 
-          {/* RIGHT ZONE: Calm Hero Field framing "INDUS VELOCITY" */}
+          {/* RIGHT ZONE: Calm Hero Field framing "VELOCE X" */}
           <div className="flex-1 min-w-0 h-full flex flex-col justify-between items-end text-right py-2 pr-4 xl:pr-8">
             {/* Top-Right Quiet Campaign & Driver Link */}
             <div className="flex items-center gap-6 text-base font-medium" style={{ color: heroSubInk }}>
@@ -284,18 +286,25 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
 
             {/* Center-Right: Clean Hero Title in Open Space */}
             <div className="my-auto max-w-full">
-              <p className="font-body text-base font-semibold mb-3" style={{ color: heroSubInk }}>
+              <p className="font-body text-base font-semibold mb-2" style={{ color: heroSubInk }}>
                 Season 2026 · {selectedCar.team}
               </p>
 
-              <h1 className="font-poster font-black uppercase leading-[0.8] tracking-[-0.02em] text-[clamp(6.4rem,10.8vw,12rem)] select-none">
-                <span className="block" style={{ color: heroInk, textShadow: wordShadow }}>
-                  INDUS
+              <h1 className="font-poster font-black uppercase leading-[0.82] tracking-[-0.02em] text-[clamp(6.2rem,11.6vw,13.5rem)] select-none whitespace-nowrap">
+                <span style={{ color: heroInk, textShadow: wordShadow }}>
+                  VELOCE{' '}
                 </span>
-                <span className="block" style={{ color: secondWordColor, textShadow: wordShadow }}>
-                  VELOCITY
+                <span style={{ color: secondWordColor, textShadow: wordShadow }}>
+                  X
                 </span>
               </h1>
+
+              <p
+                className="mt-4 font-body text-lg xl:text-xl font-bold tracking-wide"
+                style={{ color: heroInk }}
+              >
+                Precision. Speed. Dominance.
+              </p>
             </div>
 
             {/* Bottom-Right Quiet Specs Line */}

@@ -158,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center gap-2.5">
                 <User className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
                 <h2 className="font-display text-lg font-semibold text-[#F4F5F7]">
-                  Driver profile
+                  Veloce X · Driver profile
                 </h2>
               </div>
               <span className="text-[11px] text-[#6E7685]">Saved on this device</span>

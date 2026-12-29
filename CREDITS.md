@@ -11,7 +11,7 @@
 - **Tailwind CSS / Vite / TypeScript** — MIT / Apache-2.0 Licenses
 
 ## Original Assets
-- All car models, liveries, driver portraits, procedural asphalt/foliage/crowd textures, story scripts, and Web Audio synthesizers are original works created for Indus Velocity. No third-party trademarked F1 team names or logos are used.
+- All car models, liveries, driver portraits, procedural asphalt/foliage/crowd textures, story scripts, and Web Audio synthesizers are original works created for Veloce X. No third-party trademarked F1 team names or logos are used.
 
 ## Ultra Graphics CC0 Assets (`public/assets/ultra/`)
 

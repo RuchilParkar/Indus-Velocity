@@ -121,10 +121,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           />
           <span
             className={`font-poster font-black tracking-tight uppercase text-[#f2efe9] leading-none truncate group-hover:text-[#ffe600] transition-colors ${
-              isCompact ? 'text-xl' : 'text-3xl'
+              isCompact ? 'text-2xl' : 'text-3xl'
             }`}
           >
-            INDUS VELOCITY
+            VELOCE <span className="text-[#ffe600]">X</span>
           </span>
         </button>
 

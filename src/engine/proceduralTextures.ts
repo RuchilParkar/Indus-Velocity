@@ -661,7 +661,7 @@ export function getCatchFenceTexture(quality: GraphicsQuality, anisotropy = 4): 
 }
 
 const SPONSOR_DEFS: Array<{ bg: string; fg: string; accent: string; title: string; sub: string }> = [
-  { bg: '#0f172a', fg: '#f8fafc', accent: '#e10600', title: 'INDUS VELOCITY', sub: 'CHAMPIONSHIP SERIES' },
+  { bg: '#0f172a', fg: '#f8fafc', accent: '#e10600', title: 'VELOCE X', sub: 'PRECISION · SPEED · DOMINANCE' },
   { bg: '#18181b', fg: '#f8fafc', accent: '#14b8a6', title: 'VORTEX CARBON', sub: 'AERO COMPOSITES' },
   { bg: '#0b192c', fg: '#f8fafc', accent: '#f59e0b', title: 'APEX TURBO OIL', sub: 'ZERO-FRICTION LABS' },
   { bg: '#1a1114', fg: '#f8fafc', accent: '#fb923c', title: 'HALO TELEMETRY', sub: 'PRECISIONTIMING' },

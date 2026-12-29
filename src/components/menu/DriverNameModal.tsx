@@ -30,13 +30,13 @@ export const DriverNameModal: React.FC<DriverNameModalProps> = ({ initialName, o
         <div>
           <div className="flex items-center gap-2 text-xs font-medium text-[#A1A7B3]">
             <UserCheck className="w-4 h-4 text-[#E10600]" strokeWidth={1.5} />
-            <span>Super License Registration</span>
+            <span>Veloce X · Super License Registration</span>
           </div>
           <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
             Enter your driver name
           </h2>
           <p className="text-xs text-[#8E95A3] mt-1.5 leading-relaxed">
-            Saved locally on this device for your career story, grid entry, and race scoreboards.
+            Precision. Speed. Dominance. Saved locally on this device for your career story, grid entry, and race scoreboards.
           </p>
         </div>
 

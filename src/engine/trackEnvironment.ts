@@ -467,7 +467,7 @@ export function buildTrackEnvironment(params: {
       ledCtx.fillRect(0, 0, 512, 64);
       ledCtx.fillStyle = '#c9a227';
       ledCtx.font = 'bold 28px monospace';
-      ledCtx.fillText('SOLARIS GP  ·  EREBUS MOTORSPORT  ·  INDUS VELOCITY', 16, 42);
+      ledCtx.fillText('SOLARIS GP  ·  EREBUS MOTORSPORT  ·  VELOCE X', 16, 42);
     }
     ledTex = new THREE.CanvasTexture(ledCanvas);
     ledTex.wrapS = THREE.RepeatWrapping;

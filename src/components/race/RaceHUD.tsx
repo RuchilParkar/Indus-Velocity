@@ -1112,7 +1112,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           <div className="paddock-panel w-full max-w-sm p-6 border-t-2 border-t-[#E10600]">
             <div className="flex items-center gap-2 text-xs text-[#A1A7B3]">
               <Pause className="w-4 h-4 text-[#8E95A3]" strokeWidth={1.5} />
-              <span>Session paused</span>
+              <span>Veloce X · Session paused</span>
             </div>
             <h2 className="font-display text-2xl font-semibold text-[#F4F5F7] mt-1">
               {trackName}
@@ -1497,6 +1497,9 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 {/* Header */}
                 <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-white/[0.08] shrink-0">
                   <div>
+                    <div className="text-[10px] font-mono-tech uppercase tracking-wider text-[#A1A7B3] mb-0.5">
+                      Veloce X · Precision. Speed. Dominance.
+                    </div>
                     <h2 className="font-display text-lg md:text-2xl font-semibold text-[#F4F5F7]">
                       {storyChapter ? storyChapter.trackDisplayName : trackName} — Official Scoreboard
                     </h2>
