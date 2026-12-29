@@ -293,10 +293,40 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   const tyreRingCirc = 2 * Math.PI * tyreRingRadius;
   const tyreRingDash = tyreRingCirc * (1 - telemetry.tyrePct / 100);
 
-  const minimapPolygonPoints = useMemo(
-    () => telemetry.minimapPoints.map((p) => `${p.x},${p.y}`).join(' '),
-    [telemetry.minimapPoints]
-  );
+  const minimapSectors = useMemo(() => {
+    const pts = telemetry.minimapPoints;
+    if (pts.length < 6) {
+      return {
+        full: pts.map((p) => `${p.x},${p.y}`).join(' '),
+        s1: '',
+        s2: '',
+        s3: '',
+        sfLine: null as { x1: number; y1: number; x2: number; y2: number } | null,
+      };
+    }
+    const n = pts.length;
+    const i1 = Math.floor(n / 3);
+    const i2 = Math.floor((2 * n) / 3);
+    const toStr = (arr: Array<{ x: number; y: number }>) => arr.map((p) => `${p.x},${p.y}`).join(' ');
+    const s1 = toStr(pts.slice(0, i1 + 1));
+    const s2 = toStr(pts.slice(i1, i2 + 1));
+    const s3 = toStr([...pts.slice(i2), pts[0]]);
+    // Perpendicular start/finish tick at pts[0]
+    const p0 = pts[0];
+    const p1 = pts[1];
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * 0.048;
+    const ny = (dx / len) * 0.048;
+    return {
+      full: toStr(pts),
+      s1,
+      s2,
+      s3,
+      sfLine: { x1: p0.x - nx, y1: p0.y - ny, x2: p0.x + nx, y2: p0.y + ny },
+    };
+  }, [telemetry.minimapPoints]);
 
   return (
     <div
@@ -500,12 +530,25 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 >
                   <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
                     <polygon
-                      points={minimapPolygonPoints}
+                      points={minimapSectors.full}
                       fill="none"
-                      stroke="rgba(255,255,255,0.28)"
-                      strokeWidth="0.05"
+                      stroke="#090b10"
+                      strokeWidth="0.09"
                       strokeLinejoin="round"
                     />
+                    <polyline points={minimapSectors.s1} fill="none" stroke="#38bdf8" strokeWidth="0.036" strokeLinejoin="round" />
+                    <polyline points={minimapSectors.s2} fill="none" stroke="#facc15" strokeWidth="0.036" strokeLinejoin="round" />
+                    <polyline points={minimapSectors.s3} fill="none" stroke="#f43f5e" strokeWidth="0.036" strokeLinejoin="round" />
+                    {minimapSectors.sfLine && (
+                      <line
+                        x1={minimapSectors.sfLine.x1}
+                        y1={minimapSectors.sfLine.y1}
+                        x2={minimapSectors.sfLine.x2}
+                        y2={minimapSectors.sfLine.y2}
+                        stroke="#ffffff"
+                        strokeWidth="0.025"
+                      />
+                    )}
                     {telemetry.isRealRace &&
                       telemetry.pitDots.map((pDot, idx) => (
                         <rect
@@ -952,26 +995,73 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           {/* Bottom Bar: Standard Desktop + Gamepad HUD */}
           <div className="flex items-end justify-between gap-4">
             {showMinimap && telemetry.minimapPoints.length > 0 ? (
-              <div className="paddock-panel p-3 w-36 h-36">
+              <div className="rounded-xl bg-[#0b0d12]/75 backdrop-blur-sm border border-white/[0.08] p-3 w-40 h-40">
                 <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
+                  {/* Dark asphalt road casing */}
                   <polygon
-                    points={minimapPolygonPoints}
+                    points={minimapSectors.full}
                     fill="none"
-                    stroke="rgba(255,255,255,0.24)"
-                    strokeWidth="0.045"
+                    stroke="#090b10"
+                    strokeWidth="0.085"
                     strokeLinejoin="round"
                   />
+                  {/* Subtle kerb outline */}
+                  <polygon
+                    points={minimapSectors.full}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.16)"
+                    strokeWidth="0.056"
+                    strokeLinejoin="round"
+                  />
+                  {/* Sector-colored racing lines (S1 cyan, S2 amber, S3 rose) */}
+                  <polyline
+                    points={minimapSectors.s1}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth="0.032"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  <polyline
+                    points={minimapSectors.s2}
+                    fill="none"
+                    stroke="#facc15"
+                    strokeWidth="0.032"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  <polyline
+                    points={minimapSectors.s3}
+                    fill="none"
+                    stroke="#f43f5e"
+                    strokeWidth="0.032"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  {/* Start/Finish line marker */}
+                  {minimapSectors.sfLine && (
+                    <line
+                      x1={minimapSectors.sfLine.x1}
+                      y1={minimapSectors.sfLine.y1}
+                      x2={minimapSectors.sfLine.x2}
+                      y2={minimapSectors.sfLine.y2}
+                      stroke="#ffffff"
+                      strokeWidth="0.022"
+                      strokeLinecap="round"
+                    />
+                  )}
                   {telemetry.isRealRace &&
                     telemetry.pitDots.map((pDot, idx) => (
                       <rect
                         key={`pit-${idx}`}
-                        x={pDot.x - 0.024}
-                        y={pDot.y - 0.024}
-                        width="0.048"
-                        height="0.048"
+                        x={pDot.x - 0.022}
+                        y={pDot.y - 0.022}
+                        width="0.044"
+                        height="0.044"
+                        rx="0.008"
                         fill="#FACC15"
-                        stroke="#0A0B0E"
-                        strokeWidth="0.01"
+                        stroke="#090b10"
+                        strokeWidth="0.012"
                       />
                     ))}
                   {telemetry.racerDots.map((dot, i) => (
@@ -979,10 +1069,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       key={i}
                       cx={dot.x}
                       cy={dot.y}
-                      r={dot.isPlayer ? 0.045 : 0.03}
+                      r={dot.isPlayer ? 0.046 : 0.028}
                       fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
-                      stroke="#0A0B0E"
-                      strokeWidth="0.012"
+                      stroke={dot.isPlayer ? '#FFFFFF' : '#090B10'}
+                      strokeWidth={dot.isPlayer ? 0.014 : 0.01}
                     />
                   ))}
                 </svg>
