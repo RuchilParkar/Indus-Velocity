@@ -16,7 +16,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import { TYRE_COMPOUNDS } from '../../data/cars';
+import { ALL_TYRE_COMPOUNDS, TYRE_COMPOUNDS } from '../../data/cars';
 import { getSpeakerVisualMeta, NR_CHARACTER_PROFILE } from '../../data/characters';
 import { HelmetBadgeSvg } from '../story/HelmetBadgeSvg';
 import { StoryCutsceneModal } from '../story/StoryCutsceneModal';
@@ -38,6 +38,7 @@ import {
   TouchControlSize,
   TouchSteeringMode,
   TyreCompound,
+  WeatherMode,
 } from '../../types/game';
 import { formatRaceTime } from '../../utils/formatTime';
 import { useConnectedGamepad } from '../../input/gamepad';
@@ -88,6 +89,17 @@ export interface RaceTelemetry {
   fuelPct: number;
   tyrePct: number;
   tyreCompound: TyreCompound;
+  wheelTempsC?: [number, number, number, number];
+  wheelWearPct?: [number, number, number, number];
+  tyreCliffWarning?: boolean;
+  tyreBlistering?: boolean;
+  tyrePunctureWheel?: number | null;
+  slowPitStop?: boolean;
+  weatherMode?: WeatherMode;
+  rainIntensity?: number;
+  trackWetness?: number;
+  weatherForecast?: string | null;
+  trackTempC?: number;
   isPitting: boolean;
   pitProgress: number;
   pitStopsDone: number;
@@ -340,6 +352,56 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         <span>Landscape view gives you the best racing experience.</span>
       </div>
 
+      {/* Lens Raindrops, Wiper-Sweep & Fogged Mirror Vignette */}
+      {!results && ((telemetry.rainIntensity ?? 0) > 0.08 || telemetry.weatherMode === 'Fog') && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+          style={{
+            opacity: Math.min(0.75, Math.max(0.18, telemetry.rainIntensity ?? 0.28)),
+          }}
+        >
+          {(telemetry.rainIntensity ?? 0) > 0.08 && (
+            <svg className="w-full h-full" preserveAspectRatio="none" viewBox="0 0 100 100">
+              <defs>
+                <radialGradient id="rain-drop-g" cx="35%" cy="35%" r="65%">
+                  <stop offset="0%" stopColor="rgba(255,255,255,0.65)" />
+                  <stop offset="65%" stopColor="rgba(186,230,253,0.18)" />
+                  <stop offset="100%" stopColor="rgba(148,163,184,0)" />
+                </radialGradient>
+              </defs>
+              {[
+                [12, 18, 0.9],
+                [24, 62, 1.1],
+                [38, 28, 0.75],
+                [52, 74, 1.0],
+                [67, 21, 0.85],
+                [79, 55, 1.15],
+                [88, 34, 0.8],
+                [16, 81, 0.95],
+                [44, 48, 0.7],
+                [61, 86, 1.05],
+                [92, 72, 0.9],
+              ].map(([cx, cy, r], i) => (
+                <circle key={i} cx={cx} cy={cy} r={r} fill="url(#rain-drop-g)" />
+              ))}
+            </svg>
+          )}
+          {telemetry.cameraMode === 'Cockpit' &&
+            (telemetry.weatherMode === 'Heavy Rain' ||
+              telemetry.weatherMode === 'Thunderstorm' ||
+              telemetry.weatherMode === 'Fog') && (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'radial-gradient(ellipse at center, transparent 58%, rgba(203,213,225,0.22) 100%)',
+                }}
+              />
+            )}
+        </div>
+      )}
+
       {showTouchControls ? (
         <>
           {/* MOBILE LANDSCAPE TOP BAR (Slim 3-zone layout) */}
@@ -408,6 +470,30 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       {compoundInfo.short}
                     </span>
                   </div>
+                </div>
+              )}
+
+              {telemetry.weatherMode && (
+                <div
+                  data-testid="hud-weather-pill"
+                  className="paddock-panel px-2.5 sm:px-3 py-1.5 flex flex-col justify-center"
+                >
+                  <div className="flex items-center gap-2 text-[10px] font-mono-tech">
+                    <span className="uppercase font-bold text-[#7eeeff]">
+                      {telemetry.weatherMode}
+                    </span>
+                    <span className="text-[#8E95A3]">
+                      WET {Math.round((telemetry.trackWetness ?? 0) * 100)}%
+                    </span>
+                    {telemetry.trackTempC !== undefined && (
+                      <span className="text-[#cbd5e1]">{telemetry.trackTempC}°C</span>
+                    )}
+                  </div>
+                  {telemetry.weatherForecast && (
+                    <div className="text-[9px] font-mono-tech text-[#fbbf24] mt-0.5">
+                      {telemetry.weatherForecast}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -664,8 +750,8 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     style={{ width: `${Math.round(telemetry.pitProgress * 100)}%` }}
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp) => {
+                <div className="grid grid-cols-4 gap-1.5">
+                  {ALL_TYRE_COMPOUNDS.map((comp) => {
                     const cInfo = TYRE_COMPOUNDS[comp];
                     const selected = telemetry.tyreCompound === comp;
                     return (
@@ -673,19 +759,18 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                         key={comp}
                         type="button"
                         onClick={() => onSelectPitTyre(comp)}
-                        className={`touch-control h-12 rounded-xl border flex items-center justify-center gap-2 text-xs font-semibold ${
+                        className={`touch-control h-11 rounded-xl border flex items-center justify-center gap-1.5 text-[10px] font-semibold ${
                           selected
                             ? 'bg-[#1D202A] border-white text-white'
                             : 'bg-[#14171E] border-white/15 text-[#D1D5DB]'
                         }`}
                       >
                         <span
-                          className="w-4 h-4 rounded-full text-[9px] font-mono-tech font-bold text-[#0A0B0E] inline-flex items-center justify-center"
+                          className="w-4 h-4 rounded-full text-[8px] font-mono-tech font-bold text-[#0A0B0E] inline-flex items-center justify-center"
                           style={{ backgroundColor: cInfo.color }}
                         >
                           {cInfo.short}
                         </span>
-                        <span>{comp}</span>
                       </button>
                     );
                   })}
@@ -779,6 +864,30 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
               </div>
 
+              {telemetry.weatherMode && (
+                <div
+                  data-testid="hud-weather-pill"
+                  className="paddock-panel px-2.5 sm:px-3 py-1.5 flex flex-col justify-center"
+                >
+                  <div className="flex items-center gap-2 text-[10px] font-mono-tech">
+                    <span className="uppercase font-bold text-[#7eeeff]">
+                      {telemetry.weatherMode}
+                    </span>
+                    <span className="text-[#8E95A3]">
+                      WET {Math.round((telemetry.trackWetness ?? 0) * 100)}%
+                    </span>
+                    {telemetry.trackTempC !== undefined && (
+                      <span className="text-[#cbd5e1]">{telemetry.trackTempC}°C</span>
+                    )}
+                  </div>
+                  {telemetry.weatherForecast && (
+                    <div className="text-[9px] font-mono-tech text-[#fbbf24] mt-0.5">
+                      {telemetry.weatherForecast}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {telemetry.ghostActive && telemetry.ghostGapSec !== null && (
                 <div
                   data-testid="hades-ghost-gap-pill"
@@ -848,6 +957,48 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       style={{ width: `${telemetry.tyrePct}%` }}
                     />
                   </div>
+
+                  {/* Per-wheel temperature & wear status */}
+                  {telemetry.wheelTempsC && telemetry.wheelWearPct && (
+                    <div className="grid grid-cols-4 gap-1 mt-2 pt-1.5 border-t border-white/10">
+                      {(['FL', 'FR', 'RL', 'RR'] as const).map((lbl, wIdx) => {
+                        const t = Math.round(telemetry.wheelTempsC![wIdx]);
+                        const w = Math.round(telemetry.wheelWearPct![wIdx]);
+                        const isPunc = telemetry.tyrePunctureWheel === wIdx;
+                        const tCol = isPunc
+                          ? 'border-[#e10600] text-[#e10600]'
+                          : t > compoundInfo.optTempMax + 4
+                            ? 'border-red-500/70 text-red-400'
+                            : t >= compoundInfo.optTempMin
+                              ? 'border-emerald-500/60 text-emerald-300'
+                              : 'border-sky-500/60 text-sky-300';
+                        return (
+                          <div
+                            key={lbl}
+                            className={`bg-black/40 border ${tCol} px-1 py-0.5 text-center font-mono-tech text-[9px] leading-tight`}
+                          >
+                            <div className="text-[8px] text-[#8e95a3]">{lbl}</div>
+                            <div>{isPunc ? 'FLAT' : `${t}°`}</div>
+                            <div className="text-[8px] text-[#cbd5e1]">{w}%</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {(telemetry.tyrePunctureWheel !== null && telemetry.tyrePunctureWheel !== undefined) ? (
+                    <div className="mt-1.5 text-[10px] font-mono-tech font-bold text-[#e10600] uppercase">
+                      PUNCTURE — BOX NOW
+                    </div>
+                  ) : telemetry.tyreCliffWarning ? (
+                    <div className="mt-1.5 text-[10px] font-mono-tech font-bold text-amber-400 uppercase">
+                      TYRE CLIFF REACHED
+                    </div>
+                  ) : telemetry.tyreBlistering ? (
+                    <div className="mt-1.5 text-[10px] font-mono-tech font-bold text-rose-400 uppercase">
+                      BLISTERING / OVERHEAT
+                    </div>
+                  ) : null}
                 </div>
               )}
             </div>
@@ -876,12 +1027,12 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               })()}
 
               {telemetry.isPitting && (
-                <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-80">
+                <div className="pointer-events-auto paddock-panel px-4 py-3 border-t-2 border-t-[#E10600] w-96">
                   <div className="flex items-center justify-between text-xs">
                     <span className="flex items-center gap-1.5 font-medium text-[#F4F5F7]">
                       <Wrench className="w-3.5 h-3.5 text-[#E10600]" strokeWidth={1.5} />
                       {telemetry.activePitId
-                        ? `Pit 0${telemetry.activePitId} · Refuelling & tyres`
+                        ? `Pit 0${telemetry.activePitId} · ${telemetry.slowPitStop ? 'SLOW STOP!' : 'Refuelling & tyres'}`
                         : 'Refuelling & tyres'}
                     </span>
                     <span className="font-mono-tech text-[#A1A7B3]">
@@ -896,24 +1047,24 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     />
                   </div>
 
-                  <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                    {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((comp, idx) => {
+                  <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+                    {ALL_TYRE_COMPOUNDS.map((comp, idx) => {
                       const cInfo = TYRE_COMPOUNDS[comp];
                       return (
                         <button
                           key={comp}
                           type="button"
                           onClick={() => onSelectPitTyre(comp)}
-                          className="h-7 px-2 rounded bg-[#14171E] hover:bg-[#1E222D] border border-white/[0.1] text-[11px] font-medium text-[#F4F5F7] flex items-center justify-center gap-1 cursor-pointer"
+                          className="h-7 px-1.5 rounded bg-[#14171E] hover:bg-[#1E222D] border border-white/[0.1] text-[10px] font-medium text-[#F4F5F7] flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <span
-                            className="w-3 h-3 rounded-full text-[8px] font-mono-tech font-semibold text-[#0A0B0E] inline-flex items-center justify-center"
+                            className="w-3.5 h-3.5 rounded-full text-[7px] font-mono-tech font-bold text-[#0A0B0E] inline-flex items-center justify-center shrink-0"
                             style={{ backgroundColor: cInfo.color }}
                           >
                             {cInfo.short}
                           </span>
-                          <span>
-                            {idx + 1}. {comp}
+                          <span className="truncate">
+                            {idx + 1}.{cInfo.short}
                           </span>
                         </button>
                       );

@@ -192,7 +192,7 @@ export const UNDERWORLD_TRIALS: StoryChapter[] = [
     bonusRs: 700000,
     ghostPaceFactor: 1.05,
     hardAi: true,
-    weather: 'wet',
+    weather: 'Rain',
     mandatoryPitStops: 1,
     conditionBadge: 'Wet 0.8x grip · 1 mandatory pit stop · Target Top 3',
     introDialogue: [],

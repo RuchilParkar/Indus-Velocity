@@ -9,7 +9,7 @@
 ## Features
 
 ### 1. Game Modes & Narrative Campaign
-- **Quick & Custom Race (`Grand Prix` & `Real Race`)**: Pick any unlocked car, circuit, time of day (`Morning`, `Afternoon`, `Evening`), lap count (`1`, `3`, `5`, `10`), grid size (`2`–`8` cars), AI difficulty, and starting tyre compound (`Soft`, `Medium`, `Hard`).
+- **Quick & Custom Race (`Grand Prix` & `Real Race`)**: Pick any unlocked car, circuit, time of day (`Morning`, `Afternoon`, `Evening`), weather (`Clear`, `Cloudy`, `Overcast`, `Light Drizzle`, `Rain`, `Heavy Rain`, `Thunderstorm`, `Fog`, `Night Rain`, `Random`, or `Dynamic`), lap count (`1`, `3`, `5`, `10`), grid size (`2`–`8` cars), AI difficulty, and starting tyre compound (`Super Soft`, `Soft`, `Medium`, `Hard`, `Endurance Hard`, `Intermediate`, `Full Wet`).
 - **Story Mode — *Out of the Underworld*** (`9` nodes): Follow `#27 NR` (Solaris Racing) against `#1 Hades` across scripted narrative races, team-offer decisions, wet-weather rescues, pit strategy calls, and the Styx finale:
   - **Prologue — *The Gate*** (`Valdora Circuit`): `+Rs 25,000`
   - **Chapter 1 — *Lights Out*** (`Ashford Park`): Podium target + lead-a-lap bonus · `+Rs 85,000`
@@ -20,7 +20,9 @@
   - **Chapter 6 — *Valdora*** (`Championship Finale`): Styx outside overtake + unlocks `Hades Underworld GT` · `+Rs 1,250,000`
   - **Epilogue — *Above Ground*** & **Post-Credits Scene**
 - **Underworld Trials** (`10` challenge rounds unlocked after clearing the Story campaign): Escalating time/grid challenges against clean-line Hades Ghost runs and solid Hades AI.
-- **Real Race Pit Strategy**: Adds live fuel burn, compound-dependent tyre grip/wear (`Soft`, `Medium`, `Hard`), and **7 trackside pit stations** with crew mechanics, wheel-gun sound effects, and live compound switching.
+- **Real Race Pit Strategy**: Adds live fuel burn, 7-compound tyre thermodynamics (surface/core temp, blistering, degradation cliff, flat spots, punctures), optional mandatory two-compound rule, and **7 trackside pit stations** with crew mechanics, wheel-gun sound effects, slow-stop risk, and live compound switching.
+- **Dynamic Weather & Track Wetness**: Multi-minute transitions with HUD forecast, 32-section track wetness (drying faster on the racing line), standing-water puddles/aquaplaning, rain-scaled braking, spray wake downforce loss, wind-angled rain streaks, thunderstorm lightning + thunder, clearing rainbows, and lens raindrops.
+- **Graphics & Weather Quality (`F3` Debug Overlay)**: Configurable `Low`–`Ultra` graphics presets plus `Weather quality` (`Off`, `Low`, `High`). Press `F3` in-race to toggle the live simulation clock, track wetness, rain intensity, track temperature, and 4-wheel tyre temperature overlay.
 - **High-Resolution Lap & Sector Timing**: Wall-clock sector splits (`S1`/`S2`/`S3`), sub-step finish-line crossing interpolation, live delta-to-best traces, and saved per-track/per-car records.
 - **Podium Scoreboard & Driver Profile**: Onboarding license registration on first launch, local `localStorage` career persistence, driver level progression, helmet livery customization, and classification/payout results.
 

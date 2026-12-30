@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CircuitTrack, GraphicsQuality, TimeOfDay, TrackBiome, WeatherMode } from '../types/game';
+import { CircuitTrack, GraphicsQuality, LegacyWeatherFlag, TimeOfDay, TrackBiome } from '../types/game';
 import { TrackSurfaceType } from './carPhysics';
 import {
   clampAnisotropy,
@@ -62,6 +62,7 @@ export interface BuiltTrack {
   skyTexture: THREE.Texture;
   skyDome?: THREE.Mesh;
   sunHalo?: THREE.Sprite;
+  asphaltMat: THREE.MeshStandardMaterial;
   standPositions: THREE.Vector3[];
   classifySurface: (sIdx: number, lateralSigned: number) => TrackSurfaceType;
   getBarrierLimit: (sIdx: number, side: 1 | -1) => number | null;
@@ -740,7 +741,7 @@ function createSegmentedWallGeometry(
 export interface TrackBuildOptions {
   isMobile?: boolean;
   quality?: GraphicsQuality;
-  weather?: WeatherMode;
+  weather?: LegacyWeatherFlag;
 }
 
 export function buildCircuitTrack(
@@ -754,7 +755,7 @@ export function buildCircuitTrack(
   const group = new THREE.Group();
   const isMobile = Boolean(options?.isMobile);
   const quality: GraphicsQuality = options?.quality ?? (isMobile ? 'Low' : 'Medium');
-  const weather: WeatherMode = options?.weather ?? 'dry';
+  const weather: LegacyWeatherFlag = options?.weather ?? 'dry';
   const ultraMonza = isMonzaUltra(track.id, quality);
   const anisotropy = clampAnisotropy(maxAnisotropy, isMobile, quality);
 
@@ -2796,6 +2797,7 @@ diffuseColor.rgb *= mix( vec3(1.0), kerbGrain * 1.15, 0.42 );`
     skyTexture: skyTex,
     skyDome,
     sunHalo,
+    asphaltMat,
     standPositions: trackEnv.standPositions,
     classifySurface,
     getBarrierLimit,

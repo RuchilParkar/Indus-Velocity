@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Flag, Fuel, Map, Play, Sun, Sunrise, Sunset, Wrench } from 'lucide-react';
-import { TYRE_COMPOUNDS, getUpgradedCarSpecs } from '../../data/cars';
+import { ALL_TYRE_COMPOUNDS, TYRE_COMPOUNDS, getUpgradedCarSpecs } from '../../data/cars';
+import { ALL_WEATHER_MODES, WEATHER_PRESETS } from '../../data/weather';
 import {
   CarUpgrades,
   CircuitTrack,
@@ -11,6 +12,7 @@ import {
   RaceConfig,
   TimeOfDay,
   TyreCompound,
+  WeatherSelection,
 } from '../../types/game';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
 import { Button, Chip, Panel, StatBar } from '../ui';
@@ -27,8 +29,10 @@ interface PlayViewProps {
   onSetDifficulty: (difficulty: Difficulty) => void;
   onSetAiCount: (count: number) => void;
   onSetTimeOfDay: (time: TimeOfDay) => void;
+  onSetWeather?: (weather: WeatherSelection) => void;
   onSetRaceCategory: (category: RaceCategory) => void;
   onSetStartingTyre: (compound: TyreCompound) => void;
+  onSetMandatoryTwoCompoundRule?: (enabled: boolean) => void;
   onNavigate: (screen: MenuScreen) => void;
   onStartRace: () => void;
 }
@@ -99,8 +103,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onSetDifficulty,
   onSetAiCount,
   onSetTimeOfDay,
+  onSetWeather,
   onSetRaceCategory,
   onSetStartingTyre,
+  onSetMandatoryTwoCompoundRule,
   onNavigate,
   onStartRace,
 }) => {
@@ -181,12 +187,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             {isRealRace && (
-              <div>
-                <div className="text-[10px] font-display font-bold uppercase tracking-widest text-[#9aa6bc] mb-1.5">
+              <div className="space-y-2">
+                <div className="text-[10px] font-display font-bold uppercase tracking-widest text-[#9aa6bc]">
                   Starting Tyre
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((compound) => {
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ALL_TYRE_COMPOUNDS.map((compound) => {
                     const info = TYRE_COMPOUNDS[compound];
                     const active = raceConfig.startingTyre === compound;
                     return (
@@ -197,15 +203,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
                           soundEngine.playClick();
                           onSetStartingTyre(compound);
                         }}
-                        className={`min-h-[48px] px-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${
+                        className={`min-h-[44px] px-2.5 rounded-xl border flex items-center justify-between cursor-pointer ${
                           active
                             ? 'bg-white/[0.1] border-[#ff5a1f] text-white'
                             : 'bg-white/[0.04] border-white/10 text-[#a5b0c4]'
                         }`}
                       >
-                        <span className="font-display text-xs font-bold">{info.label}</span>
+                        <span className="font-display text-[11px] font-bold">{info.label}</span>
                         <span
-                          className="w-4 h-4 rounded-full font-mono-tech text-[10px] font-bold flex items-center justify-center text-[#0A0B0E]"
+                          className="w-5 h-5 rounded-full font-mono-tech text-[9px] font-bold flex items-center justify-center text-[#0A0B0E]"
                           style={{ backgroundColor: info.color }}
                         >
                           {info.short}
@@ -404,14 +410,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
           </div>
 
-          {/* Starting Tyre (Real Race) */}
-          {isRealRace && (
-            <div>
-              <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc] mb-2">
-                Starting Compound
+          {/* Starting Tyre & Compound Info Card (Grand Prix & Real Race) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+                Tyre Compound
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                {(['Soft', 'Medium', 'Hard'] as TyreCompound[]).map((compound) => {
+              {isRealRace && onSetMandatoryTwoCompoundRule && (
+                <label className="flex items-center gap-2 text-[11px] text-[#cbd5e1] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(raceConfig.mandatoryTwoCompoundRule)}
+                    onChange={(e) => onSetMandatoryTwoCompoundRule(e.target.checked)}
+                    className="accent-[#ff5a1f] w-3.5 h-3.5 cursor-pointer"
+                  />
+                  <span>Mandatory 2-compound rule (+10s if skipped)</span>
+                </label>
+              )}
+            </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {ALL_TYRE_COMPOUNDS.map((compound) => {
                   const info = TYRE_COMPOUNDS[compound];
                   const active = raceConfig.startingTyre === compound;
                   return (
@@ -422,15 +440,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         soundEngine.playClick();
                         onSetStartingTyre(compound);
                       }}
-                      className={`h-12 px-3.5 rounded-xl border flex items-center justify-between transition-all cursor-pointer ${
+                      className={`h-11 px-3 rounded-xl border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
                         active
                           ? 'bg-white/[0.1] border-[#ff5a1f] text-white shadow-[0_0_16px_rgba(255,58,24,0.18)]'
                           : 'bg-white/[0.035] border-white/10 text-[#a5b0c4] hover:border-white/24'
                       }`}
                     >
-                      <span className="font-display text-xs font-bold">{info.label}</span>
+                      <span className="font-display text-[11px] font-bold truncate">{info.label}</span>
                       <span
-                        className="w-5 h-5 rounded-full font-mono-tech text-[10px] font-bold flex items-center justify-center text-[#0A0B0E] shadow-sm"
+                        className="w-5 h-5 rounded-full font-mono-tech text-[9px] font-bold flex items-center justify-center text-[#0A0B0E] shrink-0"
                         style={{ backgroundColor: info.color }}
                       >
                         {info.short}
@@ -439,6 +457,116 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   );
                 })}
               </div>
+
+              {(() => {
+                const activeSpec = TYRE_COMPOUNDS[raceConfig.startingTyre] ?? TYRE_COMPOUNDS.Medium;
+                return (
+                  <div className="p-3 rounded-xl bg-black/35 border border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+                    <div className="space-y-0.5 max-w-md">
+                      <div className="font-bold text-white flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full inline-block"
+                          style={{ backgroundColor: activeSpec.color }}
+                        />
+                        <span>{activeSpec.label}</span>
+                        <span className="font-mono-tech text-[10px] text-[#9aa6bc]">
+                          ({activeSpec.isWetTread ? 'Grooved Wet' : 'Slick'})
+                        </span>
+                      </div>
+                      <div className="text-[#9aa6bc]">{activeSpec.desc}</div>
+                    </div>
+                    <div className="flex items-center gap-4 font-mono-tech text-[10px] text-[#cbd5e1]">
+                      <div>
+                        <span className="text-[#64748b]">DRY </span>
+                        {Math.round(activeSpec.gripMult * 100)}%
+                      </div>
+                      <div>
+                        <span className="text-[#64748b]">WET </span>
+                        {Math.round(activeSpec.wetGripMult * 100)}%
+                      </div>
+                      <div>
+                        <span className="text-[#64748b]">OPT </span>
+                        {activeSpec.optTempMin}-{activeSpec.optTempMax}°C
+                      </div>
+                      <div>
+                        <span className="text-[#64748b]">CLIFF </span>
+                        {activeSpec.cliffPct}%
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+          {/* Weather Conditions Selector */}
+          {onSetWeather && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-display font-bold uppercase tracking-[0.16em] text-[#9aa6bc]">
+                  Weather
+                </span>
+                <span className="font-mono-tech text-[10px] text-[#7eeeff]">
+                  {raceConfig.weather ?? 'Clear'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
+                {([...ALL_WEATHER_MODES, 'Random', 'Dynamic'] as WeatherSelection[]).map((wMode) => {
+                  const currentWeather = raceConfig.weather ?? 'Clear';
+                  const active = currentWeather === wMode;
+                  return (
+                    <button
+                      key={wMode}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onSetWeather(wMode);
+                      }}
+                      className={`h-9 px-2 rounded-lg border text-[10px] font-display font-bold tracking-wide transition-all cursor-pointer truncate ${
+                        active
+                          ? 'bg-[#22d3ee]/18 border-[#22d3ee] text-white'
+                          : 'bg-white/[0.03] border-white/10 text-[#9aa6bc] hover:border-white/25'
+                      }`}
+                    >
+                      {wMode}
+                    </button>
+                  );
+                })}
+              </div>
+              {(() => {
+                const sel = raceConfig.weather ?? 'Clear';
+                if (sel === 'Random' || sel === 'Dynamic') {
+                  return (
+                    <div className="px-3 py-1.5 rounded-lg bg-[#0d111a]/80 border border-white/10 text-[10px] font-mono-tech text-[#cbd5e1]">
+                      {sel === 'Dynamic'
+                        ? 'Live evolving weather with rain bands, drying racing line & HUD forecast.'
+                        : 'Randomly selects conditions on race start (Clear to Thunderstorm).'}
+                    </div>
+                  );
+                }
+                const wp = WEATHER_PRESETS[sel];
+                return (
+                  <div className="grid grid-cols-3 gap-2 px-3 py-1.5 rounded-lg bg-[#0d111a]/80 border border-white/10 text-[10px] font-mono-tech">
+                    <div>
+                      <span className="text-[#8e95a3]">RAIN </span>
+                      <span className="text-white">{Math.round(wp.rainIntensity * 100)}%</span>
+                    </div>
+                    <div>
+                      <span className="text-[#8e95a3]">TRACK </span>
+                      <span className="text-white">{wp.trackTempC}°C</span>
+                    </div>
+                    <div>
+                      <span className="text-[#8e95a3]">TYRE </span>
+                      <span className="text-[#7eeeff]">
+                        {wp.targetWetness > 0.65
+                          ? 'Full Wet'
+                          : wp.targetWetness > 0.25
+                            ? 'Intermediate'
+                            : 'Slick (Medium)'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

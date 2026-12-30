@@ -37,7 +37,7 @@ const LAP_RECORDS_STORAGE_KEY = 'indus_velocity_lap_records_v2';
 const LEGACY_LAP_RECORDS_STORAGE_KEY = 'indus_velocity_lap_records_v1';
 
 /** Temporary override making every Formula car free to select & drive without clearing saved unlocks. */
-export const FREE_ALL_CARS_TEMP = true;
+export const FREE_ALL_CARS_TEMP = false;
 
 interface DriverProfile {
   name: string;
@@ -119,6 +119,7 @@ function getDefaultSettings(): GameSettings {
     cockpitHud: 'Minimal',
     dashStyle: 'Wrap-around',
     speedUnit: 'kmh',
+    weatherQuality: isTouch ? 'Low' : 'High',
   };
 }
 
@@ -131,6 +132,7 @@ const DEFAULT_RACE_CONFIG: RaceConfig = {
   timeOfDay: 'Evening',
   raceCategory: 'Grand Prix',
   startingTyre: 'Medium',
+  weather: 'Clear',
 };
 
 interface GarageProgress {
@@ -558,6 +560,14 @@ export function useGameConfig() {
 
   const setStartingTyre = useCallback((startingTyre: TyreCompound) => {
     setRaceConfig((prev) => ({ ...prev, startingTyre }));
+  }, []);
+
+  const setMandatoryTwoCompoundRule = useCallback((mandatoryTwoCompoundRule: boolean) => {
+    setRaceConfig((prev) => ({ ...prev, mandatoryTwoCompoundRule }));
+  }, []);
+
+  const setWeather = useCallback((weather: RaceConfig['weather']) => {
+    setRaceConfig((prev) => ({ ...prev, weather }));
   }, []);
 
   const getCarUpgrades = useCallback(
@@ -1039,6 +1049,8 @@ export function useGameConfig() {
     setTimeOfDay,
     setRaceCategory,
     setStartingTyre,
+    setMandatoryTwoCompoundRule,
+    setWeather,
     resetSettings,
   };
 }

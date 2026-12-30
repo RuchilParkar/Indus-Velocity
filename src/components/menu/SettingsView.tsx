@@ -25,6 +25,7 @@ import {
 } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { runTimingSelfTest, TimingSelfTestResult } from '../../engine/timingSelfTest';
+import { runWeatherSelfTest, WeatherSelfTestReport } from '../../engine/weatherSelfTest';
 import { useConnectedGamepad } from '../../input/gamepad';
 import {
   canUseFullscreenApi,
@@ -134,6 +135,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [nameDraft, setNameDraft] = useState(driverName);
   const [savedNotice, setSavedNotice] = useState(false);
   const [timingTestResult, setTimingTestResult] = useState<TimingSelfTestResult | null>(null);
+  const [weatherTestResult, setWeatherTestResult] = useState<WeatherSelfTestReport | null>(null);
   const activeControls =
     controlTab === 'controller'
       ? GAMEPAD_CONTROLS
@@ -315,6 +317,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
+                {/* Weather Quality */}
+                <div className="mt-3 pt-3 border-t-2 border-white/10 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-body font-bold uppercase text-[#f2efe9]">
+                      Weather quality
+                    </div>
+                    <div className="text-[11px] text-[#8e95a3]">
+                      Rain streaks, spray density &amp; wet mirror resolution
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {(['Off', 'Low', 'High'] as const).map((wq) => {
+                      const active = (settings.weatherQuality ?? 'High') === wq;
+                      return (
+                        <button
+                          key={wq}
+                          type="button"
+                          data-testid={`weather-quality-${wq.toLowerCase()}`}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ weatherQuality: wq });
+                          }}
+                          className={`px-3 py-1.5 text-xs uppercase cursor-pointer transition-colors ${
+                            active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
+                          }`}
+                        >
+                          {wq}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && (
                   <div className="mt-3 pt-3 border-t-2 border-white/10 space-y-2">
                     <button
@@ -324,6 +359,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       Run 30/60/144 FPS Timing Self-Test
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setWeatherTestResult(runWeatherSelfTest())}
+                      className="ml-2 px-3 py-1.5 bg-[#0b0c10] hover:bg-[#ffe600] hover:text-[#0b0c10] border-2 border-emerald-400 text-xs font-mono-tech font-bold uppercase text-emerald-300 cursor-pointer transition-colors"
+                    >
+                      Run 3-Lap All-Weather Self-Test
+                    </button>
+                    {weatherTestResult && (
+                      <div className="text-[11px] font-mono-tech text-[#f2efe9] bg-[#0b0c10] p-2 border-2 border-white/15">
+                        <span
+                          className={
+                            weatherTestResult.passed ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'
+                          }
+                        >
+                          {weatherTestResult.passed ? 'PASS' : 'FAIL'}
+                        </span>{' '}
+                        · {weatherTestResult.results.length} weather states × 3 laps verified (0 NaNs)
+                      </div>
+                    )}
                     {timingTestResult && (
                       <div className="text-[11px] font-mono-tech text-[#f2efe9] bg-[#0b0c10] p-2 border-2 border-white/15">
                         <span

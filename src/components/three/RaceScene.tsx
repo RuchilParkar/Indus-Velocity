@@ -8,9 +8,16 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { FORMULA_CARS, TYRE_COMPOUNDS, getCarById, getUpgradedCarSpecs } from '../../data/cars';
+import { ALL_TYRE_COMPOUNDS, FORMULA_CARS, TYRE_COMPOUNDS, getCarById, getUpgradedCarSpecs } from '../../data/cars';
 import { getHelmetColors, NR_CHARACTER_PROFILE } from '../../data/characters';
 import { getTrackById } from '../../data/tracks';
+import {
+  WEATHER_PRESETS,
+  createDynamicWeatherState,
+  resolveInitialWeather,
+  stepDynamicWeather,
+  weatherToLegacyFlag,
+} from '../../data/weather';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
 import {
   CarDynamicState,
@@ -20,7 +27,12 @@ import {
   stepCarDynamics,
 } from '../../engine/carPhysics';
 import { createSoftSmokeSystem } from '../../engine/smokeParticles';
-import { clampAnisotropy, getCachedTextureMemoryBytes } from '../../engine/proceduralTextures';
+import {
+  clampAnisotropy,
+  getCachedTextureMemoryBytes,
+  getTyreSidewallDecalTexture,
+  getTyreTreadNormalMap,
+} from '../../engine/proceduralTextures';
 import { buildCircuitTrack, PitStation, TrackFrameSample } from '../../engine/trackBuilder';
 import {
   configureAtmosphericFogShader,
@@ -543,6 +555,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     fuelPct: 100,
     tyrePct: 100,
     tyreCompound: raceConfig.startingTyre ?? 'Medium',
+    weatherMode: 'Clear',
+    rainIntensity: 0,
+    trackWetness: 0,
+    weatherForecast: null,
+    trackTempC: 30,
     isPitting: false,
     pitProgress: 0,
     pitStopsDone: 0,
@@ -629,9 +646,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     const activeCampaign = storyChapterRef.current;
     const activeTrial = trialChapterRef.current;
-    const weatherMode = activeCampaign?.weather ?? activeTrial?.weather ?? 'dry';
-    const isWetWeather = weatherMode === 'wet';
-    const timeOfDay = activeCampaign?.timeOfDay ?? activeTrial?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
+    const rawWeatherSelection =
+      activeCampaign?.weather ?? activeTrial?.weather ?? raceConfig.weather ?? 'Clear';
+    const { mode: initialWeatherMode, isDynamic: isDynamicWeather } =
+      resolveInitialWeather(rawWeatherSelection);
+    const dynWeather = createDynamicWeatherState(initialWeatherMode, isDynamicWeather);
+    const initialWeatherPreset = WEATHER_PRESETS[initialWeatherMode];
+    const legacyBuildWeather = weatherToLegacyFlag(initialWeatherMode);
+    const isWetWeather = legacyBuildWeather === 'wet';
+    const timeOfDay = initialWeatherPreset.forceNight
+      ? 'Evening'
+      : activeCampaign?.timeOfDay ?? activeTrial?.timeOfDay ?? raceConfig.timeOfDay ?? 'Evening';
     const biome = trackData.biome;
     const isAlpine = biome === 'alpine';
 
@@ -869,9 +894,23 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       renderer.capabilities.getMaxAnisotropy(),
       timeOfDay,
       isRealRace,
-      { isMobile: isMobileScreen, quality: qualityPreset, weather: weatherMode }
+      { isMobile: isMobileScreen, quality: qualityPreset, weather: legacyBuildWeather }
     );
     scene.add(builtTrack.group);
+
+    // Per-section track wetness (32 sectors around circuit) + thunderstorm lightning state
+    const WET_SECTIONS = 32;
+    const sectionWetness = new Float32Array(WET_SECTIONS);
+    sectionWetness.fill(initialWeatherPreset.targetWetness);
+    let avgWetness = initialWeatherPreset.targetWetness;
+    const baseFogColor = new THREE.Color(fogColor);
+    const targetWeatherFogColor = new THREE.Color(fogColor);
+    const baseSunColor = new THREE.Color(sunColor);
+    const targetWeatherSunColor = new THREE.Color(sunColor);
+    const baseSunIntensityVal = sunIntensity;
+    const baseHemiIntensityVal = hemi.intensity;
+    let thunderCooldownSec = 6 + Math.random() * 10;
+    let lightningFlash = 0;
 
     // Sky & Image-Based Lighting: CC0 PolyHaven HDRI sky + IBL for Monza Ultra; fallback PMREM sky for other presets
     let envRT: THREE.WebGLRenderTarget | null = null;
@@ -1000,7 +1039,6 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const isAggressiveBrakingAi = Boolean(
       activeCampaign?.id === 'out-ch1' || activeCampaign?.id === 'out-ch6'
     );
-    const weatherGripMult = isWetWeather ? 0.8 : 1.0;
     const powerMult = activeTrial?.powerMultiplier ?? 1.0;
     const steeringPenaltyMult = activeTrial?.steeringMultiplier ?? 1.0;
 
@@ -1017,12 +1055,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const totalRacers = 1 + raceConfig.aiCount;
 
     // Lightweight rear spray geometry/material for High quality wet races ONLY (0 cost on Low/Medium)
-    const sprayGeo = isHigh && isWetWeather ? new THREE.ConeGeometry(0.28, 1.85, 6) : null;
+    const sprayGeo =
+      isHigh && (settingsRef.current.weatherQuality ?? 'High') !== 'Off' && (isWetWeather || isDynamicWeather)
+        ? new THREE.ConeGeometry(0.28, 1.85, 6)
+        : null;
     if (sprayGeo) {
       sprayGeo.rotateX(-Math.PI / 2);
     }
     const sprayBaseMat =
-      isHigh && isWetWeather
+      isHigh && (settingsRef.current.weatherQuality ?? 'High') !== 'Off' && (isWetWeather || isDynamicWeather)
         ? new THREE.MeshBasicMaterial({
             color: 0xd8e2ee,
             transparent: true,
@@ -1276,29 +1317,86 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       junWreckPos = wPos;
     }
 
-    // Rain particle curtain for Wet mode ONLY on Medium and High (disabled completely on Low preset)
-    const rainCount = isWetWeather && !isLow ? (isHigh ? 750 : 380) : 0;
-    let rainPoints: THREE.Points | null = null;
+    // Wind-angled rain streak curtain + clearing rainbow arc (respects weatherQuality & graphicsQuality)
+    const weatherQualitySetting = settingsRef.current.weatherQuality ?? (isLow ? 'Off' : 'High');
+    const canShowRainStreaks =
+      !isLow && weatherQualitySetting !== 'Off' && (isDynamicWeather || initialWeatherPreset.rainIntensity > 0);
+    const rainCount = canShowRainStreaks
+      ? weatherQualitySetting === 'Low'
+        ? 220
+        : isHigh
+          ? 820
+          : 400
+      : 0;
+    let rainStreaks: THREE.LineSegments | null = null;
     let rainPositions: Float32Array | null = null;
+    let rainMat: THREE.LineBasicMaterial | null = null;
     if (rainCount > 0) {
-      rainPositions = new Float32Array(rainCount * 3);
+      rainPositions = new Float32Array(rainCount * 6);
       for (let i = 0; i < rainCount; i++) {
-        rainPositions[i * 3] = (Math.random() - 0.5) * 90;
-        rainPositions[i * 3 + 1] = Math.random() * 26;
-        rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 90;
+        const rx = (Math.random() - 0.5) * 90;
+        const ry = Math.random() * 26;
+        const rz = (Math.random() - 0.5) * 90;
+        const idx6 = i * 6;
+        rainPositions[idx6] = rx;
+        rainPositions[idx6 + 1] = ry;
+        rainPositions[idx6 + 2] = rz;
+        rainPositions[idx6 + 3] = rx - 0.08;
+        rainPositions[idx6 + 4] = ry - 0.85;
+        rainPositions[idx6 + 5] = rz - 0.05;
       }
       const rainGeo = new THREE.BufferGeometry();
       rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-      const rainMat = new THREE.PointsMaterial({
+      rainMat = new THREE.LineBasicMaterial({
         color: 0xcbd5e1,
-        size: isHigh ? 0.2 : 0.17,
         transparent: true,
-        opacity: 0.45,
+        opacity: Math.min(0.65, initialWeatherPreset.rainIntensity * 0.62),
         depthWrite: false,
       });
-      rainPoints = new THREE.Points(rainGeo, rainMat);
-      rainPoints.frustumCulled = false;
-      scene.add(rainPoints);
+      rainStreaks = new THREE.LineSegments(rainGeo, rainMat);
+      rainStreaks.frustumCulled = false;
+      rainStreaks.visible = dynWeather.rainIntensity > 0.02;
+      scene.add(rainStreaks);
+    }
+
+    let rainbowMesh: THREE.Mesh | null = null;
+    let rainbowMat: THREE.MeshBasicMaterial | null = null;
+    if (!isLow) {
+      const rbGeo = new THREE.RingGeometry(92, 108, 48, 1, 0, Math.PI);
+      const posAttr = rbGeo.attributes.position;
+      const colors = new Float32Array(posAttr.count * 3);
+      const rbPalette = [
+        new THREE.Color(0xff4d4d),
+        new THREE.Color(0xffa64d),
+        new THREE.Color(0xffe14d),
+        new THREE.Color(0x4dff88),
+        new THREE.Color(0x4db8ff),
+        new THREE.Color(0x884dff),
+      ];
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vy = posAttr.getY(i);
+        const rad = Math.hypot(vx, vy);
+        const t = THREE.MathUtils.clamp((rad - 92) / 16, 0, 1);
+        const cIdx = Math.min(rbPalette.length - 1, Math.floor(t * rbPalette.length));
+        const c = rbPalette[cIdx];
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      rbGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      rainbowMat = new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      rainbowMesh = new THREE.Mesh(rbGeo, rainbowMat);
+      rainbowMesh.frustumCulled = false;
+      rainbowMesh.visible = false;
+      scene.add(rainbowMesh);
     }
 
     const playerState = racers.find((r) => r.isPlayer)!;
@@ -1316,17 +1414,33 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     let tyrePct = 100;
     let activeTyre: TyreCompound = raceConfig.startingTyre ?? 'Medium';
     nextPitTyreRef.current = activeTyre;
+    const compoundsUsedSet = new Set<TyreCompound>([activeTyre]);
+    let cliffRadioSent = false;
+    let wetInterRadioSent = false;
+    let punctureRadioSent = false;
     const syncTyreRingColor = (rig: FormulaCarRig, compound: TyreCompound) => {
-      const hex = TYRE_COMPOUNDS[compound].color;
+      const spec = TYRE_COMPOUNDS[compound];
       rig.tyreCompoundRingMats?.forEach((mat) => {
-        mat.color.set(hex);
+        mat.color.set(spec.color);
+      });
+      const nrm = getTyreTreadNormalMap(qualityPreset, carAniso, spec.isWetTread);
+      rig.tireMats?.forEach((mat) => {
+        mat.normalMap = nrm;
+        mat.needsUpdate = true;
+      });
+      const swTex = getTyreSidewallDecalTexture(spec.color, spec.label, qualityPreset, carAniso);
+      rig.sidewallMats?.forEach((mat) => {
+        mat.map = swTex;
+        mat.needsUpdate = true;
       });
     };
     syncTyreRingColor(playerState.rig, activeTyre);
     let isPitting = false;
     let activePitStation: PitStation | null = null;
     let pitTimer = 0;
-    const PIT_DURATION_SEC = 3.0;
+    const PIT_DURATION_SEC = 2.6;
+    let activePitDurationSec = PIT_DURATION_SEC;
+    let slowPitStopActive = false;
     let pitStopsDone = 0;
     let pitCooldown = 0;
 
@@ -1398,6 +1512,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       isPitting = true;
       activePitStation = station;
       pitTimer = 0;
+      slowPitStopActive = Math.random() < 0.12;
+      activePitDurationSec = slowPitStopActive ? 4.4 : PIT_DURATION_SEC;
+      if (slowPitStopActive) {
+        showRadioLine('ENGINEER', 'Slow stop — rear wheel gun jam!', `slow-stop-${Math.round(simTimeMs)}`);
+      }
       const pFrame = builtTrack.sampleAtArcLength(builtTrack.arcLengths[station.sampleIdx] ?? 0);
       playerState.pos.set(
         station.pos.x,
@@ -1446,12 +1565,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         if (sampleDelta <= pitQuickSamples && pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94)) {
           startPitStop(station);
         }
-      } else if (code === 'Digit1' && isPitting) {
-        nextPitTyreRef.current = 'Soft';
-      } else if (code === 'Digit2' && isPitting) {
-        nextPitTyreRef.current = 'Medium';
-      } else if (code === 'Digit3' && isPitting) {
-        nextPitTyreRef.current = 'Hard';
+      } else if (isPitting && /^Digit[1-7]$/.test(code)) {
+        const cIdx = Number(code.slice(5)) - 1;
+        if (ALL_TYRE_COMPOUNDS[cIdx]) {
+          nextPitTyreRef.current = ALL_TYRE_COMPOUNDS[cIdx];
+        }
       } else if (code === 'Digit1') {
         storyStrategyHandlerRef.current?.('undercut');
       } else if (code === 'Digit2') {
@@ -1982,9 +2100,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     const baseCameraFov = isPortrait ? 74 : 64;
     let activeCamNear = 0.15;
 
-    // Cockpit wing mirror render targets (disabled on Low quality)
-    const mirrorW = isHigh ? 256 : 192;
-    const mirrorH = isHigh ? 128 : 96;
+    // Cockpit wing mirror render targets (disabled on Low quality; lower-res in rain for smooth FPS)
+    const wetMirrorScale =
+      isWetWeather || isDynamicWeather
+        ? weatherQualitySetting === 'Low'
+          ? 0.5
+          : 0.65
+        : 1.0;
+    const mirrorW = Math.round((isHigh ? 256 : 192) * wetMirrorScale);
+    const mirrorH = Math.round((isHigh ? 128 : 96) * wetMirrorScale);
     const mirrorLeftTarget = !isLow
       ? new THREE.WebGLRenderTarget(mirrorW, mirrorH, { depthBuffer: true, stencilBuffer: false })
       : null;
@@ -2110,6 +2234,23 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     ) => {
       if (!raceStarted) return;
       simTimeMs += dt * 1000;
+      stepDynamicWeather(dynWeather, isDynamicWeather, dt);
+      const getSectionIdx = (sampleIdx: number) =>
+        Math.min(
+          WET_SECTIONS - 1,
+          Math.max(0, Math.floor((sampleIdx / Math.max(1, totalSamples)) * WET_SECTIONS))
+        );
+      const rainRise = dynWeather.rainIntensity * 0.028 * dt;
+      const dryFall = Math.max(0, 1 - dynWeather.rainIntensity * 1.4) * 0.008 * dt;
+      for (let s = 0; s < WET_SECTIONS; s++) {
+        sectionWetness[s] = THREE.MathUtils.clamp(sectionWetness[s] + rainRise - dryFall, 0, 1);
+      }
+      if (dynWeather.rainIntensity < 0.15) {
+        for (let rIdx = 0; rIdx < racers.length; rIdx++) {
+          const sec = getSectionIdx(racers[rIdx].sampleIdx);
+          sectionWetness[sec] = Math.max(0, sectionWetness[sec] - 0.0045 * dt);
+        }
+      }
 
       if (pitCooldown > 0) pitCooldown = Math.max(0, pitCooldown - dt);
       if (crowdBoostTimer > 0) crowdBoostTimer = Math.max(0, crowdBoostTimer - dt);
@@ -2117,13 +2258,22 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       // Handle active Pit Stop sequence in Real Race
       if (isPitting && activePitStation) {
         pitTimer += dt;
-        fuelPct = Math.min(100, (pitTimer / PIT_DURATION_SEC) * 100);
+        fuelPct = Math.min(100, (pitTimer / activePitDurationSec) * 100);
         playerState.speed = 0;
-        if (pitTimer >= PIT_DURATION_SEC) {
+        if (pitTimer >= activePitDurationSec) {
           isPitting = false;
+          slowPitStopActive = false;
           fuelPct = 100;
           tyrePct = 100;
+          playerState.dyn.wheelWearPct = [100, 100, 100, 100];
+          playerState.dyn.wheelFlatSpot = [0, 0, 0, 0];
+          playerState.dyn.punctureWheel = null;
+          playerState.dyn.tyreCliffActive = false;
           activeTyre = nextPitTyreRef.current;
+          compoundsUsedSet.add(activeTyre);
+          cliffRadioSent = false;
+          wetInterRadioSent = false;
+          punctureRadioSent = false;
           syncTyreRingColor(playerState.rig, activeTyre);
           pitStopsDone += 1;
           pitCooldown = 5.5;
@@ -2148,26 +2298,31 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         const rawSurface = builtTrack.classifySurface(playerState.sampleIdx, curLat);
         const surface = insidePitApron ? 'runoff' : rawSurface;
-        const puddleFactor = isWetWeather
-          ? builtTrack.getPuddleFactor(playerState.pos.x, playerState.pos.z)
-          : 0;
+        const playerSectionWetness = sectionWetness[getSectionIdx(playerState.sampleIdx)];
+        const puddleFactor =
+          playerSectionWetness > 0.22
+            ? builtTrack.getPuddleFactor(playerState.pos.x, playerState.pos.z) *
+              Math.min(1.25, playerSectionWetness * 1.15)
+            : 0;
 
-        // Check slipstream within 15m behind any ahead car
+        // Check slipstream within 15m & spray wake within 24m behind any ahead car
         let hasSlipstream = false;
+        let inSprayWake = false;
         const fwdXNow = Math.sin(playerState.heading);
         const fwdZNow = Math.cos(playerState.heading);
+        const isRainingNow = dynWeather.rainIntensity > 0.12 || playerSectionWetness > 0.25;
         for (let i = 0; i < racers.length; i++) {
           const other = racers[i];
           if (other.isPlayer) continue;
           const rx = other.pos.x - playerState.pos.x;
           const rz = other.pos.z - playerState.pos.z;
           const along = rx * fwdXNow + rz * fwdZNow;
-          if (along > 2.5 && along <= 15.0) {
-            const latSep = Math.abs(rx * fwdZNow - rz * fwdXNow);
-            if (latSep < 3.0) {
-              hasSlipstream = true;
-              break;
-            }
+          const latSep = Math.abs(rx * fwdZNow - rz * fwdXNow);
+          if (along > 2.5 && along <= 15.0 && latSep < 3.0) {
+            hasSlipstream = true;
+          }
+          if (isRainingNow && along > 2.5 && along <= 24.0 && latSep < 3.3 && Math.abs(other.speed) > 22) {
+            inSprayWake = true;
           }
         }
 
@@ -2189,9 +2344,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           },
           {
             surface,
-            isWet: isWetWeather,
+            isWet: playerSectionWetness > 0.18 || dynWeather.rainIntensity > 0.12,
+            wetness: playerSectionWetness,
             puddleFactor,
             hasSlipstream,
+            inSprayWake,
             powerMultiplier: powerMult,
             steeringMultiplier: steeringPenaltyMult,
             gripMultiplier: 1.0,
@@ -2313,8 +2470,32 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
           const cornerStress =
             Math.abs(steerInput) * 0.65 + (offTrack ? 1.1 : 0) + brake * 0.45 + dyn.smokeStrength * 0.6;
-          const tyreMult = compound.wearMult * (0.45 + speedNormLocal * 0.65 + cornerStress);
-          tyrePct = Math.max(0, tyrePct - baseTyreWearPerSec * tyreMult * dt);
+          const wetTrackNow = playerSectionWetness > 0.24 || dynWeather.rainIntensity > 0.18;
+          const mismatchWear = !wetTrackNow && compound.isWetTread ? 2.4 : 1.0;
+          const blisterWear = dyn.tyreBlistering ? 1.55 : 1.0;
+          const tyreMult = compound.wearMult * mismatchWear * blisterWear * (0.45 + speedNormLocal * 0.65 + cornerStress);
+          const latBias = THREE.MathUtils.clamp(dyn.lastAy / 24, -0.25, 0.25);
+          for (let w = 0; w < 4; w++) {
+            const sideBias = w % 2 === 0 ? 1 - latBias : 1 + latBias;
+            const axleBias = w < 2 ? 1 + brake * 0.25 : 1 + throttle * 0.25;
+            dyn.wheelWearPct[w] = Math.max(
+              0,
+              dyn.wheelWearPct[w] - baseTyreWearPerSec * tyreMult * sideBias * axleBias * dt
+            );
+          }
+          tyrePct = Math.min(...dyn.wheelWearPct);
+
+          // Engineer radio pit calls
+          if (dyn.punctureWheel !== null && !punctureRadioSent) {
+            punctureRadioSent = true;
+            showRadioLine('ENGINEER', 'Puncture! Box immediately!', `puncture-${Math.round(simTimeMs)}`);
+          } else if (dyn.tyreCliffActive && !cliffRadioSent) {
+            cliffRadioSent = true;
+            showRadioLine('ENGINEER', 'Tyres past the cliff — box this lap.', `cliff-${Math.round(simTimeMs)}`);
+          } else if (wetTrackNow && !compound.isWetTread && !wetInterRadioSent && simTimeMs > 4000) {
+            wetInterRadioSent = true;
+            showRadioLine('ENGINEER', 'Track is wet — box for Inters or Wets.', `wet-inter-${Math.round(simTimeMs)}`);
+          }
 
           // Auto-enter pit stop if driving slowly directly into ANY of the 7 Pit Box Zones
           if (pitCooldown <= 0 && (fuelPct < 94 || tyrePct < 94) && nearestPit) {
@@ -2356,25 +2537,33 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         const cornerIdx = (r.sampleIdx + aiCornerLookSteps) % totalSamples;
         const aggressiveAi = isExtreme || isHardStoryAi || (isAggressiveBrakingAi && r.name === 'Hades');
-        const wetAiCorner = isWetWeather ? 0.91 : 1.0;
+        const aiWetness = sectionWetness[getSectionIdx(r.sampleIdx)];
+        const wetAiCorner = 1 - Math.min(0.14, aiWetness * 0.13 + dynWeather.rainIntensity * 0.04);
         const cornerSpeedTarget = Math.min(
           aiCornerSpeeds[r.sampleIdx],
           aiCornerSpeeds[cornerIdx]
         );
+        const aiMistakeRate = isExtreme ? 0.002 : raceConfig.difficulty === 'Ace' ? 0.006 : 0.012;
+        const aiWetSlip =
+          aiWetness > 0.35 && Math.sin(simTimeMs * 0.0013 + r.sampleIdx * 0.21) > 1 - aiWetness * aiMistakeRate
+            ? 0.88
+            : 1.0;
         const aiTopSpeed = Math.min(
           370 / 3.6,
-          cornerSpeedTarget * r.aiTargetSpeedFactor * wetAiCorner
+          cornerSpeedTarget * r.aiTargetSpeedFactor * wetAiCorner * aiWetSlip
         );
         const aiBraking = r.speed > aiTopSpeed + 1.2 && r.speed > 12;
+        const aiDynGrip = Math.max(0.74, 1 - aiWetness * 0.18);
         if (r.speed < aiTopSpeed) {
           const aiSpeedFrac = Math.max(0, r.speed) / Math.max(1, maxSpeedMs);
           const effAiAccel =
             accelRate *
+            aiDynGrip *
             (aggressiveAi ? 1.04 : 1.0) *
             Math.max(0.45, 1 - 0.34 * aiSpeedFrac * aiSpeedFrac);
           r.speed = Math.min(aiTopSpeed, r.speed + effAiAccel * dt);
         } else {
-          r.speed = Math.max(aiTopSpeed, r.speed - brakeRate * 0.72 * weatherGripMult * dt);
+          r.speed = Math.max(aiTopSpeed, r.speed - brakeRate * 0.72 * aiDynGrip * dt);
         }
 
         if (aiBraking) {
@@ -3163,13 +3352,30 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             );
           }
 
-          r.rig.wheelPivots.forEach((pivot) => {
+          r.rig.wheelPivots.forEach((pivot, wIdx) => {
             const baseY =
               typeof pivot.userData.baseWheelY === 'number'
                 ? pivot.userData.baseWheelY
                 : pivot.position.y;
-            pivot.position.y = baseY;
+            if (r.isPlayer && r.dyn.punctureWheel === wIdx) {
+              const wobble = Math.sin(simTimeMs * 0.04) * 0.04;
+              pivot.scale.set(1.06, 0.86, 1.06);
+              pivot.rotation.z = wobble;
+              pivot.position.y = baseY - 0.03;
+            } else {
+              pivot.scale.set(1, 1, 1);
+              pivot.rotation.z = 0;
+              pivot.position.y = baseY;
+            }
           });
+          if (r.isPlayer && r.rig.tireMats) {
+            const wearRatio = THREE.MathUtils.clamp(tyrePct / 100, 0, 1);
+            const shade = 0.62 + wearRatio * 0.38;
+            r.rig.tireMats.forEach((tm) => {
+              tm.color.setRGB(shade, shade, shade);
+              tm.roughness = 0.86 - (1 - wearRatio) * 0.18;
+            });
+          }
 
           if (r.rig.brakeGlowMats) {
             const heatIntensity = r.brakeHeat * 4.2;
@@ -3203,31 +3409,125 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
               0,
               1
             );
-            const showSpray = speedNormSpray > 0.04;
+            const curWetSec =
+              sectionWetness[
+                Math.min(
+                  WET_SECTIONS - 1,
+                  Math.max(0, Math.floor((r.sampleIdx / Math.max(1, totalSamples)) * WET_SECTIONS))
+                )
+              ];
+            const showSpray =
+              speedNormSpray > 0.04 && (curWetSec > 0.14 || dynWeather.rainIntensity > 0.12);
+            const sprayMult = r.isPlayer
+              ? (TYRE_COMPOUNDS[activeTyre].isWetTread ? 1.35 : 0.78)
+              : 1.0;
+            const wetSprayBoost = Math.min(1.25, curWetSec * 0.9 + dynWeather.rainIntensity * 0.5);
             r.sprayMeshes.forEach((mesh) => {
               mesh.visible = showSpray;
               if (showSpray) {
-                mesh.scale.set(0.75 + speedNormSpray * 0.6, 0.75 + speedNormSpray * 0.55, 0.6 + speedNormSpray * 1.45);
+                mesh.scale.set(
+                  (0.75 + speedNormSpray * 0.6) * sprayMult,
+                  (0.75 + speedNormSpray * 0.55) * sprayMult,
+                  (0.6 + speedNormSpray * 1.45) * sprayMult * wetSprayBoost
+                );
                 const mat = mesh.material as THREE.MeshBasicMaterial;
-                mat.opacity = 0.08 + speedNormSpray * 0.24;
+                mat.opacity = Math.min(0.48, (0.08 + speedNormSpray * 0.24) * sprayMult * wetSprayBoost);
               }
             });
           }
         });
 
-        if (rainPoints && rainPositions) {
-          const px = playerState.pos.x;
-          const py = playerState.pos.y;
-          const pz = playerState.pos.z;
-          const fallStep = 28 * frameDt;
-          for (let i = 0; i < rainCount; i++) {
-            const idx3 = i * 3;
-            let ry = rainPositions[idx3 + 1] - fallStep;
-            if (ry < 0) ry += 26;
-            rainPositions[idx3 + 1] = ry;
+        let sumWet = 0;
+        for (let s = 0; s < WET_SECTIONS; s++) sumWet += sectionWetness[s];
+        avgWetness = sumWet / WET_SECTIONS;
+
+        // Dynamic wet asphalt glossiness, fog, sky, lighting & thunderstorm lightning
+        const activePresetNow = WEATHER_PRESETS[dynWeather.currentMode];
+        if (builtTrack.asphaltMat) {
+          builtTrack.asphaltMat.roughness = THREE.MathUtils.lerp(0.78, 0.24, avgWetness);
+          builtTrack.asphaltMat.envMapIntensity = THREE.MathUtils.lerp(0.75, 1.45, avgWetness);
+        }
+        if (activePresetNow.hasLightning && raceStarted) {
+          thunderCooldownSec -= frameDt;
+          if (thunderCooldownSec <= 0) {
+            lightningFlash = 1.0;
+            thunderCooldownSec = 7 + Math.random() * 12;
+            soundEngine.playThunder();
           }
-          rainPoints.position.set(px, py - 1, pz);
-          (rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+        }
+        lightningFlash *= Math.exp(-9 * frameDt);
+        if (scene.fog instanceof THREE.FogExp2) {
+          targetWeatherFogColor.setHex(activePresetNow.fogColorHex);
+          if (dynWeather.currentMode === 'Clear') targetWeatherFogColor.copy(baseFogColor);
+          scene.fog.color.lerp(targetWeatherFogColor, 1 - Math.exp(-2.5 * frameDt));
+          if (scene.background instanceof THREE.Color) {
+            scene.background.copy(scene.fog.color);
+          }
+          const targetDens =
+            dynWeather.currentMode === 'Clear'
+              ? fogDensity
+              : fogDensity * activePresetNow.fogDensityMult;
+          scene.fog.density += (targetDens - scene.fog.density) * (1 - Math.exp(-2.5 * frameDt));
+        }
+        targetWeatherSunColor.setHex(activePresetNow.skyTintHex);
+        if (dynWeather.currentMode === 'Clear') targetWeatherSunColor.copy(baseSunColor);
+        sun.color.lerp(targetWeatherSunColor, 1 - Math.exp(-2.5 * frameDt));
+        sun.intensity =
+          baseSunIntensityVal * activePresetNow.sunIntensityMult + lightningFlash * 3.8;
+        hemi.intensity =
+          baseHemiIntensityVal * activePresetNow.hemiIntensityMult + lightningFlash * 1.4;
+
+        if (rainStreaks && rainPositions && rainMat) {
+          const activeRain = dynWeather.rainIntensity > 0.02;
+          rainStreaks.visible = activeRain;
+          if (activeRain) {
+            const px = playerState.pos.x;
+            const py = playerState.pos.y;
+            const pz = playerState.pos.z;
+            const fallStep = (24 + dynWeather.rainIntensity * 14) * frameDt;
+            const windTiltX = dynWeather.windSpeed * 0.045;
+            const windTiltZ = dynWeather.windSpeed * 0.025;
+            const streakLen = 0.65 + dynWeather.rainIntensity * 0.55;
+            const activeCount = Math.max(
+              80,
+              Math.round(rainCount * THREE.MathUtils.clamp(dynWeather.rainIntensity * 1.15, 0.12, 1))
+            );
+            rainStreaks.geometry.setDrawRange(0, activeCount * 2);
+            for (let i = 0; i < activeCount; i++) {
+              const idx6 = i * 6;
+              let rx = rainPositions[idx6] + windTiltX * fallStep * 0.18;
+              let ry = rainPositions[idx6 + 1] - fallStep;
+              let rz = rainPositions[idx6 + 2] + windTiltZ * fallStep * 0.18;
+              if (ry < 0) {
+                ry += 26;
+                rx = (Math.random() - 0.5) * 90;
+                rz = (Math.random() - 0.5) * 90;
+              }
+              rainPositions[idx6] = rx;
+              rainPositions[idx6 + 1] = ry;
+              rainPositions[idx6 + 2] = rz;
+              rainPositions[idx6 + 3] = rx - windTiltX * streakLen;
+              rainPositions[idx6 + 4] = ry - streakLen;
+              rainPositions[idx6 + 5] = rz - windTiltZ * streakLen;
+            }
+            rainStreaks.position.set(px, py - 1, pz);
+            rainMat.opacity = Math.min(0.66, dynWeather.rainIntensity * 0.62);
+            (rainStreaks.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+          }
+        }
+
+        if (rainbowMesh && rainbowMat) {
+          const showRb = dynWeather.rainbowAlpha > 0.02;
+          rainbowMesh.visible = showRb;
+          if (showRb) {
+            rainbowMat.opacity = dynWeather.rainbowAlpha * 0.35;
+            rainbowMesh.position.set(
+              playerState.pos.x - sunOffset.x * 1.1,
+              playerState.pos.y - 6,
+              playerState.pos.z - sunOffset.z * 1.1
+            );
+            rainbowMesh.lookAt(playerState.pos.x, playerState.pos.y + 8, playerState.pos.z);
+          }
         }
 
         if (ghostState) {
@@ -3289,7 +3589,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 vz: vzFx,
                 sideSign,
                 surface: currentSurfaceForFx,
-                isWet: isWetWeather,
+                isWet: avgWetness > 0.2 || dynWeather.rainIntensity > 0.15,
                 intensity: playerState.dyn.frontSmokeStrength,
               });
             });
@@ -3304,7 +3604,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 vz: vzFx,
                 sideSign,
                 surface: currentSurfaceForFx,
-                isWet: isWetWeather,
+                isWet: avgWetness > 0.2 || dynWeather.rainIntensity > 0.15,
                 intensity: playerState.dyn.rearSmokeStrength,
               });
             });
@@ -3377,6 +3677,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           }
           raceClockMs = simStepsTotal * FIXED_DT_MS;
 
+          if (isRealRace && raceConfig.mandatoryTwoCompoundRule && compoundsUsedSet.size < 2) {
+            playerState.penaltyMs += 10000;
+          }
           const rawPlayerFinishMs = playerState.finishTimeMs;
           const hadesRacer = racers.find((r) => !r.isPlayer && r.name === 'Hades');
 
@@ -3599,7 +3902,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           speedKmhNow,
           raceStarted ? playerState.dyn.smokeStrength : 0,
           raceStarted ? playerState.dyn.kerbIntensity : 0,
-          isWetWeather
+          avgWetness > 0.18 || dynWeather.rainIntensity > 0.12,
+          dynWeather.rainIntensity,
+          dynWeather.windSpeed,
+          avgWetness
         );
 
         // Closest AI car proximity for Doppler hum + Distance LOD toggle for AI cars
@@ -3658,7 +3964,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         );
       } else {
         soundEngine.updateNearbyRival(0, 'v6-hybrid');
-        soundEngine.updateSurfaceAudio(0, 0, 0, isWetWeather);
+        soundEngine.updateSurfaceAudio(
+          0,
+          0,
+          0,
+          avgWetness > 0.18 || dynWeather.rainIntensity > 0.12,
+          dynWeather.rainIntensity,
+          dynWeather.windSpeed,
+          avgWetness
+        );
         soundEngine.updateCrowd(0.95);
         builtTrack.updateEnvironment(
           simTimeMs / 1000,
@@ -3986,7 +4300,11 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           };
           const driftMs = raceClockMs - realRaceClockMs;
           const fpsNow = frameDt > 0.0001 ? Math.round(1 / frameDt) : 0;
-          timingDebugRef.current.textContent = `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz) | ${fpsNow} FPS`;
+          const wt = playerState.dyn.wheelTempsC;
+          timingDebugRef.current.textContent =
+            `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz) | ${fpsNow} FPS` +
+            ` | ${dynWeather.currentMode} WET ${Math.round(avgWetness * 100)}% RAIN ${Math.round(dynWeather.rainIntensity * 100)}% TRACK ${Math.round(dynWeather.trackTempC)}°C` +
+            ` | TYRES FL:${Math.round(wt[0])}° FR:${Math.round(wt[1])}° RL:${Math.round(wt[2])}° RR:${Math.round(wt[3])}°`;
         }
         (window as unknown as Record<string, unknown>).__indusPerfStats = {
           quality: qualityPreset,
@@ -4151,8 +4469,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           fuelPct: Math.round(fuelPct),
           tyrePct: Math.round(tyrePct),
           tyreCompound: activeTyre,
+          wheelTempsC: [...playerState.dyn.wheelTempsC] as [number, number, number, number],
+          wheelWearPct: [...playerState.dyn.wheelWearPct] as [number, number, number, number],
+          tyreCliffWarning: playerState.dyn.tyreCliffActive,
+          tyreBlistering: playerState.dyn.tyreBlistering,
+          tyrePunctureWheel: playerState.dyn.punctureWheel,
+          slowPitStop: slowPitStopActive,
+          weatherMode: dynWeather.currentMode,
+          rainIntensity: dynWeather.rainIntensity,
+          trackWetness: avgWetness,
+          weatherForecast: dynWeather.forecastText,
+          trackTempC: Math.round(dynWeather.trackTempC),
           isPitting,
-          pitProgress: isPitting ? Math.min(1, pitTimer / PIT_DURATION_SEC) : 0,
+          pitProgress: isPitting ? Math.min(1, pitTimer / activePitDurationSec) : 0,
           pitStopsDone,
           activePitId: isPitting
             ? activePitStation?.id ?? null

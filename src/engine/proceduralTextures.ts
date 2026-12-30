@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GraphicsQuality, TimeOfDay, TrackBiome, WeatherMode } from '../types/game';
+import { GraphicsQuality, LegacyWeatherFlag, TimeOfDay, TrackBiome } from '../types/game';
 
 const TEXTURE_CACHE = new Map<string, THREE.Texture>();
 
@@ -292,22 +292,34 @@ export function getCarbonWeaveTexture(quality: GraphicsQuality, anisotropy = 4):
   return tex;
 }
 
-export function getTyreTreadNormalMap(quality: GraphicsQuality, anisotropy = 4): THREE.Texture {
+export function getTyreTreadNormalMap(
+  quality: GraphicsQuality,
+  anisotropy = 4,
+  isWetTread = false
+): THREE.Texture {
   const size = quality === 'High' || quality === 'Ultra' ? 512 : 256;
-  const key = `car-tyre-nrm-${size}`;
+  const key = `car-tyre-nrm-${isWetTread ? 'wet' : 'slick'}-${size}`;
   if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
-  const rng = mulberry32(9901);
+  const rng = mulberry32(isWetTread ? 9907 : 9901);
   const h = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     const v = y / size;
-    // Circumferential faint rubber grain & mould seam lines
-    const groove1 = Math.abs(v - 0.34) < 0.015 ? -0.35 : 0;
-    const groove2 = Math.abs(v - 0.66) < 0.015 ? -0.35 : 0;
+    // Circumferential faint rubber grain & mould seam lines (or deep wet grooves)
+    const groove1 = Math.abs(v - 0.34) < (isWetTread ? 0.032 : 0.015) ? (isWetTread ? -0.9 : -0.35) : 0;
+    const groove2 = Math.abs(v - 0.66) < (isWetTread ? 0.032 : 0.015) ? (isWetTread ? -0.9 : -0.35) : 0;
     for (let x = 0; x < size; x++) {
-      h[y * size + x] = groove1 + groove2 + (rng() - 0.5) * 0.25;
+      let chevron = 0;
+      if (isWetTread) {
+        const u = x / size;
+        const diag = ((u * 8 + Math.abs(v - 0.5) * 3.2) % 1 + 1) % 1;
+        if (diag < 0.22 && Math.abs(v - 0.5) > 0.07) {
+          chevron = -0.85;
+        }
+      }
+      h[y * size + x] = groove1 + groove2 + chevron + (rng() - 0.5) * 0.25;
     }
   }
-  const nCanvas = heightToNormalCanvas(h, size, 1.15);
+  const nCanvas = heightToNormalCanvas(h, size, isWetTread ? 1.85 : 1.15);
   const tex = registerCached(key, nCanvas, false, anisotropy, true);
   tex.repeat.set(4, 1);
   return tex;
@@ -815,7 +827,7 @@ export function getGradientSkyTexture(
   trackId: string,
   biome: TrackBiome,
   timeOfDay: TimeOfDay,
-  weather: WeatherMode,
+  weather: LegacyWeatherFlag,
   quality: GraphicsQuality
 ): THREE.Texture {
   const w = quality === 'High' || quality === 'Ultra' ? 2048 : quality === 'Medium' ? 1024 : 512;

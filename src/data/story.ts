@@ -66,7 +66,7 @@ export const STORY_CAMPAIGN_CHAPTERS: StoryCampaignChapter[] = [
     timeOfDay: 'Evening',
     raceCategory: 'Grand Prix',
     startingTyre: 'Medium',
-    weather: 'wet',
+    weather: 'Rain',
     bonusRs: 25000,
     musicMood: 'tense',
     introLines: [
@@ -661,7 +661,7 @@ export const STORY_CAMPAIGN_CHAPTERS: StoryCampaignChapter[] = [
     timeOfDay: 'Evening',
     raceCategory: 'Real Race',
     startingTyre: 'Medium',
-    weather: 'wet',
+    weather: 'Rain',
     targetPosition: 1,
     bonusRs: 320000,
     cockpitCraneColor: 'blue',

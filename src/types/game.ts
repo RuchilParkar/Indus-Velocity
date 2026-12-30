@@ -6,7 +6,14 @@ export type TimeOfDay = 'Morning' | 'Afternoon' | 'Evening';
 
 export type RaceCategory = 'Grand Prix' | 'Real Race';
 
-export type TyreCompound = 'Soft' | 'Medium' | 'Hard';
+export type TyreCompound =
+  | 'Super Soft'
+  | 'Soft'
+  | 'Medium'
+  | 'Hard'
+  | 'Endurance Hard'
+  | 'Intermediate'
+  | 'Full Wet';
 
 export type EngineSoundProfile =
   | 'v6-hybrid'
@@ -18,6 +25,8 @@ export type EngineSoundProfile =
   | 'aurora-turbine';
 
 export type GraphicsQuality = 'Low' | 'Medium' | 'High' | 'Ultra';
+
+export type WeatherQuality = 'Off' | 'Low' | 'High';
 
 export type CameraMode = 'Chase' | 'Cockpit' | 'TV Pod' | 'Far Chase';
 
@@ -207,6 +216,7 @@ export interface GameSettings {
   cockpitHud: CockpitHudMode;
   dashStyle: DashStyle;
   speedUnit: SpeedUnit;
+  weatherQuality?: WeatherQuality;
 }
 
 export interface RaceConfig {
@@ -218,6 +228,8 @@ export interface RaceConfig {
   timeOfDay: TimeOfDay;
   raceCategory: RaceCategory;
   startingTyre: TyreCompound;
+  mandatoryTwoCompoundRule?: boolean;
+  weather?: WeatherSelection;
 }
 
 export interface RaceResultEntry {
@@ -389,7 +401,20 @@ export interface StoryCampaignChapter {
   endTitleCard?: string;
 }
 
-export type WeatherMode = 'dry' | 'wet';
+export type WeatherMode =
+  | 'Clear'
+  | 'Cloudy'
+  | 'Overcast'
+  | 'Light Drizzle'
+  | 'Rain'
+  | 'Heavy Rain'
+  | 'Thunderstorm'
+  | 'Fog'
+  | 'Night Rain';
+
+export type WeatherSelection = WeatherMode | 'Random' | 'Dynamic';
+
+export type LegacyWeatherFlag = 'dry' | 'wet';
 
 export interface StoryChapter {
   id: string;

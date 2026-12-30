@@ -21,6 +21,13 @@ export interface CarDynamicState {
   rpmRatio: number; // 0..1
   shiftCooldown: number;
   tyreTempC: number;
+  wheelTempsC: [number, number, number, number]; // FL, FR, RL, RR surface temp
+  wheelCoreTempsC: [number, number, number, number]; // FL, FR, RL, RR core temp
+  wheelWearPct: [number, number, number, number]; // FL, FR, RL, RR remaining life
+  wheelFlatSpot: [number, number, number, number]; // FL, FR, RL, RR 0..1
+  punctureWheel: number | null; // 0..3 or null
+  tyreCliffActive: boolean;
+  tyreBlistering: boolean;
   fuelPct: number;
   tyrePct: number;
   tyreCompound: TyreCompound;
@@ -52,8 +59,10 @@ export interface CarDriveControls {
 export interface CarEnvironmentState {
   surface: TrackSurfaceType;
   isWet: boolean;
+  wetness?: number; // 0..1 continuous section wetness
   puddleFactor: number; // 0..1 localized deep water on wet track
   hasSlipstream: boolean;
+  inSprayWake?: boolean;
   powerMultiplier?: number; // e.g. 0.9 for Story Ch6 restricted chassis
   steeringMultiplier?: number; // e.g. 0.8 for Story Ch7 damaged steering
   gripMultiplier?: number; // e.g. 0.78 temporary crash grip loss / car damage
@@ -104,6 +113,13 @@ export function createInitialCarDynamicState(
     rpmRatio: 0.25,
     shiftCooldown: 0,
     tyreTempC: 84,
+    wheelTempsC: [80, 80, 80, 80],
+    wheelCoreTempsC: [82, 82, 82, 82],
+    wheelWearPct: [100, 100, 100, 100],
+    wheelFlatSpot: [0, 0, 0, 0],
+    punctureWheel: null,
+    tyreCliffActive: false,
+    tyreBlistering: false,
     fuelPct: 100,
     tyrePct: 100,
     tyreCompound: compound,
@@ -212,35 +228,66 @@ export function stepCarDynamics(
   const gripUpgradeScale = 1 + upgrades.chassis * 0.032 + upgrades.aero * 0.015;
   const enginePowerW =
     physics.peakPowerKw * 1000 * (1 + upgrades.engine * 0.042) * powerMult;
-  const maxForceN = physics.brakeForceN * 1.32 * (1 + upgrades.brakes * 0.045);
+  const wetnessLevel = env.wetness ?? (env.isWet ? 0.75 : 0);
+  const maxForceN =
+    physics.brakeForceN * 1.32 * (1 + upgrades.brakes * 0.045) * (1 - wetnessLevel * 0.16);
 
   const absSpeed = Math.abs(state.speedMs);
 
-  // 2. Aerodynamics (Downforce ~ v^2, Drag ~ v^2, DRS & Slipstream)
+  // 2. Aerodynamics (Downforce ~ v^2, Drag ~ v^2, DRS, Slipstream & Rain Spray Wake)
   const q = 0.5 * 1.225 * state.speedMs * state.speedMs;
-  const drsAllowed = controls.drs && state.speedMs > 24;
+  const drsAllowed = controls.drs && state.speedMs > 24 && !env.isWet;
+  const sprayDownforceMult = env.inSprayWake ? 0.88 : 1.0;
   const aeroDownN =
-    q * physics.downforceCoeff * 1.58 * downforceScale * (drsAllowed ? 0.84 : 1.0);
+    q * physics.downforceCoeff * 1.58 * downforceScale * (drsAllowed ? 0.84 : 1.0) * sprayDownforceMult;
   const slipstreamDragMult = env.hasSlipstream ? 0.8 : 1.0;
   const drsDragMult = drsAllowed ? 0.78 : 1.0;
+  const puddleDragN =
+    env.isWet && env.puddleFactor > 0.1 && absSpeed > 18
+      ? env.puddleFactor * absSpeed * 14 * Math.sign(state.speedMs)
+      : 0;
   const dragN =
-    q * physics.dragCoeff * 1.46 * drsDragMult * slipstreamDragMult * Math.sign(state.speedMs);
+    q * physics.dragCoeff * 1.46 * drsDragMult * slipstreamDragMult * Math.sign(state.speedMs) +
+    puddleDragN;
 
-  // 3. Surface, Compound, Temperature & Wear Grip
+  // 3. Surface, Compound, Temperature, Wear Cliff & Puncture Grip
   const surf = SURFACE_PROPERTIES[env.surface];
-  const wetAsphaltPenalty =
-    env.isWet && (env.surface === 'asphalt' || env.surface === 'kerb' || env.surface === 'runoff')
-      ? 0.8 - (env.surface === 'asphalt' ? env.puddleFactor * 0.18 : 0)
-      : 1.0;
   const compound = TYRE_COMPOUNDS[state.tyreCompound];
-  const wearGrip = env.applyRealRaceWear ? 0.72 + (state.tyrePct / 100) * 0.28 : 1.0;
-  // Optimal temperature window 80..108°C
+  const isPaved =
+    env.surface === 'asphalt' || env.surface === 'kerb' || env.surface === 'runoff';
+  const wetGripFactor =
+    env.isWet && isPaved
+      ? compound.wetGripMult - (env.surface === 'asphalt' ? env.puddleFactor * (compound.isWetTread ? 0.08 : 0.22) : 0)
+      : 1.0;
+
+  // Wear with degradation cliff
+  const minWheelWear = Math.min(...state.wheelWearPct, state.tyrePct);
+  const cliff = compound.cliffPct;
+  const wearGrip = env.applyRealRaceWear
+    ? minWheelWear >= cliff
+      ? 0.84 + ((minWheelWear - cliff) / Math.max(1, 100 - cliff)) * 0.16
+      : 0.44 + (Math.max(0, minWheelWear) / Math.max(1, cliff)) * 0.4
+    : 1.0;
+  state.tyreCliffActive = env.applyRealRaceWear && minWheelWear < cliff;
+
+  // Effective thermal grip from surface & core blend against compound window
+  const avgCore =
+    (state.wheelCoreTempsC[0] +
+      state.wheelCoreTempsC[1] +
+      state.wheelCoreTempsC[2] +
+      state.wheelCoreTempsC[3]) *
+    0.25;
+  const effTemp = state.tyreTempC * 0.65 + avgCore * 0.35;
   const tempGrip =
-    state.tyreTempC < 78
-      ? 0.92 + ((state.tyreTempC - 45) / 33) * 0.08
-      : state.tyreTempC <= 108
+    effTemp < compound.optTempMin
+      ? Math.max(0.76, 0.82 + ((effTemp - 40) / Math.max(10, compound.optTempMin - 40)) * 0.18)
+      : effTemp <= compound.optTempMax
         ? 1.0
-        : Math.max(0.84, 1.0 - (state.tyreTempC - 108) * 0.0085);
+        : Math.max(0.78, 1.0 - (effTemp - compound.optTempMax) * 0.011);
+  state.tyreBlistering = effTemp > compound.optTempMax + 6;
+
+  const punctureGripMult = state.punctureWheel !== null ? 0.58 : 1.0;
+  const dryCompoundGrip = env.isWet ? 1.0 : compound.gripMult;
 
   const totalGripCoef =
     physics.baseTyreGrip *
@@ -248,10 +295,11 @@ export function stepCarDynamics(
     gripUpgradeScale *
     (env.gripMultiplier ?? 1.0) *
     surf.gripMult *
-    wetAsphaltPenalty *
-    compound.gripMult *
+    Math.max(0.28, wetGripFactor) *
+    dryCompoundGrip *
     wearGrip *
-    clamp(tempGrip, 0.86, 1.04);
+    punctureGripMult *
+    clamp(tempGrip, 0.76, 1.04);
 
   // 4. Gearbox & RPM Torque Curve
   state.shiftCooldown = Math.max(0, state.shiftCooldown - safeDt);
@@ -272,7 +320,7 @@ export function stepCarDynamics(
       }
     }
   } else {
-    if (controls.throttle > 0.05 && controls.brake < 0.15) {
+    if (state.gear < 1 && controls.throttle > 0.05 && controls.brake < 0.15) {
       state.gear = 1;
     } else if (state.speedMs < -0.4 && controls.brake > 0.1 && controls.throttle === 0) {
       state.gear = -1;
@@ -476,28 +524,76 @@ export function stepCarDynamics(
   if (absSpeed < 1.2) state.yawRate *= Math.exp(-10 * safeDt);
   state.yaw += state.yawRate * safeDt;
 
-  // Slip telemetry & tyre thermal/wear dynamics
+  // Slip telemetry & per-wheel tyre surface/core thermal, flat-spot & puncture dynamics
   const peakSlip = Math.max(Math.abs(alphaFront), Math.abs(alphaRear));
   state.slipAngleDeg = (peakSlip * 180) / Math.PI;
   const excessSlide = Math.max(0, state.slipAngleDeg - 8.5);
 
-  const heatRate =
-    (Math.abs(state.lastAy) * 0.28 + excessSlide * 0.95 + controls.brake * 0.85) *
-    (env.isWet ? 0.52 : 1.0);
-  const coolingRate = (state.tyreTempC - (env.isWet ? 62 : 76)) * (0.085 + speedRatioTop * 0.06);
-  state.tyreTempC = clamp(state.tyreTempC + (heatRate - coolingRate) * safeDt, 45, 130);
+  const dryWetMismatchHeat =
+    !env.isWet && compound.isWetTread ? 1.85 : env.isWet ? 0.52 : 1.0;
+  const ambientBase = env.isWet ? 48 : 68;
+  const cornerLoadBias = clamp(state.lastAy / 22, -0.35, 0.35);
+
+  for (let w = 0; w < 4; w++) {
+    const isFrontW = w < 2;
+    const isLeftW = w % 2 === 0;
+    const sideLoad = 1 + (isLeftW ? -cornerLoadBias : cornerLoadBias);
+    const axleHeat = isFrontW
+      ? controls.brake * 1.15 + Math.abs(alphaFront) * 18
+      : rearDriveShare * 1.1 + Math.abs(alphaRear) * 20;
+    const wHeat =
+      (Math.abs(state.lastAy) * 0.24 * sideLoad + excessSlide * 0.85 + axleHeat) *
+      compound.warmupRate *
+      dryWetMismatchHeat;
+    const wCool =
+      (state.wheelTempsC[w] - ambientBase) *
+      (0.075 + speedRatioTop * 0.065) *
+      (env.isWet ? 1.25 : 1.0);
+    state.wheelTempsC[w] = clamp(state.wheelTempsC[w] + (wHeat - wCool) * safeDt, 35, 138);
+    // Core temp lags surface temp smoothly
+    state.wheelCoreTempsC[w] +=
+      (state.wheelTempsC[w] - state.wheelCoreTempsC[w]) * Math.min(1, 0.45 * safeDt);
+  }
+  state.tyreTempC =
+    (state.wheelTempsC[0] + state.wheelTempsC[1] + state.wheelTempsC[2] + state.wheelTempsC[3]) *
+    0.25;
+
+  // Flat-spotting on hard non-ABS front lockup
+  if (!tuning.absEnabled && frontBrakeShare > 0.85 && absSpeed > 15) {
+    state.wheelFlatSpot[0] = clamp(state.wheelFlatSpot[0] + 0.35 * safeDt, 0, 1);
+    state.wheelFlatSpot[1] = clamp(state.wheelFlatSpot[1] + 0.35 * safeDt, 0, 1);
+  }
+
+  // Punctures at extreme wear or heavy kerb/lockup abuse
+  if (env.applyRealRaceWear && state.punctureWheel === null && absSpeed > 12) {
+    const lowWear = Math.min(...state.wheelWearPct);
+    if (lowWear < 8 || (surf.rumbleAmp > 0.5 && Math.random() < compound.punctureRisk * safeDt * 2.5)) {
+      if (lowWear < 8 ? Math.random() < 0.045 * safeDt : true) {
+        const worstIdx = state.wheelWearPct.indexOf(lowWear);
+        state.punctureWheel = worstIdx >= 0 ? worstIdx : 0;
+      }
+    }
+  }
+  if (state.punctureWheel !== null && state.speedMs > 46) {
+    state.speedMs -= (state.speedMs - 46) * Math.min(1, 2.5 * safeDt);
+  }
 
   // Zero-mean sprung body roll, dive/squat pitch & suspension micro-bounce
   const damp = 1 - Math.exp(-12 * safeDt);
   const targetPitch = clamp((-state.lastAx / g) * 0.013, -0.022, 0.022);
   const targetRoll = clamp((state.lastAy / g) * 0.018, -0.036, 0.036);
+  const maxFlat = Math.max(...state.wheelFlatSpot);
+  const flatVib =
+    absSpeed > 6 && maxFlat > 0.05
+      ? Math.sin(absSpeed * 5.2 + state.yaw * 20) * maxFlat * 0.004
+      : 0;
   const kerbBump =
     absSpeed > 4
       ? surf.rumbleAmp * Math.sin(absSpeed * 3.8 + state.yaw * 14) * 0.0045
       : 0;
   state.bodyPitch += (targetPitch - state.bodyPitch) * damp;
   state.bodyRoll += (targetRoll - state.bodyRoll) * damp;
-  state.bodyBounce += (kerbBump - state.bodyBounce) * damp;
+  state.bodyBounce += (kerbBump + flatVib - state.bodyBounce) * damp;
 
   state.kerbIntensity = absSpeed > 3 ? surf.rumbleAmp * clamp(absSpeed / 30, 0, 1) : 0;
 

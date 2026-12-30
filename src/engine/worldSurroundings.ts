@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GraphicsQuality, TimeOfDay, WeatherMode } from '../types/game';
+import { GraphicsQuality, LegacyWeatherFlag, TimeOfDay } from '../types/game';
 
 export interface WorldBuildingItem {
   x: number;
@@ -65,7 +65,7 @@ export interface BuildWorldSurroundingsParams {
   groundY: number;
   quality: GraphicsQuality;
   timeOfDay: TimeOfDay;
-  weather: WeatherMode;
+  weather: LegacyWeatherFlag;
   anisotropy: number;
   pushPiece: (
     geometry: THREE.BufferGeometry,

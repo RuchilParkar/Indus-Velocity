@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TYRE_COMPOUNDS } from '../data/cars';
 import { CarLivery, FormulaCar, GraphicsQuality, TyreCompound } from '../types/game';
 import { mergeStaticChildMeshes } from './meshBatcher';
 import {
@@ -72,6 +73,8 @@ export interface FormulaCarRig {
   exhaustPlumeMeshes?: THREE.Mesh[];
   floorGlowMats?: THREE.MeshStandardMaterial[];
   tyreCompoundRingMats?: THREE.MeshStandardMaterial[];
+  tireMats?: THREE.MeshStandardMaterial[];
+  sidewallMats?: THREE.MeshBasicMaterial[];
   brakeGlowMats?: THREE.MeshStandardMaterial[];
   helmetGroup?: THREE.Group;
   steeringWheelGroup?: THREE.Group;
@@ -1025,11 +1028,10 @@ export function buildFormulaCar(
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
   const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
-  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
-  const compoundWord = opts.tyreCompound ?? 'Medium';
-  const compoundHex =
-    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
-  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
+  const compoundWord: TyreCompound = opts.tyreCompound ?? 'Medium';
+  const compoundSpec = TYRE_COMPOUNDS[compoundWord] ?? TYRE_COMPOUNDS.Medium;
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy, compoundSpec.isWetTread);
+  const sidewallTex = getTyreSidewallDecalTexture(compoundSpec.color, compoundSpec.label, quality, anisotropy);
 
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.primary),
@@ -2351,6 +2353,8 @@ export function buildFormulaCar(
     drsFlap: drsPivot,
     suspensionArms,
     tyreCompoundRingMats,
+    tireMats: [tireMat],
+    sidewallMats: [sidewallMat],
     brakeGlowMats: [brakeGlowMat],
     helmetGroup,
     steeringWheelGroup,
@@ -2428,11 +2432,10 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
   const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
-  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
-  const compoundWord = opts.tyreCompound ?? 'Medium';
-  const compoundHex =
-    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
-  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
+  const compoundWord: TyreCompound = opts.tyreCompound ?? 'Medium';
+  const compoundSpec = TYRE_COMPOUNDS[compoundWord] ?? TYRE_COMPOUNDS.Medium;
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy, compoundSpec.isWetTread);
+  const sidewallTex = getTyreSidewallDecalTexture(compoundSpec.color, compoundSpec.label, quality, anisotropy);
 
   const stealthBlackMat = new THREE.MeshPhysicalMaterial({
     color: liveryOv ? new THREE.Color(liveryOv.primary) : new THREE.Color(0x050507),
@@ -3233,6 +3236,8 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     frontWingGroup,
     drsFlap: drsPivot,
     suspensionArms,
+    tireMats: [tireMat],
+    sidewallMats: [sidewallMat],
     brakeGlowMats: [brakeGlowMat],
     helmetGroup: hyperCockpitHideGroup,
     steeringWheelGroup: hyperWheel.steeringWheelGroup,
@@ -3260,11 +3265,10 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
   const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
-  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
-  const compoundWord = opts.tyreCompound ?? 'Medium';
-  const compoundHex =
-    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
-  const sidewallTex = getTyreSidewallDecalTexture(compoundHex, compoundWord, quality, anisotropy);
+  const compoundWord: TyreCompound = opts.tyreCompound ?? 'Medium';
+  const compoundSpec = TYRE_COMPOUNDS[compoundWord] ?? TYRE_COMPOUNDS.Medium;
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy, compoundSpec.isWetTread);
+  const sidewallTex = getTyreSidewallDecalTexture(compoundSpec.color, compoundSpec.label, quality, anisotropy);
 
   // Obsidian-black chassis with subtle metallic clearcoat (or Nr teal-and-white override in Story mode)
   const obsidianMat = new THREE.MeshPhysicalMaterial({
@@ -4270,6 +4274,8 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     exhaustGlowMats: isGhost ? [] : exhaustGlowMats,
     exhaustPlumeMeshes: isGhost ? [] : exhaustPlumeMeshes,
     tyreCompoundRingMats: isGhost ? [] : [tyreCompoundRingMat],
+    tireMats: isGhost ? [] : [tireMat],
+    sidewallMats: isGhost ? [] : [sidewallMat],
     brakeGlowMats: isGhost ? [] : [brakeGlowMat],
     helmetGroup: hadesHelmetGroup,
     steeringWheelGroup: hadesWheel.steeringWheelGroup,
@@ -4324,11 +4330,10 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   const carbonTex = getCarbonWeaveTexture(quality, anisotropy);
   const flakeNormal = quality === 'Low' ? null : getPaintFlakeNormalMap(quality, anisotropy);
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
-  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy);
-  const compoundWord = opts.tyreCompound ?? 'Soft';
-  const compoundHex =
-    compoundWord === 'Soft' ? '#E10600' : compoundWord === 'Hard' ? '#F4F5F7' : '#FACC15';
-  const sidewallTex = getTyreSidewallDecalTexture('#FFFFFF', compoundWord, quality, anisotropy);
+  const compoundWord: TyreCompound = opts.tyreCompound ?? 'Soft';
+  const compoundSpec = TYRE_COMPOUNDS[compoundWord] ?? TYRE_COMPOUNDS.Soft;
+  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy, compoundSpec.isWetTread);
+  const sidewallTex = getTyreSidewallDecalTexture('#FFFFFF', compoundSpec.label, quality, anisotropy);
 
   // Pearl white clearcoat with subtle pearlescent iridescence
   const pearlWhiteMat = new THREE.MeshPhysicalMaterial({
@@ -4422,8 +4427,8 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   });
 
   const tyreCompoundRingMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(compoundHex),
-    emissive: new THREE.Color(compoundHex),
+    color: new THREE.Color(compoundSpec.color),
+    emissive: new THREE.Color(compoundSpec.color),
     emissiveIntensity: 0.28,
     roughness: 0.45,
   });
@@ -5013,6 +5018,8 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     exhaustPlumeMeshes,
     floorGlowMats: [floorGlowMat],
     tyreCompoundRingMats: [tyreCompoundRingMat],
+    tireMats: [tireMat],
+    sidewallMats: [sidewallMat],
     brakeGlowMats: [brakeGlowMat],
     helmetGroup: auroraHelmetGroup,
     steeringWheelGroup: auroraWheel.steeringWheelGroup,

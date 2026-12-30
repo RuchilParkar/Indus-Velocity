@@ -1,35 +1,144 @@
 import { CarSpecs, CarUpgrades, FormulaCar, TyreCompound, UpgradeCategory } from '../types/game';
 
-export const TYRE_COMPOUNDS: Record<
-  TyreCompound,
-  { label: string; short: string; gripMult: number; accelMult: number; wearMult: number; color: string; desc: string }
-> = {
+export interface TyreCompoundSpec {
+  label: string;
+  short: string;
+  gripMult: number;
+  wetGripMult: number;
+  accelMult: number;
+  wearMult: number;
+  warmupRate: number;
+  optTempMin: number;
+  optTempMax: number;
+  cliffPct: number;
+  punctureRisk: number;
+  isWetTread: boolean;
+  color: string;
+  desc: string;
+}
+
+export const ALL_TYRE_COMPOUNDS: TyreCompound[] = [
+  'Super Soft',
+  'Soft',
+  'Medium',
+  'Hard',
+  'Endurance Hard',
+  'Intermediate',
+  'Full Wet',
+];
+
+export const TYRE_COMPOUNDS: Record<TyreCompound, TyreCompoundSpec> = {
+  'Super Soft': {
+    label: 'Super Soft',
+    short: 'SS',
+    gripMult: 1.14,
+    wetGripMult: 0.42,
+    accelMult: 1.09,
+    wearMult: 2.15,
+    warmupRate: 1.45,
+    optTempMin: 82,
+    optTempMax: 106,
+    cliffPct: 32,
+    punctureRisk: 0.0018,
+    isWetTread: false,
+    color: '#A855F7',
+    desc: 'Quali-spec peak dry grip; warms fast, hits wear cliff in a few laps',
+  },
   Soft: {
     label: 'Soft',
     short: 'S',
     gripMult: 1.08,
+    wetGripMult: 0.46,
     accelMult: 1.05,
     wearMult: 1.4,
+    warmupRate: 1.2,
+    optTempMin: 80,
+    optTempMax: 106,
+    cliffPct: 28,
+    punctureRisk: 0.001,
+    isWetTread: false,
     color: '#E10600',
-    desc: 'Maximum corner grip and launch traction, wears fastest',
+    desc: 'High corner grip and launch traction, wears fast',
   },
   Medium: {
     label: 'Medium',
     short: 'M',
     gripMult: 1.0,
+    wetGripMult: 0.5,
     accelMult: 1.0,
     wearMult: 1.0,
+    warmupRate: 1.0,
+    optTempMin: 78,
+    optTempMax: 108,
+    cliffPct: 22,
+    punctureRisk: 0.0005,
+    isWetTread: false,
     color: '#FACC15',
-    desc: 'Balanced pace and race-stint durability',
+    desc: 'Balanced pace, thermal stability, and stint durability',
   },
   Hard: {
     label: 'Hard',
     short: 'H',
     gripMult: 0.94,
+    wetGripMult: 0.48,
     accelMult: 0.97,
     wearMult: 0.65,
+    warmupRate: 0.8,
+    optTempMin: 82,
+    optTempMax: 112,
+    cliffPct: 16,
+    punctureRisk: 0.0003,
+    isWetTread: false,
     color: '#F4F5F7',
-    desc: 'Longest stint life for extended endurance runs',
+    desc: 'Durable compound for long dry stints',
+  },
+  'Endurance Hard': {
+    label: 'Endurance Hard',
+    short: 'EH',
+    gripMult: 0.9,
+    wetGripMult: 0.45,
+    accelMult: 0.95,
+    wearMult: 0.42,
+    warmupRate: 0.68,
+    optTempMin: 85,
+    optTempMax: 116,
+    cliffPct: 10,
+    punctureRisk: 0.00015,
+    isWetTread: false,
+    color: '#94A3B8',
+    desc: 'Ultra-long life compound with slow warm-up and low degradation',
+  },
+  Intermediate: {
+    label: 'Intermediate',
+    short: 'I',
+    gripMult: 0.84,
+    wetGripMult: 0.96,
+    accelMult: 0.95,
+    wearMult: 1.1,
+    warmupRate: 1.3,
+    optTempMin: 55,
+    optTempMax: 84,
+    cliffPct: 24,
+    punctureRisk: 0.0006,
+    isWetTread: true,
+    color: '#22C55E',
+    desc: 'Grooved tread for damp/light rain; overheats on dry asphalt',
+  },
+  'Full Wet': {
+    label: 'Full Wet',
+    short: 'W',
+    gripMult: 0.74,
+    wetGripMult: 1.06,
+    accelMult: 0.92,
+    wearMult: 1.2,
+    warmupRate: 1.45,
+    optTempMin: 45,
+    optTempMax: 74,
+    cliffPct: 26,
+    punctureRisk: 0.0008,
+    isWetTread: true,
+    color: '#38BDF8',
+    desc: 'Deep-grooved monsoon tyre for heavy rain and standing water',
   },
 };
 

@@ -71,8 +71,10 @@ export function App() {
     setDifficulty,
     setAiCount,
     setTimeOfDay,
+    setWeather,
     setRaceCategory,
     setStartingTyre,
+    setMandatoryTwoCompoundRule,
     resetSettings,
   } = useGameConfig();
 
@@ -392,8 +394,10 @@ export function App() {
           onSetDifficulty={setDifficulty}
           onSetAiCount={setAiCount}
           onSetTimeOfDay={setTimeOfDay}
+          onSetWeather={setWeather}
           onSetRaceCategory={setRaceCategory}
           onSetStartingTyre={setStartingTyre}
+          onSetMandatoryTwoCompoundRule={setMandatoryTwoCompoundRule}
           onNavigate={handleNavigate}
           onStartRace={() => {
             if (isTouchDevice) void requestImmersiveRaceMode();

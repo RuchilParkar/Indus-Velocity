@@ -741,11 +741,40 @@ class SoundEngine {
     this.rivalGain.gain.setTargetAtTime(clamped * 0.045, now, 0.08);
   }
 
+  public playThunder() {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || this.soundVol <= 0.01 || this.isMuted) return;
+    const now = ctx.currentTime;
+    const dur = 2.2;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.85));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(110, now);
+    filter.frequency.exponentialRampToValueAtTime(38, now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now);
+  }
+
   public updateSurfaceAudio(
     speedKmh: number,
     slipStrength: number,
     kerbIntensity: number,
-    isWet: boolean
+    isWet: boolean,
+    rainIntensity = 0,
+    windSpeed = 3.5,
+    wetness = 0
   ) {
     if (!this.engineRunning || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -754,17 +783,35 @@ class SoundEngine {
     if (this.squealFilter && this.squealGain) {
       const clampedSlip = Math.max(0, Math.min(1, slipStrength));
       const wetScale = isWet ? 0.35 : 1.0;
+      const waterHiss = wetness * speedRatio * 0.028;
       this.squealFilter.frequency.setTargetAtTime(
         isWet ? 960 + clampedSlip * 420 : 1280 + clampedSlip * 560,
         now,
         0.04
       );
-      this.squealGain.gain.setTargetAtTime(clampedSlip * 0.085 * wetScale, now, 0.04);
+      this.squealGain.gain.setTargetAtTime(clampedSlip * 0.085 * wetScale + waterHiss, now, 0.04);
     }
 
     if (this.windFilter && this.windGain) {
-      this.windFilter.frequency.setTargetAtTime(360 + speedRatio * 1250, now, 0.06);
-      this.windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.065, now, 0.06);
+      const rainWindGain = rainIntensity * 0.042 + Math.min(1, windSpeed / 22) * 0.022;
+      this.windFilter.frequency.setTargetAtTime(
+        360 + speedRatio * 1250 + rainIntensity * 450,
+        now,
+        0.06
+      );
+      this.windGain.gain.setTargetAtTime(
+        speedRatio * speedRatio * 0.065 + rainWindGain,
+        now,
+        0.06
+      );
+    }
+
+    if (this.engineFilter && rainIntensity > 0.35) {
+      this.engineFilter.frequency.setTargetAtTime(
+        Math.max(400, this.engineFilter.frequency.value * (1 - rainIntensity * 0.12)),
+        now,
+        0.12
+      );
     }
 
     if (this.kerbOsc && this.kerbGain) {

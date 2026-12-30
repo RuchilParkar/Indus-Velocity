@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CircuitTrack, GraphicsQuality, TimeOfDay, WeatherMode } from '../types/game';
+import { CircuitTrack, GraphicsQuality, LegacyWeatherFlag, TimeOfDay } from '../types/game';
 import { buildSpatialChunkedGroup, SpatialChunkHandle, SpatialMeshPiece } from './meshBatcher';
 import {
   getCatchFenceTexture,
@@ -125,7 +125,7 @@ export function buildTrackEnvironment(params: {
   trackCenterX: number;
   trackCenterZ: number;
   timeOfDay: TimeOfDay;
-  weather: WeatherMode;
+  weather: LegacyWeatherFlag;
   quality: GraphicsQuality;
   anisotropy: number;
   isClearOfTrack: (x: number, z: number, minDist: number) => boolean;
