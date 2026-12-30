@@ -37,7 +37,7 @@ const LAP_RECORDS_STORAGE_KEY = 'indus_velocity_lap_records_v2';
 const LEGACY_LAP_RECORDS_STORAGE_KEY = 'indus_velocity_lap_records_v1';
 
 /** Temporary override making every Formula car free to select & drive without clearing saved unlocks. */
-export const FREE_ALL_CARS_TEMP = false;
+export const FREE_ALL_CARS_TEMP = true;
 
 interface DriverProfile {
   name: string;
@@ -94,7 +94,7 @@ function getDefaultSettings(): GameSettings {
     graphicsQuality: isTouch ? 'Low' : 'Medium',
     soundVolume: 75,
     musicVolume: 45,
-    cameraMode: 'Chase',
+    cameraMode: 'Cockpit',
     showMinimap: true,
     showRacingLine: true,
     touchControls: 'Auto',

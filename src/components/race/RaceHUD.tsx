@@ -698,75 +698,84 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
         <>
           {/* DESKTOP & GAMEPAD HUD (UNCHANGED) */}
           <div className="flex items-start justify-between gap-2 sm:gap-4">
-            {/* Top-Left: Position, Lap, Timing, Fuel & Tyres */}
-            <div className="flex items-start gap-1.5 sm:gap-2.5 flex-wrap">
-              <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2 border-l-2 border-l-[#E10600]">
-                <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Position</div>
-                <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
-                  P{telemetry.position}
-                  <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalRacers}</span>
+            {/* Top-Left: Angular Broadcast Position, Lap & Timing Cluster */}
+            <div className="flex items-start gap-2 flex-wrap">
+              <div
+                style={{ clipPath: 'polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%)' }}
+                className="flex items-stretch bg-[#0b0d12]/90 border-b-2 border-b-[#e10600] pr-5"
+              >
+                <div className="px-3.5 py-1.5 border-r border-white/10">
+                  <div className="text-[9px] font-mono-tech uppercase tracking-wider text-[#8e95a3]">
+                    Position
+                  </div>
+                  <div className="font-mono-tech text-lg sm:text-xl font-black italic leading-tight text-[#f4f5f7]">
+                    P{telemetry.position}
+                    <span className="text-xs font-normal text-[#6e7685]">/{telemetry.totalRacers}</span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="paddock-panel px-2.5 sm:px-3.5 py-1.5 sm:py-2">
-                <div className="text-[10px] sm:text-[11px] text-[#8E95A3]">Lap</div>
-                <div className="font-mono-tech text-base sm:text-xl font-semibold leading-tight text-[#F4F5F7]">
-                  {telemetry.lap}
-                  <span className="text-[11px] sm:text-xs text-[#6E7685]">/{telemetry.totalLaps}</span>
+                <div className="px-3.5 py-1.5 border-r border-white/10">
+                  <div className="text-[9px] font-mono-tech uppercase tracking-wider text-[#8e95a3]">
+                    Lap
+                  </div>
+                  <div className="font-mono-tech text-lg sm:text-xl font-black italic leading-tight text-[#f4f5f7]">
+                    {telemetry.lap}
+                    <span className="text-xs font-normal text-[#6e7685]">/{telemetry.totalLaps}</span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="paddock-panel hidden sm:block px-3.5 py-2 min-w-[205px]">
-                <div className="flex items-center justify-between text-[11px] text-[#8E95A3]">
-                  <span>Lap time (S{telemetry.currentSector})</span>
-                  {telemetry.deltaMs !== null && (
-                    <span
-                      className={`font-mono-tech font-semibold ${
-                        telemetry.deltaMs <= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      {telemetry.deltaMs <= 0 ? '' : '+'}
-                      {(telemetry.deltaMs / 1000).toFixed(3)}s
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono-tech text-sm font-medium text-[#F4F5F7] leading-tight mt-0.5">
-                  {formatRaceTime(telemetry.currentLapMs)}
-                </div>
-                <div className="font-mono-tech text-[11px] text-[#8E95A3] flex items-center justify-between gap-3 mt-0.5">
-                  <span>Last {formatRaceTime(telemetry.lastLapMs)}</span>
-                  <span className="text-[#CBD5E1]">Best {formatRaceTime(telemetry.bestLapMs)}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 mt-1.5 pt-1 border-t border-white/10 font-mono-tech text-[10px]">
-                  {[0, 1, 2].map((idx) => {
-                    const secMs = telemetry.sectorTimesMs[idx];
-                    const bestSecMs = telemetry.bestSectorsMs[idx];
-                    const overallSecMs = telemetry.overallBestSectorsMs?.[idx] ?? null;
-                    const isOverallBest =
-                      secMs !== null && overallSecMs !== null && secMs <= overallSecMs + 1;
-                    const isPersonalBest =
-                      !isOverallBest && secMs !== null && bestSecMs !== null && secMs <= bestSecMs + 1;
-                    const isSlower = secMs !== null && !isOverallBest && !isPersonalBest;
-                    const isActive = telemetry.currentSector === idx + 1 && secMs === null;
-                    return (
-                      <div
-                        key={idx}
-                        className={`rounded px-1 py-0.5 text-center ${
-                          isOverallBest
-                            ? 'bg-purple-500/25 text-purple-300'
-                            : isPersonalBest
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : isSlower
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : isActive
-                                  ? 'bg-white/10 text-[#F4F5F7]'
-                                  : 'bg-black/25 text-[#8E95A3]'
+                <div className="hidden sm:block px-3.5 py-1.5 min-w-[205px]">
+                  <div className="flex items-center justify-between text-[10px] font-mono-tech text-[#8e95a3]">
+                    <span>LAP TIME (S{telemetry.currentSector})</span>
+                    {telemetry.deltaMs !== null && (
+                      <span
+                        className={`font-semibold ${
+                          telemetry.deltaMs <= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
-                        S{idx + 1} {secMs !== null ? `${(secMs / 1000).toFixed(3)}` : '--.---'}
-                      </div>
-                    );
-                  })}
+                        {telemetry.deltaMs <= 0 ? '' : '+'}
+                        {(telemetry.deltaMs / 1000).toFixed(3)}s
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono-tech text-base font-bold italic text-[#f4f5f7] leading-tight mt-0.5">
+                    {formatRaceTime(telemetry.currentLapMs)}
+                  </div>
+                  <div className="font-mono-tech text-[10px] text-[#8e95a3] flex items-center justify-between gap-3 mt-0.5">
+                    <span>Last {formatRaceTime(telemetry.lastLapMs)}</span>
+                    <span className="text-[#cbd5e1]">Best {formatRaceTime(telemetry.bestLapMs)}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 mt-1 pt-1 border-t border-white/10 font-mono-tech text-[9px]">
+                    {[0, 1, 2].map((idx) => {
+                      const secMs = telemetry.sectorTimesMs[idx];
+                      const bestSecMs = telemetry.bestSectorsMs[idx];
+                      const overallSecMs = telemetry.overallBestSectorsMs?.[idx] ?? null;
+                      const isOverallBest =
+                        secMs !== null && overallSecMs !== null && secMs <= overallSecMs + 1;
+                      const isPersonalBest =
+                        !isOverallBest && secMs !== null && bestSecMs !== null && secMs <= bestSecMs + 1;
+                      const isSlower = secMs !== null && !isOverallBest && !isPersonalBest;
+                      const isActive = telemetry.currentSector === idx + 1 && secMs === null;
+                      return (
+                        <div
+                          key={idx}
+                          className={`px-1 py-0.5 text-center ${
+                            isOverallBest
+                              ? 'bg-purple-500/25 text-purple-300'
+                              : isPersonalBest
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : isSlower
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : isActive
+                                    ? 'bg-white/10 text-[#f4f5f7]'
+                                    : 'text-[#8e95a3]'
+                          }`}
+                        >
+                          S{idx + 1} {secMs !== null ? `${(secMs / 1000).toFixed(3)}` : '--.---'}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -924,17 +933,20 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               )}
             </div>
 
-            {/* Top-Right: Circuit, Camera, Pause, Menu */}
-            <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
-              <div className="paddock-panel hidden xl:flex items-center gap-2 h-9 px-3 text-xs text-[#A1A7B3]">
-                <Flag className="w-3.5 h-3.5 text-[#8E95A3]" strokeWidth={1.5} />
+            {/* Top-Right: Angular Circuit, Camera, Pause, Menu Cluster */}
+            <div
+              style={{ clipPath: 'polygon(14px 0, 100% 0, 100% 100%, 0 100%)' }}
+              className="pointer-events-auto flex items-center bg-[#0b0d12]/90 border-b-2 border-b-[#e10600] pl-5 shrink-0"
+            >
+              <div className="hidden xl:flex items-center gap-2 h-9 px-3 text-[11px] font-mono-tech uppercase tracking-wider text-[#cbd5e1] border-r border-white/10">
+                <Flag className="w-3.5 h-3.5 text-[#e10600]" strokeWidth={1.6} />
                 <span>{trackName}</span>
               </div>
 
               <button
                 type="button"
                 onClick={onCycleCamera}
-                className="paddock-panel flex items-center gap-1.5 sm:gap-2 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#cbd5e1] hover:text-white border-r border-white/10 transition-colors cursor-pointer"
                 title="Switch camera (C)"
               >
                 <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -944,7 +956,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               <button
                 type="button"
                 onClick={onPause}
-                className="paddock-panel flex items-center justify-center w-9 h-9 text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                className="flex items-center justify-center w-9 h-9 text-[#cbd5e1] hover:text-white border-r border-white/10 transition-colors cursor-pointer"
                 title="Pause race (Esc)"
                 aria-label="Pause race"
               >
@@ -954,7 +966,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               <button
                 type="button"
                 onClick={onExitToMenu}
-                className="paddock-panel flex items-center gap-1.5 h-9 px-2.5 sm:px-3 text-xs font-medium text-[#A1A7B3] hover:text-[#F4F5F7] hover:border-white/[0.16] transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[#cbd5e1] hover:text-white transition-colors cursor-pointer"
                 title="Exit to menu"
               >
                 <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -995,7 +1007,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           {/* Bottom Bar: Standard Desktop + Gamepad HUD */}
           <div className="flex items-end justify-between gap-4">
             {showMinimap && telemetry.minimapPoints.length > 0 ? (
-              <div className="rounded-xl bg-[#0b0d12]/75 backdrop-blur-sm border border-white/[0.08] p-3 w-40 h-40">
+              <div
+                style={{ clipPath: 'polygon(0 14px, 14px 0, 100% 0, calc(100% - 12px) 100%, 0 100%)' }}
+                className="relative bg-[#0b0d12]/88 border-t-2 border-t-[#e10600] border-b border-b-white/10 p-3 w-36 h-32"
+              >
                 <svg viewBox="0 0 1 1" className="w-full h-full overflow-visible">
                   {/* Dark asphalt road casing */}
                   <polygon
@@ -1005,36 +1020,28 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                     strokeWidth="0.085"
                     strokeLinejoin="round"
                   />
-                  {/* Subtle kerb outline */}
-                  <polygon
-                    points={minimapSectors.full}
-                    fill="none"
-                    stroke="rgba(255,255,255,0.16)"
-                    strokeWidth="0.056"
-                    strokeLinejoin="round"
-                  />
-                  {/* Sector-colored racing lines (S1 cyan, S2 amber, S3 rose) */}
+                  {/* Crisp white circuit outline + red active sector 1 */}
                   <polyline
                     points={minimapSectors.s1}
                     fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth="0.032"
+                    stroke="#e10600"
+                    strokeWidth="0.038"
                     strokeLinejoin="round"
                     strokeLinecap="round"
                   />
                   <polyline
                     points={minimapSectors.s2}
                     fill="none"
-                    stroke="#facc15"
-                    strokeWidth="0.032"
+                    stroke="#e5e7eb"
+                    strokeWidth="0.034"
                     strokeLinejoin="round"
                     strokeLinecap="round"
                   />
                   <polyline
                     points={minimapSectors.s3}
                     fill="none"
-                    stroke="#f43f5e"
-                    strokeWidth="0.032"
+                    stroke="#e5e7eb"
+                    strokeWidth="0.034"
                     strokeLinejoin="round"
                     strokeLinecap="round"
                   />
@@ -1069,10 +1076,10 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                       key={i}
                       cx={dot.x}
                       cy={dot.y}
-                      r={dot.isPlayer ? 0.046 : 0.028}
-                      fill={dot.isPlayer ? '#E10600' : '#E5E7EB'}
+                      r={dot.isPlayer ? 0.048 : 0.028}
+                      fill={dot.isPlayer ? '#E10600' : '#94A3B8'}
                       stroke={dot.isPlayer ? '#FFFFFF' : '#090B10'}
-                      strokeWidth={dot.isPlayer ? 0.014 : 0.01}
+                      strokeWidth={dot.isPlayer ? 0.016 : 0.01}
                     />
                   ))}
                 </svg>

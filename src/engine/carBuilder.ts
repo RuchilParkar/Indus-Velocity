@@ -672,7 +672,7 @@ function createDetailedCockpitWheel(
   wheelOffset: [number, number, number],
   accentColor: string,
   gloveColor: string,
-  carbonMat: THREE.Material,
+  _carbonMat: THREE.Material,
   quality: GraphicsQuality,
   anisotropy: number,
   liveDashboard = false
@@ -684,48 +684,140 @@ function createDetailedCockpitWheel(
 } {
   const steeringWheelGroup = new THREE.Group();
   steeringWheelGroup.position.set(wheelOffset[0], wheelOffset[1], wheelOffset[2]);
-  steeringWheelGroup.rotation.x = -0.32;
+  steeringWheelGroup.rotation.x = -0.24;
   steeringWheelGroup.userData.noMerge = true;
 
   const wheelTurnPivot = new THREE.Group();
   steeringWheelGroup.add(wheelTurnPivot);
 
-  // Main butterfly carbon wheel chassis
-  const wheelPlate = new THREE.Mesh(new THREE.BoxGeometry(0.242, 0.132, 0.02), carbonMat);
+  // Sculpted beveled F1 butterfly carbon-fiber wheel chassis
+  const wheelShape = new THREE.Shape();
+  wheelShape.moveTo(-0.088, 0.068);
+  wheelShape.lineTo(0.088, 0.068);
+  wheelShape.quadraticCurveTo(0.118, 0.066, 0.126, 0.038);
+  wheelShape.lineTo(0.128, -0.036);
+  wheelShape.quadraticCurveTo(0.118, -0.066, 0.084, -0.068);
+  wheelShape.lineTo(0.056, -0.068);
+  wheelShape.lineTo(0.044, -0.056);
+  wheelShape.lineTo(-0.044, -0.056);
+  wheelShape.lineTo(-0.056, -0.068);
+  wheelShape.lineTo(-0.084, -0.068);
+  wheelShape.quadraticCurveTo(-0.118, -0.066, -0.128, -0.036);
+  wheelShape.lineTo(-0.126, 0.038);
+  wheelShape.quadraticCurveTo(-0.118, 0.066, -0.088, 0.068);
+
+  const plateGeo = new THREE.ExtrudeGeometry(wheelShape, {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelThickness: 0.003,
+    bevelSize: 0.003,
+    bevelSegments: 2,
+  });
+  plateGeo.translate(0, 0, -0.008);
+
+  // High-detail 3K twill carbon weave + clearcoat finish for steering wheel face
+  const wheelCarbonCanvas = document.createElement('canvas');
+  wheelCarbonCanvas.width = 256;
+  wheelCarbonCanvas.height = 256;
+  const wCtx = wheelCarbonCanvas.getContext('2d')!;
+  wCtx.fillStyle = '#14171e';
+  wCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 8) {
+    for (let x = 0; x < 256; x += 8) {
+      const shift = (y / 8) % 2 === 0 ? 0 : 4;
+      wCtx.fillStyle = '#1f2430';
+      wCtx.fillRect((x + shift) % 256, y, 4, 4);
+      wCtx.fillStyle = '#0d1016';
+      wCtx.fillRect((x + shift + 4) % 256, y + 4, 4, 4);
+    }
+  }
+  const wheelCarbonTex = new THREE.CanvasTexture(wheelCarbonCanvas);
+  wheelCarbonTex.wrapS = THREE.RepeatWrapping;
+  wheelCarbonTex.wrapT = THREE.RepeatWrapping;
+  wheelCarbonTex.repeat.set(3, 3);
+  wheelCarbonTex.colorSpace = THREE.SRGBColorSpace;
+  wheelCarbonTex.anisotropy = Math.min(8, anisotropy);
+
+  const wheelCarbonMat = new THREE.MeshPhysicalMaterial({
+    map: wheelCarbonTex,
+    bumpMap: wheelCarbonTex,
+    bumpScale: 0.0025,
+    color: 0xffffff,
+    metalness: 0.32,
+    roughness: 0.34,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.18,
+  });
+
+  const wheelPlate = new THREE.Mesh(plateGeo, wheelCarbonMat);
   wheelTurnPivot.add(wheelPlate);
 
-  const upperBrow = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.024, 0.022), carbonMat);
-  upperBrow.position.set(0, 0.068, 0.002);
-  wheelTurnPivot.add(upperBrow);
+  // Recessed metallic OLED screen bezel
+  const bezelMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.132, 0.084, 0.006),
+    new THREE.MeshStandardMaterial({ color: 0x1e2430, metalness: 0.75, roughness: 0.25 })
+  );
+  bezelMesh.position.set(0, 0.01, 0.01);
+  wheelTurnPivot.add(bezelMesh);
 
-  const lowerChin = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.022, 0.02), carbonMat);
-  lowerChin.position.set(0, -0.068, 0.001);
-  wheelTurnPivot.add(lowerChin);
+  // Perforated Alcantara / racing suede grip texture
+  const suedeCanvas = document.createElement('canvas');
+  suedeCanvas.width = 128;
+  suedeCanvas.height = 128;
+  const sCtx = suedeCanvas.getContext('2d')!;
+  sCtx.fillStyle = '#191c24';
+  sCtx.fillRect(0, 0, 128, 128);
+  sCtx.fillStyle = '#0e1016';
+  for (let y = 4; y < 128; y += 8) {
+    for (let x = 4; x < 128; x += 8) {
+      sCtx.fillRect(x, y, 2, 2);
+    }
+  }
+  const suedeTex = new THREE.CanvasTexture(suedeCanvas);
+  suedeTex.wrapS = THREE.RepeatWrapping;
+  suedeTex.wrapT = THREE.RepeatWrapping;
+  suedeTex.repeat.set(2, 3);
+  suedeTex.colorSpace = THREE.SRGBColorSpace;
 
   const rubberGripMat = new THREE.MeshStandardMaterial({
-    color: 0x161920,
-    roughness: 0.85,
-    metalness: 0.08,
+    map: suedeTex,
+    bumpMap: suedeTex,
+    bumpScale: 0.002,
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.05,
   });
   const gloveMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(gloveColor).lerp(new THREE.Color(0x14171f), 0.72),
-    roughness: 0.78,
-    metalness: 0.08,
+    map: suedeTex,
+    color: new THREE.Color(gloveColor).lerp(new THREE.Color(0x161922), 0.65),
+    roughness: 0.82,
+    metalness: 0.06,
   });
   const cuffMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(gloveColor),
-    roughness: 0.55,
-    metalness: 0.12,
+    roughness: 0.5,
+    metalness: 0.15,
+  });
+  const stitchMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(accentColor),
+    roughness: 0.5,
   });
 
-  // Side grips, shift paddles & driver's gloved hands
+  // Side grips, shift paddles, accent stitching rings & driver's gloved hands
   [-1, 1].forEach((side) => {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.118, 10), rubberGripMat);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.118, 12), rubberGripMat);
     grip.position.set(side * 0.114, -0.003, 0.005);
     wheelTurnPivot.add(grip);
 
+    [-0.042, 0.036].forEach((ry) => {
+      const stitchRing = new THREE.Mesh(new THREE.TorusGeometry(0.0205, 0.0018, 6, 14), stitchMat);
+      stitchRing.rotation.x = Math.PI / 2;
+      stitchRing.position.set(side * 0.114, ry, 0.005);
+      wheelTurnPivot.add(stitchRing);
+    });
+
     // Carbon rear shift paddle
-    const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.026, 0.006), carbonMat);
+    const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.026, 0.006), wheelCarbonMat);
     paddle.position.set(side * 0.072, 0.015, -0.022);
     paddle.rotation.z = side * 0.12;
     wheelTurnPivot.add(paddle);
@@ -754,51 +846,63 @@ function createDetailedCockpitWheel(
     wheelTurnPivot.add(handGroup);
   });
 
-  // 3 metallic rotary dials along the bottom
-  const dialColors = [0xef4444, 0xfacc15, 0x06b6d4];
-  [-0.042, 0, 0.042].forEach((dx, idx) => {
+  // 3 metallic rotary dials with dark bezels & indicator ticks along the lower face
+  const dialColors = [0xe10600, 0xfacc15, 0x38bdf8];
+  const dialBezelMat = new THREE.MeshStandardMaterial({ color: 0x0f131a, metalness: 0.8, roughness: 0.3 });
+  [-0.044, 0, 0.044].forEach((dx, idx) => {
+    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.008, 12), dialBezelMat);
+    bezel.rotation.x = Math.PI / 2;
+    bezel.position.set(dx, -0.042, 0.011);
+    wheelTurnPivot.add(bezel);
+
     const dial = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10),
+      new THREE.CylinderGeometry(0.0095, 0.0095, 0.012, 12),
       new THREE.MeshStandardMaterial({ color: dialColors[idx], metalness: 0.65, roughness: 0.25 })
     );
     dial.rotation.x = Math.PI / 2;
-    dial.position.set(dx, -0.052, 0.014);
+    dial.position.set(dx, -0.042, 0.014);
     wheelTurnPivot.add(dial);
   });
 
-  // 6 tactile colored buttons flanking the screen
+  // 6 tactile ringed buttons flanking the OLED screen
   const btnSpec: Array<[number, number, number]> = [
-    [-0.082, 0.028, 0xef4444],
-    [-0.082, 0.002, 0x22c55e],
-    [-0.082, -0.024, 0x3b82f6],
-    [0.082, 0.028, 0xfacc15],
-    [0.082, 0.002, 0x06b6d4],
-    [0.082, -0.024, 0xf97316],
+    [-0.082, 0.032, 0x22c55e],
+    [-0.082, 0.006, 0xe10600],
+    [-0.082, -0.02, 0x38bdf8],
+    [0.082, 0.032, 0xfacc15],
+    [0.082, 0.006, 0xe10600],
+    [0.082, -0.02, 0x94a3b8],
   ];
   btnSpec.forEach(([bx, by, col]) => {
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.006, 10), dialBezelMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(bx, by, 0.011);
+    wheelTurnPivot.add(collar);
+
     const btn = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.007, 0.007, 0.008, 8),
-      new THREE.MeshStandardMaterial({ color: col, roughness: 0.35, metalness: 0.3 })
+      new THREE.CylinderGeometry(0.0062, 0.0062, 0.009, 10),
+      new THREE.MeshStandardMaterial({ color: col, roughness: 0.3, metalness: 0.25 })
     );
     btn.rotation.x = Math.PI / 2;
-    btn.position.set(bx, by, 0.012);
+    btn.position.set(bx, by, 0.013);
     wheelTurnPivot.add(btn);
   });
 
   // 15 top RPM shift LEDs (5 green, 5 red, 5 blue)
   const shiftLedMats: THREE.MeshStandardMaterial[] = [];
-  const ledGeo = new THREE.BoxGeometry(0.0065, 0.0065, 0.005);
+  const ledGeo = new THREE.CylinderGeometry(0.0032, 0.0032, 0.005, 8);
+  ledGeo.rotateX(Math.PI / 2);
   for (let i = 0; i < 15; i++) {
     const ledColor = i < 5 ? 0x22c55e : i < 10 ? 0xef4444 : 0x38bdf8;
     const ledMat = new THREE.MeshStandardMaterial({
       color: 0x111827,
       emissive: new THREE.Color(ledColor),
       emissiveIntensity: 0.05,
-      roughness: 0.25,
+      roughness: 0.2,
     });
     shiftLedMats.push(ledMat);
     const ledMesh = new THREE.Mesh(ledGeo, ledMat);
-    ledMesh.position.set(-0.068 + i * (0.136 / 14), 0.066, 0.014);
+    ledMesh.position.set(-0.064 + i * (0.128 / 14), 0.059, 0.014);
     wheelTurnPivot.add(ledMesh);
   }
 
@@ -816,7 +920,7 @@ function createDetailedCockpitWheel(
     new THREE.PlaneGeometry(0.124, 0.076),
     new THREE.MeshBasicMaterial({ map: screenTex })
   );
-  wheelScreen.position.set(0, 0.008, 0.013);
+  wheelScreen.position.set(0, 0.01, 0.0145);
   wheelTurnPivot.add(wheelScreen);
 
   return { steeringWheelGroup, wheelTurnPivot, shiftLedMats, wheelDashboard };
@@ -1481,7 +1585,7 @@ export function buildFormulaCar(
   // --- COCKPIT, BUTTERFLY STEERING WHEEL, HEADREST, HELMET, HALO & CHROME MIRRORS ---
   const cockpitWell = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.18, 14), carbonMat);
   cockpitWell.scale.set(0.95, 1, 1.85);
-  cockpitWell.position.set(0, 0.53, -0.06);
+  cockpitWell.position.set(0, 0.46, -0.06);
   group.add(cockpitWell);
 
   // Thick FIA Foam Headrest Surround Collar cradling helmet + Driver Suit Shoulders
@@ -1502,14 +1606,14 @@ export function buildFormulaCar(
 
   // Angled Carbon Steering Column & Butterfly F1 Steering Wheel with OLED Telemetry Display
   const steerColumn = createTubeLink(
-    new THREE.Vector3(0, 0.50, -0.50),
-    new THREE.Vector3(0, 0.555, -0.34),
+    new THREE.Vector3(0, 0.54, -0.50),
+    new THREE.Vector3(0, 0.635, -0.34),
     0.017,
     carbonMat
   );
   group.add(steerColumn);
 
-  const wheelOffset: [number, number, number] = design.cockpit?.wheelOffset ?? [0, 0.56, -0.335];
+  const wheelOffset: [number, number, number] = design.cockpit?.wheelOffset ?? [0, 0.635, -0.34];
   const {
     steeringWheelGroup,
     wheelTurnPivot,
@@ -1565,11 +1669,11 @@ export function buildFormulaCar(
 
   // Sculpted Curved Halo with Aero Fairing & Shoulder Winglets
   const haloCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.24, 0.62, 0.14),
-    new THREE.Vector3(-0.23, 0.76, -0.12),
-    new THREE.Vector3(0, 0.77, -0.34),
-    new THREE.Vector3(0.23, 0.76, -0.12),
-    new THREE.Vector3(0.24, 0.62, 0.14),
+    new THREE.Vector3(-0.24, 0.64, 0.14),
+    new THREE.Vector3(-0.23, 0.84, -0.12),
+    new THREE.Vector3(0, 0.855, -0.34),
+    new THREE.Vector3(0.23, 0.84, -0.12),
+    new THREE.Vector3(0.24, 0.64, 0.14),
   ]);
   const haloArch = new THREE.Mesh(
     new THREE.TubeGeometry(haloCurve, 20, 0.025, 10, false),
@@ -1610,9 +1714,9 @@ export function buildFormulaCar(
   }
 
   const haloPillar = createTubeLink(
-    new THREE.Vector3(0, 0.77, -0.34),
+    new THREE.Vector3(0, 0.855, -0.34),
     new THREE.Vector3(0, 0.58, -0.54),
-    0.023,
+    0.021,
     carbonMat
   );
   group.add(haloPillar);
@@ -2531,7 +2635,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   group.add(hull);
 
   // Full Enclosed Mirrored-Black Fighter Canopy + Jagged Crimson Brow Frame + Interior Steering Wheel
-  const wheelOffsetHyper: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.57, -0.36];
+  const wheelOffsetHyper: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.645, -0.35];
   const hyperWheel = createDetailedCockpitWheel(
     wheelOffsetHyper,
     (liveryOv ?? _car.livery).accent,
@@ -2543,18 +2647,22 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
   );
   group.add(hyperWheel.steeringWheelGroup);
 
+  const hyperCockpitHideGroup = new THREE.Group();
+  hyperCockpitHideGroup.userData.noMerge = true;
+
   const canopyGeo = new THREE.SphereGeometry(0.32, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56);
   canopyGeo.scale(1.04, 0.78, 2.6);
   const canopy = new THREE.Mesh(canopyGeo, canopyGlassMat);
   canopy.position.set(0, 0.61, -0.18);
   enableShadows(canopy);
-  group.add(canopy);
+  hyperCockpitHideGroup.add(canopy);
 
   // Center Canopy Armored Spine Ridge
   const canopySpine = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.06, 1.35), glossObsidianMat);
   canopySpine.position.set(0, 0.85, -0.22);
   canopySpine.rotation.x = 0.06;
-  group.add(canopySpine);
+  hyperCockpitHideGroup.add(canopySpine);
+  group.add(hyperCockpitHideGroup);
 
   let hyperMirrorLeft: THREE.Mesh | undefined;
   let hyperMirrorRight: THREE.Mesh | undefined;
@@ -3077,6 +3185,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
       rearLight,
       drsPivot,
       hyperWheel.steeringWheelGroup,
+      hyperCockpitHideGroup,
       ...(hyperMirrorLeft ? [hyperMirrorLeft] : []),
       ...(hyperMirrorRight ? [hyperMirrorRight] : []),
     ]
@@ -3125,6 +3234,7 @@ function buildHyperPrototypeCar(_car: FormulaCar, opts: CarBuildOptions = {}): F
     drsFlap: drsPivot,
     suspensionArms,
     brakeGlowMats: [brakeGlowMat],
+    helmetGroup: hyperCockpitHideGroup,
     steeringWheelGroup: hyperWheel.steeringWheelGroup,
     wheelTurnPivot: hyperWheel.wheelTurnPivot,
     shiftLedMats: hyperWheel.shiftLedMats,
@@ -3460,10 +3570,10 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
     forgedCarbonMat
   );
   cockpitWell.scale.set(0.95, 1, 1.85);
-  cockpitWell.position.set(0, 0.56, -0.06);
+  cockpitWell.position.set(0, 0.48, -0.06);
   group.add(cockpitWell);
 
-  const wheelOffsetHades: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.565, -0.34];
+  const wheelOffsetHades: [number, number, number] = _car.design.cockpit?.wheelOffset ?? [0, 0.645, -0.34];
   const hadesWheel = createDetailedCockpitWheel(
     wheelOffsetHades,
     (liveryOv ?? _car.livery).accent,
@@ -3521,14 +3631,14 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   canopyGeo.scale(0.98, 0.82, 2.25);
   const canopy = new THREE.Mesh(canopyGeo, canopyGlassMat);
   canopy.position.set(0, 0.58, -0.08);
-  group.add(canopy);
+  hadesHelmetGroup.add(canopy);
 
   const haloCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.24, 0.63, 0.14),
-    new THREE.Vector3(-0.23, 0.78, -0.12),
-    new THREE.Vector3(0, 0.8, -0.35),
-    new THREE.Vector3(0.23, 0.78, -0.12),
-    new THREE.Vector3(0.24, 0.63, 0.14),
+    new THREE.Vector3(-0.24, 0.64, 0.14),
+    new THREE.Vector3(-0.23, 0.84, -0.12),
+    new THREE.Vector3(0, 0.86, -0.35),
+    new THREE.Vector3(0.23, 0.84, -0.12),
+    new THREE.Vector3(0.24, 0.64, 0.14),
   ]);
   const haloArch = new THREE.Mesh(
     new THREE.TubeGeometry(haloCurve, 20, 0.025, 8, false),
@@ -3545,9 +3655,9 @@ function buildHadesCar(_car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   group.add(haloEmberVein);
 
   const haloPillar = createTubeLink(
-    new THREE.Vector3(0, 0.8, -0.35),
+    new THREE.Vector3(0, 0.86, -0.35),
     new THREE.Vector3(0, 0.6, -0.54),
-    0.023,
+    0.021,
     forgedCarbonMat
   );
   group.add(haloPillar);
@@ -4471,7 +4581,7 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   // Cockpit, Headrest, Steering Column & Butterfly OLED Wheel, NR Helmet, Taped Gold Crane, and Mirror-Gold Halo Arch
   const cockpitWell = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.16, 12), carbonMat);
   cockpitWell.scale.set(0.95, 1, 1.85);
-  cockpitWell.position.set(0, 0.56, -0.06);
+  cockpitWell.position.set(0, 0.48, -0.06);
   group.add(cockpitWell);
 
   const headrest = new THREE.Mesh(
@@ -4490,14 +4600,14 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
   group.add(driverNeck);
 
   const steerColumn = createTubeLink(
-    new THREE.Vector3(0, 0.50, -0.50),
-    new THREE.Vector3(0, 0.555, -0.34),
+    new THREE.Vector3(0, 0.54, -0.50),
+    new THREE.Vector3(0, 0.635, -0.34),
     0.017,
     carbonMat
   );
   group.add(steerColumn);
 
-  const wheelOffsetAurora: [number, number, number] = car.design.cockpit?.wheelOffset ?? [0, 0.56, -0.335];
+  const wheelOffsetAurora: [number, number, number] = car.design.cockpit?.wheelOffset ?? [0, 0.64, -0.34];
   const auroraWheel = createDetailedCockpitWheel(
     wheelOffsetAurora,
     '#C9A227',
@@ -4539,15 +4649,15 @@ function buildAuroraCar(car: FormulaCar, opts: CarBuildOptions = {}): FormulaCar
 
   // Mirror-Gold Halo Arch
   const haloCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.24, 0.63, 0.14),
-    new THREE.Vector3(-0.23, 0.78, -0.12),
-    new THREE.Vector3(0, 0.8, -0.35),
-    new THREE.Vector3(0.23, 0.78, -0.12),
-    new THREE.Vector3(0.24, 0.63, 0.14),
+    new THREE.Vector3(-0.24, 0.64, 0.14),
+    new THREE.Vector3(-0.23, 0.84, -0.12),
+    new THREE.Vector3(0, 0.86, -0.35),
+    new THREE.Vector3(0.23, 0.84, -0.12),
+    new THREE.Vector3(0.24, 0.64, 0.14),
   ]);
   const haloArch = new THREE.Mesh(new THREE.TubeGeometry(haloCurve, 20, 0.025, 8, false), goldLeafMat);
   group.add(haloArch);
-  group.add(createTubeLink(new THREE.Vector3(0, 0.8, -0.35), new THREE.Vector3(0, 0.6, -0.54), 0.023, goldLeafMat));
+  group.add(createTubeLink(new THREE.Vector3(0, 0.86, -0.35), new THREE.Vector3(0, 0.6, -0.54), 0.021, goldLeafMat));
 
   // Swept Sidepods + Gold-Leaf Contour Lines
   let auroraMirrorLeft: THREE.Mesh | undefined;

@@ -3172,10 +3172,14 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           });
 
           if (r.rig.brakeGlowMats) {
-            const heatIntensity = r.brakeHeat * 3.8;
+            const heatIntensity = r.brakeHeat * 4.2;
             for (let b = 0; b < r.rig.brakeGlowMats.length; b++) {
               r.rig.brakeGlowMats[b].emissiveIntensity = heatIntensity;
             }
+          }
+          if (!r.isPlayer && r.rig.rearLight) {
+            const aiRearMat = r.rig.rearLight.material as THREE.MeshStandardMaterial;
+            aiRearMat.emissiveIntensity = 0.8 + r.brakeHeat * 3.8;
           }
 
           if (r.rig.drsFlap) {
@@ -3809,13 +3813,13 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
         _cockpitEyeLocal.set(
           eyeSpec[0] + cockpitHeadX + vibX,
-          eyeSpec[1] - 0.02 + cockpitHeadY + vibY,
+          eyeSpec[1] + cockpitHeadY + vibY,
           eyeSpec[2] + cockpitHeadZ
         );
         const lookDist = 18;
         _cockpitLookLocal.set(
           _cockpitEyeLocal.x - Math.sin(cockpitLookYaw) * lookDist,
-          _cockpitEyeLocal.y - 1.55,
+          _cockpitEyeLocal.y - 0.80,
           _cockpitEyeLocal.z - Math.cos(cockpitLookYaw) * lookDist
         );
         _cockpitUpLocal.set(Math.sin(cockpitHeadRoll), Math.cos(cockpitHeadRoll), 0).normalize();

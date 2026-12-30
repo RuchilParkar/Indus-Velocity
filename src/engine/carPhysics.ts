@@ -272,7 +272,9 @@ export function stepCarDynamics(
       }
     }
   } else {
-    if (state.speedMs < -0.4 && controls.brake > 0.1 && controls.throttle === 0) {
+    if (controls.throttle > 0.05 && controls.brake < 0.15) {
+      state.gear = 1;
+    } else if (state.speedMs < -0.4 && controls.brake > 0.1 && controls.throttle === 0) {
       state.gear = -1;
     } else if (state.gear < 1 && state.speedMs >= -0.3) {
       state.gear = 1;
@@ -326,19 +328,21 @@ export function stepCarDynamics(
     const torqueBand = 0.72 + 0.36 * Math.sin(clamp((state.rpmRatio - 0.12) / 0.88, 0, 1) * Math.PI);
     const desiredDriveN = outOfFuel
       ? 2400
-      : (enginePowerW / Math.max(12, state.speedMs + 4)) *
+      : (enginePowerW / Math.max(12, Math.max(0, state.speedMs) + 4)) *
         torqueBand *
         controls.throttle *
         revLimiterCut *
         Math.min(1.35, Math.max(0.96, totalRatio * 0.22));
 
+    // If rolling backward and driver presses forward throttle, apply strong forward arresting force immediately
+    const reverseArrestN = state.speedMs < -0.05 ? maxForceN * 0.85 * controls.throttle : 0;
     const maxRearTraction = fzRear * totalGripCoef * 1.05;
     if (assist.tc > 0 && desiredDriveN > maxRearTraction * 0.95) {
       const cap = maxRearTraction * (1.08 - assist.tc * 0.18);
-      fxDrive = Math.min(desiredDriveN, cap);
+      fxDrive = Math.min(desiredDriveN, cap) + reverseArrestN;
       state.tcActive = desiredDriveN > cap + 100;
     } else {
-      fxDrive = desiredDriveN;
+      fxDrive = desiredDriveN + reverseArrestN;
     }
   }
 
