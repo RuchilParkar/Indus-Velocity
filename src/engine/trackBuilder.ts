@@ -8,6 +8,7 @@ import {
   getGrassDetailTexture,
   getLampEmissiveMap,
   getStartLightEmissiveMap,
+  getSurfaceHeightMap,
 } from './proceduralTextures';
 import { buildTrackEnvironment, TrackEnvironmentController } from './trackEnvironment';
 import { mergeStaticChildMeshes } from './meshBatcher';
@@ -76,6 +77,10 @@ export interface BuiltTrack {
     speedKmh: number,
     raceFinished?: boolean
   ) => void;
+  updateCulling: (camera: THREE.Camera) => void;
+  updateGroundDisplacement: (cameraPos: THREE.Vector3) => void;
+  setCloudShadow: (tex: THREE.Texture, offset: THREE.Vector2) => void;
+  stampTyreTrack: (wx: number, wy: number, wz: number, yaw: number, surface: TrackSurfaceType) => void;
   sampleAtArcLength: (s: number) => TrackFrameSample;
   dispose: () => void;
 }
@@ -1156,10 +1161,157 @@ export function buildCircuitTrack(
     bindUltraPbrKtx2(groundMat, ultraGrassGroundPbr, { aoIntensity: 0.55 });
     applyUltraAntiTileShader(groundMat, { macroVariation: 0.08, secondaryScale: 0.43 });
   }
+  const cloudShadowUniform = { value: null as THREE.Texture | null };
+  const cloudOffsetUniform = { value: new THREE.Vector2(0, 0) };
+  const setCloudShadow = (tex: THREE.Texture, offset: THREE.Vector2) => {
+    cloudShadowUniform.value = tex;
+    cloudOffsetUniform.value.copy(offset);
+  };
+  const prevGroundCompile = groundMat.onBeforeCompile;
+  groundMat.onBeforeCompile = (shader, rendererRef) => {
+    prevGroundCompile?.(shader, rendererRef);
+    shader.uniforms.uCloudShadowMap = cloudShadowUniform;
+    shader.uniforms.uCloudShadowOffset = cloudOffsetUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCloudWorldXZ;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvCloudWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz * 0.0011;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2D uCloudShadowMap;\nuniform vec2 uCloudShadowOffset;\nvarying vec2 vCloudWorldXZ;'
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float cShad = texture2D(uCloudShadowMap, vCloudWorldXZ + uCloudShadowOffset).r;
+        diffuseColor.rgb *= mix(0.76, 1.0, cShad);`
+      );
+  };
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(trackCenterX, 0, trackCenterZ);
   ground.receiveShadow = true;
   group.add(ground);
+
+  const isHighOrUltra = quality === 'High' || quality === 'Ultra';
+  const nearCamUniform = { value: new THREE.Vector3(trackCenterX, groundY, trackCenterZ) };
+  const asphaltHeightMap = isHighOrUltra ? getSurfaceHeightMap('asphalt', quality, anisotropy) : null;
+  const terrainHeightKind =
+    track.biome === 'desert'
+      ? 'sand'
+      : track.biome === 'coastal' || track.biome === 'night-marina'
+        ? 'cobbles'
+        : 'grass';
+  const terrainHeightMap = isHighOrUltra ? getSurfaceHeightMap(terrainHeightKind, quality, anisotropy) : null;
+
+  // Camera-following high-density near-terrain clipmap tile (120m span, High/Ultra only)
+  // Uses downward skirts on borders and clamps strictly below road shoulders so zero cracks/z-fighting occur.
+  let nearTerrainTile: THREE.Mesh | null = null;
+  let nearTilePosAttr: THREE.BufferAttribute | null = null;
+  let lastTileSnapX = Infinity;
+  let lastTileSnapZ = Infinity;
+  if (isHighOrUltra) {
+    const tileSpan = 120;
+    const tileSegs = 80;
+    const tileGeo = new THREE.PlaneGeometry(tileSpan, tileSpan, tileSegs, tileSegs);
+    tileGeo.rotateX(-Math.PI / 2);
+    nearTilePosAttr = tileGeo.getAttribute('position') as THREE.BufferAttribute;
+    const tileMat = new THREE.MeshStandardMaterial({
+      map: ultraGrassGroundPbr ? ultraGrassGroundPbr.map : terrainTex,
+      normalMap: ultraGrassGroundPbr ? ultraGrassGroundPbr.normalMap : null,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      displacementMap: terrainHeightMap,
+      displacementScale: track.biome === 'desert' ? 0.32 : 0.16,
+      displacementBias: -0.08,
+      color: track.biome === 'desert' ? 0xc2a274 : weather === 'wet' ? 0x526e42 : 0x648848,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.1,
+      polygonOffset: true,
+      polygonOffsetFactor: 3,
+      polygonOffsetUnits: 3,
+    });
+    nearTerrainTile = new THREE.Mesh(tileGeo, tileMat);
+    nearTerrainTile.receiveShadow = true;
+    nearTerrainTile.frustumCulled = false;
+    group.add(nearTerrainTile);
+  }
+
+  // Pooled rolling gravel & sand tyre-track decals (zero allocations in frame loop)
+  const MAX_TYRE_TRACKS = 96;
+  const trackGeo = new THREE.PlaneGeometry(0.42, 1.8);
+  trackGeo.rotateX(-Math.PI / 2);
+  const trackMat = new THREE.MeshBasicMaterial({
+    color: track.biome === 'desert' ? 0x6e5432 : 0x3b3630,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const tyreTracksInst = new THREE.InstancedMesh(trackGeo, trackMat, MAX_TYRE_TRACKS);
+  const _trackDummy = new THREE.Object3D();
+  _trackDummy.position.set(0, -500, 0);
+  _trackDummy.scale.setScalar(0.001);
+  _trackDummy.updateMatrix();
+  for (let i = 0; i < MAX_TYRE_TRACKS; i++) {
+    tyreTracksInst.setMatrixAt(i, _trackDummy.matrix);
+  }
+  tyreTracksInst.instanceMatrix.needsUpdate = true;
+  tyreTracksInst.frustumCulled = false;
+  group.add(tyreTracksInst);
+  let nextTrackSlot = 0;
+
+  const updateGroundDisplacement = (camPos: THREE.Vector3) => {
+    nearCamUniform.value.copy(camPos);
+    if (!nearTerrainTile || !nearTilePosAttr) return;
+    const snapStep = 2.5;
+    const sx = Math.round(camPos.x / snapStep) * snapStep;
+    const sz = Math.round(camPos.z / snapStep) * snapStep;
+    if (sx === lastTileSnapX && sz === lastTileSnapZ) return;
+    lastTileSnapX = sx;
+    lastTileSnapZ = sz;
+    nearTerrainTile.position.set(sx, 0, sz);
+
+    const tileHalf = 60;
+    for (let i = 0; i < nearTilePosAttr.count; i++) {
+      const lx = nearTilePosAttr.getX(i);
+      const lz = nearTilePosAttr.getZ(i);
+      const wx = sx + lx;
+      const wz = sz + lz;
+      const nr = nearestRoadInfo(wx, wz);
+      const distFromCam = Math.hypot(lx, lz);
+      let y = getTerrainY(wx, wz);
+      if (nr.dist < halfWidth + 6.5) {
+        y = Math.min(y, nr.y - 0.16);
+      }
+      if (Math.abs(lx) > tileHalf - 1.6 || Math.abs(lz) > tileHalf - 1.6 || distFromCam > 62) {
+        y -= 0.45;
+      }
+      nearTilePosAttr.setY(i, y);
+    }
+    nearTilePosAttr.needsUpdate = true;
+    nearTerrainTile.geometry.computeVertexNormals();
+  };
+
+  const stampTyreTrack = (
+    wx: number,
+    wy: number,
+    wz: number,
+    yaw: number,
+    surface: TrackSurfaceType
+  ) => {
+    if (surface !== 'gravel' && !(track.biome === 'desert' && surface === 'runoff')) return;
+    _trackDummy.position.set(wx, wy + 0.03, wz);
+    _trackDummy.rotation.set(0, yaw, 0);
+    _trackDummy.scale.setScalar(1);
+    _trackDummy.updateMatrix();
+    tyreTracksInst.setMatrixAt(nextTrackSlot, _trackDummy.matrix);
+    tyreTracksInst.instanceMatrix.needsUpdate = true;
+    nextTrackSlot = (nextTrackSlot + 1) % MAX_TYRE_TRACKS;
+  };
 
   // Sculpted 3D Ring-4 Outer Valley & Rolling Foothills (1,540 m -> 5,600 m radius, zero flat map edge!)
   const skirtInnerR = sculptedSpan * 0.435;
@@ -1427,6 +1579,25 @@ export function buildCircuitTrack(
         : 'asphalt_macro_v1';
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uMacroMap = { value: asphaltMacroTex };
+    if (isHighOrUltra && asphaltHeightMap) {
+      shader.uniforms.uDispCameraPos = nearCamUniform;
+      shader.uniforms.uAsphaltDispMap = { value: asphaltHeightMap };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform vec3 uDispCameraPos;
+uniform sampler2D uAsphaltDispMap;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+float dispDist = length((modelMatrix * vec4(transformed, 1.0)).xz - uDispCameraPos.xz);
+float dispFade = 1.0 - smoothstep(26.0, 60.0, dispDist);
+float hSample = texture2D(uAsphaltDispMap, uv).r - 0.5;
+transformed.y += hSample * 0.014 * dispFade;`
+        );
+    }
     if (ultraMonza && ultraRubberTex) {
       shader.uniforms.uMonzaRubberMap = { value: ultraRubberTex };
       shader.uniforms.uLapRepeat = { value: new THREE.Vector2(asphaltRepeatU, asphaltRepeatV) };
@@ -1444,6 +1615,25 @@ varying vec2 vMacroUv;`
 vMacroUv = aMacroUv;`
       );
 
+    if (isHighOrUltra && asphaltHeightMap) {
+      shader.uniforms.uDispCameraPos = nearCamUniform;
+      shader.uniforms.uAsphaltDispMap = { value: asphaltHeightMap };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform vec3 uDispCameraPos;
+uniform sampler2D uAsphaltDispMap;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+float dispDist = length((modelMatrix * vec4(transformed, 1.0)).xz - uDispCameraPos.xz);
+float dispFade = 1.0 - smoothstep(26.0, 60.0, dispDist);
+float hSample = texture2D(uAsphaltDispMap, uv).r - 0.5;
+transformed.y += hSample * 0.014 * dispFade;`
+        );
+    }
     if (ultraMonza && ultraRubberTex) {
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -2803,6 +2993,10 @@ diffuseColor.rgb *= mix( vec3(1.0), kerbGrain * 1.15, 0.42 );`
     getBarrierLimit,
     getPuddleFactor,
     updateEnvironment: trackEnv.updateEnvironment,
+    updateCulling: trackEnv.updateCulling,
+    updateGroundDisplacement,
+    setCloudShadow,
+    stampTyreTrack,
     sampleAtArcLength,
     dispose,
   };

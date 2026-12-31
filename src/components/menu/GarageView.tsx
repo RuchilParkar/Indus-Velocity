@@ -16,7 +16,8 @@ import {
   getUpgradedCarSpecs,
 } from '../../data/cars';
 import { HELMET_PRESETS, HELMET_STRIPE_STYLES, NR_CHARACTER_PROFILE } from '../../data/characters';
-import { CarUpgrades, FormulaCar, HelmetConfig, UpgradeCategory } from '../../types/game';
+import { CarUpgrades, CarbonFinish, FormulaCar, HelmetConfig, UpgradeCategory } from '../../types/game';
+import { InspectorTarget } from '../three/ShowroomScene';
 import { HelmetBadgeSvg } from '../story/HelmetBadgeSvg';
 import { AnimatedNumber, Button, Chip, Panel, StatBar, Tabs } from '../ui';
 import { soundEngine } from '../../audio/soundEngine';
@@ -27,6 +28,9 @@ interface GarageViewProps {
   credits: number;
   helmetConfig: HelmetConfig;
   brakeBias: number;
+  carbonFinish?: CarbonFinish;
+  inspectorMode?: boolean;
+  inspectorTarget?: InspectorTarget;
   storyCh6Completed?: boolean;
   isCompact?: boolean;
   isPortrait?: boolean;
@@ -39,6 +43,9 @@ interface GarageViewProps {
   onRefundUpgrades: (carId: string) => void;
   onUpdateHelmet: (patch: Partial<HelmetConfig>) => void;
   onUpdateBrakeBias: (bias: number) => void;
+  onSetCarbonFinish?: (finish: CarbonFinish) => void;
+  onSetInspectorMode?: (enabled: boolean) => void;
+  onSetInspectorTarget?: (target: InspectorTarget) => void;
 }
 
 export const GarageView: React.FC<GarageViewProps> = ({
@@ -47,6 +54,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
   credits,
   helmetConfig,
   brakeBias,
+  carbonFinish = 'Gloss',
+  inspectorMode = false,
+  inspectorTarget = 'overview',
   storyCh6Completed = false,
   isCompact = false,
   isPortrait = false,
@@ -59,6 +69,9 @@ export const GarageView: React.FC<GarageViewProps> = ({
   onRefundUpgrades,
   onUpdateHelmet,
   onUpdateBrakeBias,
+  onSetCarbonFinish,
+  onSetInspectorMode,
+  onSetInspectorTarget,
 }) => {
   const [rightTab, setRightTab] = useState<'specs' | 'upgrades'>('specs');
 
@@ -225,14 +238,87 @@ export const GarageView: React.FC<GarageViewProps> = ({
             </div>
           </div>
 
-          {/* Open 3D Stage & Orbit Hint */}
-          <div className="flex-1 min-h-[50px] flex flex-col items-center justify-end pb-1 pointer-events-none">
+          {/* Open 3D Stage & Material Inspector Controls */}
+          <div className="flex-1 min-h-[50px] flex flex-col items-center justify-end pb-1 gap-2 pointer-events-none">
+            {onSetInspectorMode && (
+              <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 border border-white/15 backdrop-blur-md">
+                <button
+                  type="button"
+                  data-testid="garage-inspector-toggle"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onSetInspectorMode(!inspectorMode);
+                  }}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    inspectorMode
+                      ? 'bg-[#38bdf8] text-[#07121b]'
+                      : 'bg-white/10 text-white/85 hover:bg-white/20'
+                  }`}
+                >
+                  {inspectorMode ? 'Material Inspector: On' : 'Material Inspector'}
+                </button>
+                {inspectorMode && onSetInspectorTarget && (
+                  <>
+                    {(
+                      [
+                        ['overview', 'Overview'],
+                        ['front-wing', 'Wing'],
+                        ['cockpit', 'Visor'],
+                        ['wheel', 'Wheel'],
+                        ['diffuser', 'Diffuser'],
+                      ] as Array<[InspectorTarget, string]>
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onSetInspectorTarget(id);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer ${
+                          inspectorTarget === id
+                            ? 'bg-white text-[#0b0c10]'
+                            : 'text-white/75 hover:bg-white/10'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </>
+                )}
+                {onSetCarbonFinish && (
+                  <div className="flex items-center gap-1 pl-2 border-l border-white/15">
+                    {(['Gloss', 'Matte', 'Forged', 'Naked'] as CarbonFinish[]).map((cf) => (
+                      <button
+                        key={cf}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onSetCarbonFinish(cf);
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium cursor-pointer ${
+                          carbonFinish === cf
+                            ? 'bg-[#fbbf24] text-[#0b0c10]'
+                            : 'text-white/70 hover:bg-white/10'
+                        }`}
+                      >
+                        {cf}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <Chip
               tone="neutral"
               icon={<MoveHorizontal className="w-3.5 h-3.5 text-[#22d3ee]" />}
               className="opacity-85"
             >
-              {isCompact ? 'Drag to orbit' : 'Drag showroom to orbit chassis'}
+              {inspectorMode
+                ? 'Drag to orbit & tilt · Scroll to zoom'
+                : isCompact
+                  ? 'Drag to orbit'
+                  : 'Drag showroom to orbit chassis'}
             </Chip>
           </div>
         </div>

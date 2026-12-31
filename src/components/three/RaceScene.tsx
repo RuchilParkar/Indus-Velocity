@@ -19,6 +19,8 @@ import {
   weatherToLegacyFlag,
 } from '../../data/weather';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
+import { updateTyreMaterialState } from '../../engine/carMaterials';
+import { createVolumetricCloudSystem } from '../../engine/volumetricClouds';
 import {
   CarDynamicState,
   createInitialCarDynamicState,
@@ -29,6 +31,7 @@ import {
 import { createSoftSmokeSystem } from '../../engine/smokeParticles';
 import {
   clampAnisotropy,
+  getCarContactShadowTexture,
   getCachedTextureMemoryBytes,
   getTyreSidewallDecalTexture,
   getTyreTreadNormalMap,
@@ -788,6 +791,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
+    renderer.info.autoReset = false;
 
     container.appendChild(renderer.domElement);
     initKtx2Loader(renderer);
@@ -841,42 +845,34 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
 
     let csm: CSM | null = null;
     let prevCsmFov = camera.fov;
-    if (isUltraMonza) {
+    let shadowFrameCounter = 0;
+    const useCsmShadows = (!isLow && !isMobileScreen) || isUltraMonza;
+    if (useCsmShadows) {
+      const csmCascades = qualityPreset === 'Ultra' ? 4 : isHigh ? 3 : 2;
+      const csmSize = qualityPreset === 'Ultra' ? 4096 : isHigh ? 2048 : 1024;
       csm = new CSM({
-        maxFar: 220,
-        cascades: 3,
+        maxFar: qualityPreset === 'Ultra' ? 280 : isHigh ? 220 : 150,
+        cascades: csmCascades,
         mode: 'practical',
         parent: scene,
-        shadowMapSize: 2048,
-        shadowBias: -0.00025,
-        lightMargin: 60,
+        shadowMapSize: csmSize,
+        shadowBias: -0.00018,
+        lightMargin: 50,
         lightNear: 1,
-        lightFar: 420,
+        lightFar: 380,
         lightDirection: sunOffset.clone().negate().normalize(),
         lightIntensity: isWetWeather ? 1.25 : sunIntensity,
         camera,
       });
       csm.fade = true;
-      csm.lights.forEach((l) => {
+      csm.lights.forEach((l, idx) => {
         l.color.setHex(sunColor);
-        l.shadow.normalBias = 0.018;
+        l.shadow.normalBias = 0.022;
+        l.shadow.autoUpdate = idx === 0;
+        l.shadow.needsUpdate = true;
       });
     } else {
-      if (!isLow && !isMobileScreen) {
-        sun.castShadow = true;
-        const shadowSize = isHigh ? 1536 : 1024;
-        sun.shadow.mapSize.width = shadowSize;
-        sun.shadow.mapSize.height = shadowSize;
-        sun.shadow.camera.near = 15;
-        sun.shadow.camera.far = 150;
-        sun.shadow.bias = -0.00025;
-        sun.shadow.normalBias = 0.014;
-        const d = isHigh ? 28 : 22;
-        sun.shadow.camera.left = -d;
-        sun.shadow.camera.right = d;
-        sun.shadow.camera.top = d;
-        sun.shadow.camera.bottom = -d;
-      }
+      sun.castShadow = false;
       scene.add(sun);
       scene.add(sun.target);
     }
@@ -897,6 +893,20 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       { isMobile: isMobileScreen, quality: qualityPreset, weather: legacyBuildWeather }
     );
     scene.add(builtTrack.group);
+
+    // Volumetric 3D Perlin-Worley clouds (High/Ultra quarter/half res + temporal) or 2D sprites (Low/Med)
+    const cloudSystem = createVolumetricCloudSystem(
+      qualityPreset,
+      builtTrack.skyTexture,
+      0,
+      0,
+      5800,
+      settingsRef.current.cloudResolution ?? 'Quarter',
+      settingsRef.current.cloudSteps ?? 12
+    );
+    if (builtTrack.skyDome) builtTrack.skyDome.visible = false;
+    scene.add(cloudSystem.skyMesh);
+    builtTrack.setCloudShadow(cloudSystem.cloudShadowTexture, cloudSystem.cloudShadowOffset);
 
     // Per-section track wetness (32 sectors around circuit) + thunderstorm lightning state
     const WET_SECTIONS = 32;
@@ -1072,6 +1082,17 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           })
         : null;
 
+    const contactShadowGeo = new THREE.PlaneGeometry(2.35, 4.95);
+    contactShadowGeo.rotateX(-Math.PI / 2);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: getCarContactShadowTexture(),
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+
     const spawnRacer = (
       id: string,
       name: string,
@@ -1081,7 +1102,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       aiFactor: number
     ) => {
       const rig = buildFormulaCar(carDef, {
-        castShadow: isPlayer && !isLow && !isMobileScreen,
+        castShadow: useCsmShadows,
         liveryOverride: isPlayer && isStoryCampaign ? NR_CHARACTER_PROFILE.livery : undefined,
         helmetColorOverride: isPlayer
           ? isStoryCampaign
@@ -1100,6 +1121,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         tyreCompound: isPlayer ? raceConfig.startingTyre ?? 'Medium' : 'Medium',
         liveWheelDashboard: isPlayer,
       });
+      const contactBlob = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+      contactBlob.position.y = 0.035;
+      rig.group.add(contactBlob);
       scene.add(rig.group);
 
       // Place grid behind start line with consistent 8m physical spacing matching painted slots
@@ -1602,6 +1626,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         ultraComposer.setPixelRatio(renderer.getPixelRatio());
         ultraComposer.setSize(w, h);
       }
+      cloudSystem.setSize(w, h);
       if (csm) {
         csm.updateFrustums();
         prevCsmFov = camera.fov;
@@ -1813,8 +1838,8 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
     // Soft billboard tyre smoke/dust/spray particle system (pooled before shader compile!)
     const smokeSystem = createSoftSmokeSystem(scene, qualityPreset, sunColor);
 
-    // Attach Cascaded Shadow Maps (Ultra) & EffectComposer (Subtle Bloom + Speed Motion Blur + Filmic Output on High/Ultra)
-    if (isUltraMonza && csm) {
+    // Attach Cascaded Shadow Maps & EffectComposer (Subtle Bloom + Speed Motion Blur + Filmic Output on High/Ultra)
+    if (csm) {
       const patchedMaterials = new Set<THREE.Material>();
       scene.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -1927,6 +1952,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         motionBlurPass.uniforms.uBlurAmount.value =
           !pausedRef.current && raceStarted ? blurT * blurT * 0.0085 : 0.0;
       }
+      renderer.info.reset();
       if (ultraComposer) {
         ultraComposer.render();
       } else {
@@ -3542,7 +3568,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           });
         }
 
-        // Brake light, glowing brake discs (following braking + heat), smoke/bottoming burst & exhaust shimmer
+        // Brake light, glowing brake discs (following braking + heat), tyre heat/wear tint, smoke/bottoming burst & exhaust shimmer
+        if (playerState.rig.tireMats) {
+          const avgTemp =
+            (playerState.dyn.wheelTempsC[0] +
+              playerState.dyn.wheelTempsC[1] +
+              playerState.dyn.wheelTempsC[2] +
+              playerState.dyn.wheelTempsC[3]) *
+            0.25;
+          for (let ti = 0; ti < playerState.rig.tireMats.length; ti++) {
+            const tm = playerState.rig.tireMats[ti];
+            if (tm instanceof THREE.MeshPhysicalMaterial) {
+              updateTyreMaterialState(tm, avgTemp, tyrePct, playerState.dyn.tyreBlistering);
+            }
+          }
+        }
         const rearMat = playerState.rig.rearLight.material as THREE.MeshStandardMaterial;
         rearMat.emissiveIntensity = brake > 0 ? 3.0 : 1.05;
         if (playerState.rig.brakeGlowMats) {
@@ -3571,6 +3611,15 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             builtTrack.binormals[playerState.sampleIdx].z;
         currentSurfaceForFx = builtTrack.classifySurface(playerState.sampleIdx, pLat);
         const speedAbs = Math.abs(playerState.speed);
+        if (speedAbs > 3.5 && (currentSurfaceForFx === 'gravel' || currentSurfaceForFx === 'runoff')) {
+          builtTrack.stampTyreTrack(
+            playerState.pos.x,
+            playerState.pos.y,
+            playerState.pos.z,
+            playerState.heading,
+            currentSurfaceForFx
+          );
+        }
         const fwdXFx = Math.sin(playerState.heading);
         const fwdZFx = Math.cos(playerState.heading);
         const rightXFx = Math.cos(playerState.heading);
@@ -3915,6 +3964,19 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         racers.forEach((r) => {
           if (r.isPlayer) return;
           const dSq = r.pos.distanceToSquared(camera.position);
+          if (useCsmShadows) {
+            const nearShadow = dSq < 55 * 55;
+            if (r.rig.bodyPivot.castShadow !== nearShadow) {
+              r.rig.bodyPivot.traverse((ch) => {
+                if (ch instanceof THREE.Mesh) ch.castShadow = nearShadow;
+              });
+              r.rig.wheelPivots.forEach((wp) => {
+                wp.traverse((ch) => {
+                  if (ch instanceof THREE.Mesh) ch.castShadow = nearShadow;
+                });
+              });
+            }
+          }
           if (r.rig.lodGroup) {
             const useLod = dSq > lodDistSqThreshold;
             if (r.rig.lodGroup.visible !== useLod) {
@@ -4231,6 +4293,21 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         camera.lookAt(camOverride.look[0], camOverride.look[1], camOverride.look[2]);
       }
 
+      builtTrack.updateCulling(camera);
+      builtTrack.updateGroundDisplacement(camera.position);
+      cloudSystem.update(renderer, {
+        timeSec: renderSimTimeMs * 0.001,
+        sunDir: sunOffset,
+        weather: dynWeather.currentMode,
+        rainIntensity: dynWeather.rainIntensity,
+        lightningFlash,
+        timeOfDay,
+        isNight: isNightScene,
+        isPaused: pausedRef.current,
+        camera,
+      });
+      builtTrack.setCloudShadow(cloudSystem.cloudShadowTexture, cloudSystem.cloudShadowOffset);
+
       if (csm) {
         camera.updateMatrixWorld();
         if (Math.abs(camera.fov - prevCsmFov) > 1.2) {
@@ -4238,6 +4315,16 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           prevCsmFov = camera.fov;
         }
         csm.update();
+        shadowFrameCounter++;
+        const csmLights = csm.lights;
+        for (let i = 0; i < csmLights.length; i++) {
+          csmLights[i].color.copy(sun.color);
+          csmLights[i].intensity = sun.intensity;
+        }
+        if (csmLights.length > 1) {
+          const farIdx = 1 + (shadowFrameCounter % (csmLights.length - 1));
+          csmLights[farIdx].shadow.needsUpdate = true;
+        }
       } else if (sun.castShadow) {
         sun.position.copy(camPlayerPos).add(sunOffset);
         sun.target.position.copy(camPlayerPos);
@@ -4250,7 +4337,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
         const edgeFade = inFront
           ? THREE.MathUtils.clamp((1.15 - maxEdge) / 0.75, 0, 1)
           : 0;
-        const targetRays = (timeOfDay === 'Evening' ? 0.24 : 0.16) * edgeFade;
+        const lowSunBoost = timeOfDay === 'Evening' || timeOfDay === 'Morning' ? 0.26 : 0.16;
+        const cloudBreakMult =
+          dynWeather.currentMode === 'Cloudy' || dynWeather.currentMode === 'Overcast' ? 1.25 : 1.0;
+        const targetRays = lowSunBoost * cloudBreakMult * edgeFade;
         godRaysPass.sunUv.set(sunProj.x * 0.5 + 0.5, sunProj.y * 0.5 + 0.5);
         godRaysPass.intensity += (targetRays - godRaysPass.intensity) * (1 - Math.exp(-5 * frameDt));
       }
@@ -4279,6 +4369,7 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
             inView && !pausedRef.current ? 0.45 + exhaustDrive * 0.55 : 0.0;
         }
       }
+      renderer.info.reset();
       if (ultraComposer) {
         ultraComposer.render();
       } else {
@@ -4301,8 +4392,10 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
           const driftMs = raceClockMs - realRaceClockMs;
           const fpsNow = frameDt > 0.0001 ? Math.round(1 / frameDt) : 0;
           const wt = playerState.dyn.wheelTempsC;
+          const texMemMb = (getCachedTextureMemoryBytes() / (1024 * 1024)).toFixed(1);
           timingDebugRef.current.textContent =
-            `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz) | ${fpsNow} FPS` +
+            `SIM ${fmt(raceClockMs)} | REAL ${fmt(realRaceClockMs)} | DRIFT ${driftMs >= 0 ? '+' : ''}${driftMs.toFixed(1)}ms | STEPS ${simStepsTotal} (120Hz)` +
+            ` | ${fpsNow} FPS (${frameMsNow}ms) | ${renderer.info.render.calls} CALLS | ${Math.round(renderer.info.render.triangles / 1000)}k TRIS | ${renderer.info.memory.textures} TEX | ${texMemMb}MB GPU` +
             ` | ${dynWeather.currentMode} WET ${Math.round(avgWetness * 100)}% RAIN ${Math.round(dynWeather.rainIntensity * 100)}% TRACK ${Math.round(dynWeather.trackTempC)}°C` +
             ` | TYRES FL:${Math.round(wt[0])}° FR:${Math.round(wt[1])}° RL:${Math.round(wt[2])}° RR:${Math.round(wt[3])}°`;
         }
@@ -4523,6 +4616,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
       mirrorRightMat?.dispose();
       playerState.rig.wheelDashboard?.dispose();
       smokeSystem.dispose();
+      cloudSystem.dispose();
+      contactShadowGeo.dispose();
+      contactShadowMat.dispose();
       csm?.remove();
       csm?.dispose();
       gtaoPass?.dispose();
@@ -4542,7 +4638,9 @@ export const RaceScene: React.FC<RaceSceneProps> = ({
                 value.dispose();
               }
             }
-            material.dispose();
+            if (!material.userData?.sharedCached) {
+              material.dispose();
+            }
           });
         }
       });

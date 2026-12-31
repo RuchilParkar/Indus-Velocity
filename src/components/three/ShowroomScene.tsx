@@ -4,14 +4,19 @@ import { getCarById } from '../../data/cars';
 import { buildFormulaCar, FormulaCarRig } from '../../engine/carBuilder';
 import { clampAnisotropy } from '../../engine/proceduralTextures';
 import { getCarHeroColor } from '../ui/tokens';
-import { GraphicsQuality, MenuScreen } from '../../types/game';
+import { CarbonFinish, GraphicsQuality, MenuScreen } from '../../types/game';
 import { detectPrimaryTouchDevice, syncAppHeightVar } from '../../utils/device';
+
+export type InspectorTarget = 'overview' | 'front-wing' | 'cockpit' | 'wheel' | 'diffuser';
 
 interface ShowroomSceneProps {
   carId: string;
   activeScreen: MenuScreen;
   graphicsQuality: GraphicsQuality;
   helmetColor?: string;
+  carbonFinish?: CarbonFinish;
+  inspectorMode?: boolean;
+  inspectorTarget?: InspectorTarget;
   isCompact?: boolean;
   isPortrait?: boolean;
 }
@@ -21,6 +26,9 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
   activeScreen,
   graphicsQuality,
   helmetColor,
+  carbonFinish = 'Gloss',
+  inspectorMode = false,
+  inspectorTarget = 'overview',
   isCompact = false,
   isPortrait = false,
 }) => {
@@ -28,6 +36,9 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
   const screenRef = useRef<MenuScreen>(activeScreen);
   const carIdRef = useRef<string>(carId);
   const helmetColorRef = useRef<string | undefined>(helmetColor);
+  const carbonFinishRef = useRef<CarbonFinish>(carbonFinish);
+  const inspectorModeRef = useRef<boolean>(inspectorMode);
+  const inspectorTargetRef = useRef<InspectorTarget>(inspectorTarget);
   const compactRef = useRef<boolean>(isCompact);
   const portraitRef = useRef<boolean>(isPortrait);
   const rebuildCarRef = useRef<((nextCarId: string) => void) | null>(null);
@@ -36,13 +47,16 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     screenRef.current = activeScreen;
     compactRef.current = isCompact;
     portraitRef.current = isPortrait;
-  }, [activeScreen, isCompact, isPortrait]);
+    inspectorModeRef.current = inspectorMode;
+    inspectorTargetRef.current = inspectorTarget;
+  }, [activeScreen, isCompact, isPortrait, inspectorMode, inspectorTarget]);
 
   useEffect(() => {
     carIdRef.current = carId;
     helmetColorRef.current = helmetColor;
+    carbonFinishRef.current = carbonFinish;
     rebuildCarRef.current?.(carId);
-  }, [carId, helmetColor]);
+  }, [carId, helmetColor, carbonFinish]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -435,8 +449,10 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();
           if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
+            obj.material.forEach((m) => {
+              if (!m.userData?.sharedCached) m.dispose();
+            });
+          } else if (!obj.material.userData?.sharedCached) {
             obj.material.dispose();
           }
         }
@@ -461,6 +477,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         carNumberOverride: car.design.isAuroraSignature ? 27 : undefined,
         quality: graphicsQuality,
         anisotropy: carAniso,
+        carbonFinish: carbonFinishRef.current,
       });
       carRig.group.position.y = discTopY + carRig.groundOffset;
       turntableGroup.add(carRig.group);
@@ -468,10 +485,13 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     mountCar(carIdRef.current);
     rebuildCarRef.current = mountCar;
 
-    // Interactive Drag-to-Orbit in Garage & Subtle Desktop Cursor Parallax on Home
+    // Interactive Drag-to-Orbit in Garage (with zoom & vertical pitch in Material Inspector)
     let isDragging = false;
     let lastPointerX = 0;
+    let lastPointerY = 0;
     let manualYawOffset = 0;
+    let inspectorPitchOffset = 0;
+    let inspectorZoomScale = 1.0;
     let parallaxTargetX = 0;
     let parallaxTargetY = 0;
     let parallaxX = 0;
@@ -484,6 +504,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       if (screenRef.current !== 'garage') return;
       isDragging = true;
       lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -495,8 +516,19 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       }
       if (!isDragging) return;
       const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
       lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
       manualYawOffset += dx * 0.0085;
+      if (inspectorModeRef.current) {
+        inspectorPitchOffset = THREE.MathUtils.clamp(inspectorPitchOffset + dy * 0.005, -0.35, 0.75);
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (screenRef.current !== 'garage' || !inspectorModeRef.current) return;
+      e.preventDefault();
+      inspectorZoomScale = THREE.MathUtils.clamp(inspectorZoomScale + e.deltaY * 0.0008, 0.45, 1.5);
     };
 
     const onPointerUp = () => {
@@ -515,6 +547,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
     const dom = renderer.domElement;
     dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
@@ -637,7 +670,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         beamCenter.mesh.rotation.x = beamCenter.baseRotX + Math.sin(elapsed * 0.6) * 0.08;
       }
 
-      if (!isDragging) {
+      if (!isDragging && !inspectorModeRef.current) {
         autoYaw += dt * (mode === 'garage' ? 0.2 : 0.14);
       }
 
@@ -663,26 +696,45 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
         const swayY = prefersReducedMotion ? 0 : Math.cos(elapsed * 0.26) * 0.04;
         if (compactRef.current) {
           if (portraitRef.current) {
-            targetCamPos.set(3.45 + swayX * 0.3, 1.38 + swayY, 4.35);
-            targetLookAt.set(-0.08, -0.34, 0.0);
+            targetCamPos.set(4.35 + swayX * 0.3, 1.58 + swayY, 5.35);
+            targetLookAt.set(0.0, -0.22, 0.0);
           } else {
-            targetCamPos.set(3.65 + swayX * 0.4, 1.3 + swayY, 4.4);
-            targetLookAt.set(-0.35, 0.35, 0.0);
+            targetCamPos.set(4.55 + swayX * 0.35, 1.48 + swayY, 5.45);
+            targetLookAt.set(0.0, 0.34, 0.0);
           }
         } else {
-          // Large hero car bursting out across the right/center poster blocks
+          // Centered hero car sized to fit cleanly between the left & right floating glass windows
           const introOffsetX = (1 - introEase) * 1.1;
           const introOffsetY = (1 - introEase) * 0.65;
           const introOffsetZ = (1 - introEase) * 1.35;
           targetCamPos.set(
-            3.12 + swayX + parallaxX * 0.38 + introOffsetX,
-            1.14 + swayY - parallaxY * 0.12 + introOffsetY,
-            3.72 + introOffsetZ
+            5.1 + swayX + parallaxX * 0.34 + introOffsetX,
+            1.62 + swayY - parallaxY * 0.1 + introOffsetY,
+            6.25 + introOffsetZ
           );
-          targetLookAt.set(-0.62 + parallaxX * 0.08, 0.32, 0.0);
+          targetLookAt.set(0.0 + parallaxX * 0.06, 0.34, 0.0);
         }
       } else if (mode === 'garage') {
-        if (compactRef.current) {
+        if (inspectorModeRef.current) {
+          const tMode = inspectorTargetRef.current;
+          const z = inspectorZoomScale;
+          if (tMode === 'front-wing') {
+            targetCamPos.set(1.6 * z, 0.85 + inspectorPitchOffset * 1.1, 2.2 * z);
+            targetLookAt.set(0.0, 0.22, -1.85);
+          } else if (tMode === 'cockpit') {
+            targetCamPos.set(1.25 * z, 1.35 + inspectorPitchOffset * 0.9, 0.9 * z);
+            targetLookAt.set(0.0, 0.72, -0.15);
+          } else if (tMode === 'wheel') {
+            targetCamPos.set(2.15 * z, 0.65 + inspectorPitchOffset * 0.9, 1.35 * z);
+            targetLookAt.set(0.85, 0.36, -1.45);
+          } else if (tMode === 'diffuser') {
+            targetCamPos.set(1.55 * z, 0.75 + inspectorPitchOffset * 0.9, -2.35 * z);
+            targetLookAt.set(0.0, 0.28, 1.85);
+          } else {
+            targetCamPos.set(3.2 * z, 1.35 + inspectorPitchOffset * 1.4, 3.5 * z);
+            targetLookAt.set(0.0, 0.44, 0.0);
+          }
+        } else if (compactRef.current) {
           if (portraitRef.current) {
             targetCamPos.set(4.4, 1.85, 5.3);
             targetLookAt.set(0.0, -0.55, 0.0);
@@ -722,6 +774,7 @@ export const ShowroomScene: React.FC<ShowroomSceneProps> = ({
       cancelAnimationFrame(animId);
       rebuildCarRef.current = null;
       dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);

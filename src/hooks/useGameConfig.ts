@@ -120,6 +120,10 @@ function getDefaultSettings(): GameSettings {
     dashStyle: 'Wrap-around',
     speedUnit: 'kmh',
     weatherQuality: isTouch ? 'Low' : 'High',
+    cloudResolution: 'Quarter',
+    cloudSteps: 12,
+    spatialTheme: 'Auto',
+    reduceTransparency: isTouch,
   };
 }
 

@@ -26,6 +26,16 @@ import {
 } from './monzaComplex';
 import { buildWorldSurroundings } from './worldSurroundings';
 import { MONZA_OSM_WORLD } from '../data/monzaOsmWorld';
+import {
+  BuildingPlacement,
+  SpatialInstancedCuller,
+  TreePlacement,
+  TreeSpecies,
+  buildInstancedBuildings,
+  buildInstancedTrees,
+  createSeededRng,
+  getTargetTreeCountForQuality,
+} from './instancedScenery';
 
 export interface TrackEnvironmentController {
   standPositions: THREE.Vector3[];
@@ -41,6 +51,7 @@ export interface TrackEnvironmentController {
     speedKmh: number,
     raceFinished?: boolean
   ) => void;
+  updateCulling: (camera: THREE.Camera) => void;
   dispose: () => void;
 }
 
@@ -201,6 +212,9 @@ export function buildTrackEnvironment(params: {
     });
   };
   let materialCount = 0;
+  const culler = new SpatialInstancedCuller(920);
+  const windUniform = { value: 0 };
+  const instancedDisposables: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
 
   // Track which outer segments sit on heavy corner exits -> Gravel Traps (grip 0.4, heavy drag)
   const gravelSampleMask = new Uint8Array(sampleCount);
@@ -1117,9 +1131,67 @@ export function buildTrackEnvironment(params: {
     fArmsInst.instanceMatrix.needsUpdate = true;
     group.add(fArmsInst);
 
-    fencePanelSegs.forEach((fp) => {
-      pushPiece(fenceGeo, fenceMat, fp.pos.x, fp.pos.y, fp.pos.z, 0, fp.yaw, 0, fp.len / 54, 1, 1);
-    });
+    // Instance catch-fence panels across 4 spatial chunks (replaces merged static pieces)
+    if (fencePanelSegs.length > 0) {
+      const fChunkCount = 4;
+      const fBins: typeof fencePanelSegs[] = Array.from({ length: fChunkCount }, () => []);
+      fencePanelSegs.forEach((fp) => {
+        const ang = Math.atan2(fp.pos.z - trackCenterZ, fp.pos.x - trackCenterX);
+        const cIdx = Math.min(fChunkCount - 1, Math.max(0, Math.floor(((ang + Math.PI) / (Math.PI * 2)) * fChunkCount)));
+        fBins[cIdx].push(fp);
+      });
+      fBins.forEach((bin) => {
+        if (bin.length === 0) return;
+        const fInst = new THREE.InstancedMesh(fenceGeo, fenceMat, bin.length);
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        bin.forEach((fp, i) => {
+          if (fp.pos.x < minX) minX = fp.pos.x; if (fp.pos.x > maxX) maxX = fp.pos.x;
+          if (fp.pos.z < minZ) minZ = fp.pos.z; if (fp.pos.z > maxZ) maxZ = fp.pos.z;
+          dummy.position.copy(fp.pos);
+          dummy.rotation.set(0, fp.yaw, 0);
+          dummy.scale.set(fp.len / 54, 1, 1);
+          dummy.updateMatrix();
+          fInst.setMatrixAt(i, dummy.matrix);
+        });
+        fInst.instanceMatrix.needsUpdate = true;
+        const center = new THREE.Vector3((minX + maxX) * 0.5, groundY + 2, (minZ + maxZ) * 0.5);
+        const radius = Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) + 40;
+        fInst.boundingSphere = new THREE.Sphere(center, radius);
+        group.add(fInst);
+        culler.addChunk({
+          center,
+          radius,
+          single: fInst,
+          lod0DistSq: 0,
+          lod1DistSq: 0,
+          maxDistSq: (680 + radius) * (680 + radius),
+        });
+      });
+    }
+
+    // Instanced Apex & Pit-Entry Safety Cones (chunked)
+    const coneCount = Math.min(48, Math.max(16, Math.round(totalLength / 140)));
+    const coneGeo = new THREE.ConeGeometry(0.24, 0.72, 6);
+    coneGeo.translate(0, 0.36, 0);
+    const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 });
+    materialCount++;
+    const conesInst = new THREE.InstancedMesh(coneGeo, coneMat, coneCount);
+    let conesPlaced = 0;
+    for (let c = 0; c < coneCount; c++) {
+      const sIdx = Math.floor((c / coneCount) * sampleCount);
+      const p = samples[sIdx];
+      const r = binormals[sIdx];
+      const side = c % 2 === 0 ? 1 : -1;
+      dummy.position.copy(p).addScaledVector(r, side * (halfWidth + 1.35));
+      dummy.rotation.set(0, c * 0.5, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      conesInst.setMatrixAt(conesPlaced++, dummy.matrix);
+    }
+    conesInst.count = conesPlaced;
+    conesInst.instanceMatrix.needsUpdate = true;
+    group.add(conesInst);
+    instancedDisposables.push({ geometry: coneGeo, material: coneMat });
   }
 
   // Render Animated Spectators grouped into 3 spatial clusters (culls off-screen fans cleanly with only 3 draw calls!)
@@ -1519,8 +1591,7 @@ export function buildTrackEnvironment(params: {
     group.add(confettiInst);
   }
 
-  // Biome-Specific Scenery + Vegetation InstancedMesh & Far Billboard LOD + Night Cones
-  const biomeMult = isLow ? 0.45 : isHigh ? 1.15 : 0.85;
+  // Biome-Specific Scenery + 3-LOD Instanced Trees (400 / 1000 / 2000 / 3500) + 12-Variant Buildings
   const vegTex = getVegetationBillboardTexture(track.biome, quality, anisotropy);
   const vegBillboardMat = new THREE.MeshBasicMaterial({
     map: vegTex,
@@ -1530,65 +1601,66 @@ export function buildTrackEnvironment(params: {
   });
   materialCount++;
 
-  const addTreesAndBillboards = (count: number, minRadius: number, foliageColor: number, cypress = false) => {
-    const nearPts: Array<{ x: number; z: number; s: number; rot: number }> = [];
-    const farPts: Array<{ x: number; z: number; s: number; rot: number }> = [];
-    const total = Math.max(16, Math.round(count * biomeMult));
-    for (let i = 0; i < total; i++) {
-      const ang = (i / total) * Math.PI * 2 + (i % 5) * 0.04;
-      const rad = minRadius + (i % 6) * 85;
-      const x = Math.cos(ang) * rad + trackCenterX;
-      const z = Math.sin(ang) * rad + trackCenterZ;
-      if (!isClearOfTrack(x, z, halfWidth + 24)) continue;
-      const item = { x, z, s: 0.95 + (i % 4) * 0.26, rot: i * 0.61 };
-      if (i % 2 === 0 && !isLow) nearPts.push(item);
-      else farPts.push(item);
-    }
-
-    if (nearPts.length > 0) {
-      const trunkGeo = new THREE.CylinderGeometry(0.38, 0.58, cypress ? 5.2 : 4.2, 6);
-      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.9 });
-      const crownGeo = cypress
-        ? new THREE.ConeGeometry(1.75, 11.5, 7)
-        : new THREE.ConeGeometry(3.5, 7.6, 7);
-      const crownMat = new THREE.MeshStandardMaterial({ color: foliageColor, roughness: 0.85, flatShading: true });
-      materialCount += 2;
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, nearPts.length);
-      const crowns = new THREE.InstancedMesh(crownGeo, crownMat, nearPts.length);
-      nearPts.forEach((tp, idx) => {
-        dummy.position.set(tp.x, groundY + 2.1 * tp.s, tp.z);
-        dummy.rotation.set(0, tp.rot, 0);
-        dummy.scale.setScalar(tp.s);
-        dummy.updateMatrix();
-        trunks.setMatrixAt(idx, dummy.matrix);
-
-        dummy.position.set(tp.x, groundY + (cypress ? 7.8 : 6.9) * tp.s, tp.z);
-        dummy.updateMatrix();
-        crowns.setMatrixAt(idx, dummy.matrix);
+  const addTreesAndBillboards = (_count: number, minRadius: number, _foliageColor: number, cypress = false) => {
+    const targetTrees = getTargetTreeCountForQuality(quality);
+    const rng = createSeededRng(track.id.length * 9187 + Math.round(minRadius));
+    const speciesPool: TreeSpecies[] = cypress
+      ? ['poplar', 'pine', 'broadleaf', 'bush', 'dead']
+      : ['pine', 'broadleaf', 'broadleaf', 'poplar', 'bush', 'dead'];
+    const tintPool = [0x2d5a27, 0x3a6b31, 0x244c22, 0x457538, 0x325e2e, 0x5c5346];
+    const placements: TreePlacement[] = [];
+    let attempts = 0;
+    while (placements.length < targetTrees && attempts < targetTrees * 7) {
+      attempts++;
+      const bandRoll = rng();
+      const rMin = bandRoll < 0.45 ? halfWidth + 24 : bandRoll < 0.8 ? minRadius * 0.55 : minRadius * 0.95;
+      const rMax = bandRoll < 0.45 ? minRadius * 0.65 : bandRoll < 0.8 ? minRadius + 180 : minRadius + 460;
+      const rad = rMin + rng() * Math.max(40, rMax - rMin);
+      const ang = rng() * Math.PI * 2;
+      const tx = trackCenterX + Math.cos(ang) * rad;
+      const tz = trackCenterZ + Math.sin(ang) * rad;
+      if (!isClearOfTrack(tx, tz, halfWidth + 18)) continue;
+      const sp = speciesPool[Math.floor(rng() * speciesPool.length)];
+      placements.push({
+        x: tx,
+        y: groundY - 0.15,
+        z: tz,
+        scale: 0.82 + rng() * 0.56,
+        yaw: rng() * Math.PI * 2,
+        species: sp,
+        tint: sp === 'dead' ? 0x6b5e4c : tintPool[Math.floor(rng() * 5)],
       });
-      trunks.instanceMatrix.needsUpdate = true;
-      crowns.instanceMatrix.needsUpdate = true;
-      group.add(trunks, crowns);
     }
+    const tRes = buildInstancedTrees(group, culler, placements, vegTex, windUniform, 4);
+    materialCount += tRes.materialCount;
+    instancedDisposables.push(...tRes.disposables);
+  };
 
-    if (farPts.length > 0) {
-      const billGeo = new THREE.PlaneGeometry(9.5, 11.5);
-      const bills = new THREE.InstancedMesh(billGeo, vegBillboardMat, farPts.length * 2);
-      farPts.forEach((fp, idx) => {
-        const y = groundY + 5.6 * fp.s;
-        dummy.position.set(fp.x, y, fp.z);
-        dummy.scale.setScalar(fp.s);
-        dummy.rotation.set(0, fp.rot, 0);
-        dummy.updateMatrix();
-        bills.setMatrixAt(idx * 2, dummy.matrix);
-
-        dummy.rotation.set(0, fp.rot + Math.PI / 2, 0);
-        dummy.updateMatrix();
-        bills.setMatrixAt(idx * 2 + 1, dummy.matrix);
+  const addPerimeterBuildings = (bCount: number, baseRad: number, palette: number[]) => {
+    const rng = createSeededRng(track.id.length * 4421 + bCount);
+    const placements: BuildingPlacement[] = [];
+    for (let i = 0; i < bCount * 3 && placements.length < bCount; i++) {
+      const ang = rng() * Math.PI * 2;
+      const rad = baseRad + rng() * 260;
+      const bx = trackCenterX + Math.cos(ang) * rad;
+      const bz = trackCenterZ + Math.sin(ang) * rad;
+      if (!isClearOfTrack(bx, bz, halfWidth + 28)) continue;
+      placements.push({
+        x: bx,
+        y: groundY - 0.5,
+        z: bz,
+        w: 14 + rng() * 22,
+        h: 18 + rng() * 58,
+        d: 14 + rng() * 22,
+        yaw: rng() * Math.PI * 2,
+        variant: i % 12,
+        color: palette[i % palette.length],
+        emissive: timeOfDay === 'Evening' ? 0.35 + rng() * 0.65 : 0.08 + rng() * 0.2,
       });
-      bills.instanceMatrix.needsUpdate = true;
-      group.add(bills);
     }
+    const bRes = buildInstancedBuildings(group, culler, placements, timeOfDay === 'Evening', 3);
+    materialCount += bRes.materialCount;
+    instancedDisposables.push(...bRes.disposables);
   };
 
   let worldSurroundingsUpdate: ((elapsedSec: number) => void) | null = null;
@@ -1734,6 +1806,10 @@ export function buildTrackEnvironment(params: {
         anisotropy,
         pushPiece,
         ownedTextures: localTextures,
+        culler,
+        windUniform,
+        treeBillboardTex: vegTex,
+        disposables: instancedDisposables,
       });
       materialCount += osmStats.materialCount;
       worldSurroundingsUpdate = osmStats.updateSurroundings;
@@ -1996,6 +2072,7 @@ export function buildTrackEnvironment(params: {
       pushPiece(lampGeo, stripLightMat, p.x, p.y + 6.0, p.z, 0, yaw, 0);
     }
     addTreesAndBillboards(55, maxRadius + 115, 0x2a4e2b);
+    addPerimeterBuildings(isLow ? 28 : 54, maxRadius + 95, [0xdcc29e, 0xe2e8f0, 0x64748b, 0x94a3b8]);
   } else if (track.biome === 'desert') {
     // Abu Dhabi: Sand dunes, glowing marina hotel towers & sunset marina lights
     const duneMat = new THREE.MeshStandardMaterial({ color: 0x8a6440, roughness: 0.95, flatShading: true });
@@ -2059,6 +2136,7 @@ export function buildTrackEnvironment(params: {
     hedges.instanceMatrix.needsUpdate = true;
     if (placedHedges > 0) group.add(hedges);
     addTreesAndBillboards(125, maxRadius + 85, 0x2d542b);
+    addPerimeterBuildings(isLow ? 20 : 42, maxRadius + 140, [0x94a3b8, 0x64748b, 0xcbd5e1]);
   } else {
     // India Coastal: Palm grove + skyline silhouette blocks
     const cityMat = new THREE.MeshStandardMaterial({ color: 0x2a3444, roughness: 0.65, metalness: 0.3 });
@@ -2077,6 +2155,7 @@ export function buildTrackEnvironment(params: {
     skyline.instanceMatrix.needsUpdate = true;
     group.add(skyline);
     addTreesAndBillboards(105, maxRadius + 85, 0x2e5e2b);
+    addPerimeterBuildings(isLow ? 32 : 64, maxRadius + 155, [0x334155, 0x475569, 0x64748b, 0x94a3b8]);
   }
 
   // Build spatially chunked static geometry groups (wide cull distance prevents straightaway/aerial stand pop-out)
@@ -2370,6 +2449,7 @@ export function buildTrackEnvironment(params: {
     speedKmh: number,
     raceFinished = false
   ) => {
+    windUniform.value = elapsedSec;
     const distFromMainStand = playerPos.distanceTo(straightCenter);
     const waveActive = distFromMainStand < 65 ? (elapsedSec * 1.8) % 6.28 : -1;
 
@@ -2567,6 +2647,10 @@ export function buildTrackEnvironment(params: {
       d.geometry.dispose();
       d.material.dispose();
     });
+    instancedDisposables.forEach((d) => {
+      d.geometry.dispose();
+      d.material.dispose();
+    });
   };
 
   return {
@@ -2575,6 +2659,7 @@ export function buildTrackEnvironment(params: {
     puddleZones,
     materialCount,
     updateEnvironment,
+    updateCulling: (camera: THREE.Camera) => culler.update(camera),
     dispose,
   };
 }

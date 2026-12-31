@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import { TYRE_COMPOUNDS } from '../data/cars';
-import { CarLivery, FormulaCar, GraphicsQuality, TyreCompound } from '../types/game';
+import { CarbonFinish, CarLivery, FormulaCar, GraphicsQuality, TyreCompound } from '../types/game';
 import { mergeStaticChildMeshes } from './meshBatcher';
+import {
+  createTyreMaterial,
+  getSharedAnodisedNutMaterial,
+  getSharedCarbonMaterial,
+  getSharedTitaniumSuspensionMaterial,
+  getSharedVisorGlassMaterial,
+  rotatePartUvs,
+} from './carMaterials';
 import {
   getBrakeDiscEmissiveMap,
   getCarbonWeaveTexture,
@@ -53,6 +61,7 @@ export interface CarBuildOptions {
   anisotropy?: number;
   driverLabel?: string;
   tyreCompound?: TyreCompound;
+  carbonFinish?: CarbonFinish;
   liveWheelDashboard?: boolean;
 }
 
@@ -1030,16 +1039,16 @@ export function buildFormulaCar(
   const tyreRubberTex = getTyreRubberTexture(quality, anisotropy);
   const compoundWord: TyreCompound = opts.tyreCompound ?? 'Medium';
   const compoundSpec = TYRE_COMPOUNDS[compoundWord] ?? TYRE_COMPOUNDS.Medium;
-  const tyreNormal = getTyreTreadNormalMap(quality, anisotropy, compoundSpec.isWetTread);
   const sidewallTex = getTyreSidewallDecalTexture(compoundSpec.color, compoundSpec.label, quality, anisotropy);
+  const carbonFinish: CarbonFinish = opts.carbonFinish ?? 'Gloss';
 
   const primaryMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(livery.primary),
     metalness: 0.44,
     roughness: 0.2,
-    clearcoat: 0.95,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 1.4,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.45,
     normalMap: flakeNormal,
     normalScale: new THREE.Vector2(0.08, 0.08),
   });
@@ -1076,21 +1085,9 @@ export function buildFormulaCar(
     envMapIntensity: 0.95,
   });
 
-  const carbonMat = new THREE.MeshStandardMaterial({
-    map: carbonTex,
-    color: 0xffffff,
-    metalness: 0.28,
-    roughness: 0.44,
-  });
-
-  const tireMat = new THREE.MeshStandardMaterial({
-    map: tyreRubberTex,
-    normalMap: tyreNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    color: 0xffffff,
-    metalness: 0.04,
-    roughness: 0.86,
-  });
+  const carbonMat = getSharedCarbonMaterial(quality, carbonFinish, anisotropy);
+  const titaniumMat = getSharedTitaniumSuspensionMaterial(quality);
+  const tireMat = createTyreMaterial(compoundWord, quality, anisotropy, tyreRubberTex);
 
   const sidewallMat = new THREE.MeshBasicMaterial({
     map: sidewallTex,
@@ -1185,6 +1182,7 @@ export function buildFormulaCar(
     bevelSegments: 2,
   });
   floorGeo.rotateX(Math.PI / 2);
+  rotatePartUvs(floorGeo, Math.PI * 0.25);
   const floorMesh = new THREE.Mesh(floorGeo, carbonMat);
   floorMesh.position.set(0, 0.14, 0);
   enableShadows(floorMesh);
@@ -1654,7 +1652,7 @@ export function buildFormulaCar(
 
   const visor = new THREE.Mesh(
     new THREE.CylinderGeometry(0.158, 0.158, 0.07, 16, 1, false, -0.85, 1.7),
-    new THREE.MeshPhysicalMaterial({ color: 0x0a0d14, metalness: 0.9, roughness: 0.06, clearcoat: 1, envMapIntensity: 1.5 })
+    getSharedVisorGlassMaterial(quality)
   );
   visor.rotation.y = Math.PI;
   visor.position.set(0, 0.66, 0.0);
@@ -2086,11 +2084,7 @@ export function buildFormulaCar(
 
     // Anodized Center-Lock Wheel Nut (red left / blue right like real F1) & Brake Duct Scoop
     if (quality !== 'Low') {
-      const nutMat = new THREE.MeshStandardMaterial({
-        color: sideSign < 0 ? 0xe10600 : 0x2563eb,
-        metalness: 0.75,
-        roughness: 0.25,
-      });
+      const nutMat = getSharedAnodisedNutMaterial(sideSign);
       const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.395, 10), nutMat);
       nut.rotation.z = Math.PI / 2;
       wheelGroup.add(nut);
@@ -2169,21 +2163,21 @@ export function buildFormulaCar(
     const hubLower = new THREE.Vector3(sideSign * armLenX, -0.092, 0);
 
     suspGroup.add(
-      createTubeLink(new THREE.Vector3(0, chassisUpperY, -0.19), hubUpper, 0.017, carbonMat),
-      createTubeLink(new THREE.Vector3(0, chassisUpperY, 0.19), hubUpper, 0.017, carbonMat),
-      createTubeLink(new THREE.Vector3(0, chassisLowerY, -0.18), hubLower, 0.019, carbonMat),
-      createTubeLink(new THREE.Vector3(0, chassisLowerY, 0.18), hubLower, 0.019, carbonMat),
+      createTubeLink(new THREE.Vector3(0, chassisUpperY, -0.19), hubUpper, 0.017, titaniumMat),
+      createTubeLink(new THREE.Vector3(0, chassisUpperY, 0.19), hubUpper, 0.017, titaniumMat),
+      createTubeLink(new THREE.Vector3(0, chassisLowerY, -0.18), hubLower, 0.019, titaniumMat),
+      createTubeLink(new THREE.Vector3(0, chassisLowerY, 0.18), hubLower, 0.019, titaniumMat),
       createTubeLink(
         new THREE.Vector3(0, pos.isFront ? 0.068 : -0.02, -0.04),
         pos.isFront ? hubLower : hubUpper,
         0.014,
-        carbonMat
+        titaniumMat
       ),
       createTubeLink(
         new THREE.Vector3(0, -0.01, pos.isFront ? -0.09 : 0.0),
         new THREE.Vector3(sideSign * armLenX, 0.0, pos.isFront ? -0.07 : 0.0),
         0.015,
-        carbonMat
+        titaniumMat
       )
     );
     if (articulateSuspension) {

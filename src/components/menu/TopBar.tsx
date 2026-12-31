@@ -4,13 +4,14 @@ import {
   Gamepad2,
   Maximize2,
   Minimize2,
+  User,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { CircuitTrack, FormulaCar, MenuScreen } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { useConnectedGamepad } from '../../input/gamepad';
-import { AnimatedNumber, triggerPosterCameraShake } from '../ui';
+import { AnimatedNumber } from '../ui';
 import {
   canUseFullscreenApi,
   isDocumentFullscreen,
@@ -82,25 +83,24 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
-      className={`relative z-30 flex items-center justify-between gap-2 sm:gap-4 shrink-0 bg-[#0b0c10] border-b border-white/12 ${
-        isCompact ? 'px-3 h-14' : 'px-8 lg:px-12 h-16'
+      className={`relative z-30 flex items-center justify-between gap-3 shrink-0 pointer-events-none ${
+        isCompact ? 'px-3 pt-3 pb-1' : 'px-8 lg:px-10 pt-5 pb-2'
       }`}
     >
-      {/* Left: Brand + context title */}
-      <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+      {/* Left Floating Brand & Back Pill */}
+      <div className="pointer-events-auto flex items-center gap-2.5 min-w-0">
         {activeScreen !== 'home' && (
           <button
             type="button"
             data-gamepad-back="true"
             onClick={() => {
               soundEngine.playBack();
-              triggerPosterCameraShake(0.6);
               onNavigate('home');
             }}
             onMouseEnter={() => soundEngine.playHover()}
-            className="min-h-[44px] min-w-[44px] px-3 bg-[#14161d] hover:bg-[#1e222d] text-[#f2efe9] border border-white/15 font-body font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0"
+            className="spatial-glass spatial-interactive min-h-[44px] min-w-[44px] px-4 rounded-full text-[var(--sp-ink)] font-medium text-sm inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-4 h-4 text-[#c4c9d4]" strokeWidth={1.75} />
+            <ArrowLeft className="w-4 h-4 text-[var(--sp-ink-muted)]" strokeWidth={1.8} />
             <span className="hidden sm:inline">Back</span>
           </button>
         )}
@@ -112,40 +112,42 @@ export const TopBar: React.FC<TopBarProps> = ({
             onNavigate('home');
           }}
           onMouseEnter={() => soundEngine.playHover()}
-          className="group flex items-center gap-2.5 min-h-[44px] text-left cursor-pointer min-w-0"
+          className="spatial-glass spatial-interactive flex items-center gap-3 min-h-[44px] px-4 rounded-full text-left cursor-pointer min-w-0"
         >
           <span
-            className="w-2 h-6 shrink-0"
-            style={{ backgroundColor: 'var(--mp-hero)' }}
+            className="w-2.5 h-2.5 rounded-full shrink-0 shadow-[0_0_12px_var(--sp-accent-glow)]"
+            style={{ backgroundColor: 'var(--sp-accent)' }}
             aria-hidden="true"
           />
           <span
-            className={`font-poster font-black tracking-tight uppercase text-[#f2efe9] leading-none truncate group-hover:text-[#ffe600] transition-colors ${
-              isCompact ? 'text-2xl' : 'text-3xl'
+            className={`font-semibold tracking-tight text-[var(--sp-ink)] leading-none truncate ${
+              isCompact ? 'text-base' : 'text-lg'
             }`}
           >
-            INDUS <span className="text-[#ffe600]">VELOCITY</span>
+            Indus Velocity
           </span>
+          {!isCompact && activeScreen !== 'home' && (
+            <span className="hidden md:inline-flex items-center pl-3 border-l border-white/15 text-sm font-medium text-[var(--sp-ink-muted)] whitespace-nowrap">
+              {SCREEN_LABELS[activeScreen]}
+            </span>
+          )}
         </button>
-
-        {!isCompact && (
-          <span className="hidden md:inline-flex items-center pl-4 border-l border-white/12 font-body text-sm font-medium text-[#c4c9d4] whitespace-nowrap">
-            {SCREEN_LABELS[activeScreen]}
-          </span>
-        )}
       </div>
 
-      {/* Right: Quiet text navigation & budget/audio utilities */}
-      <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
+      {/* Right Floating Profile, Budget & Utility Pill */}
+      <div className="pointer-events-auto flex items-center gap-2 shrink-0">
         {gamepad.connected && (
-          <span className="hidden lg:inline-flex items-center gap-1.5 text-sm font-medium text-[#16c765]">
-            <Gamepad2 className="w-4 h-4" strokeWidth={1.75} />
+          <span className="spatial-pill hidden lg:inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full text-xs font-medium text-emerald-300">
+            <Gamepad2 className="w-4 h-4" strokeWidth={1.8} />
             <span>Controller</span>
           </span>
         )}
 
-        {!isCompact && (
-          <nav className="hidden xl:flex items-center gap-1" aria-label="Quick entry">
+        {!isCompact && activeScreen !== 'home' && (
+          <nav
+            className="spatial-glass hidden xl:flex items-center gap-1 rounded-full px-2 min-h-[44px]"
+            aria-label="Quick entry"
+          >
             <button
               type="button"
               onClick={() => {
@@ -153,13 +155,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onNavigate('garage');
               }}
               onMouseEnter={() => soundEngine.playHover()}
-              className="min-h-[44px] px-3 text-sm font-medium text-[#c4c9d4] hover:text-[#f2efe9] transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[38px] px-3 rounded-full text-xs font-medium text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
             >
               #{selectedCar.number} {selectedCar.name}
             </button>
-            <span className="text-white/20" aria-hidden="true">
-              ·
-            </span>
             <button
               type="button"
               onClick={() => {
@@ -167,78 +166,83 @@ export const TopBar: React.FC<TopBarProps> = ({
                 onNavigate('tracks');
               }}
               onMouseEnter={() => soundEngine.playHover()}
-              className="min-h-[44px] px-3 text-sm font-medium text-[#c4c9d4] hover:text-[#f2efe9] transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[38px] px-3 rounded-full text-xs font-medium text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap"
             >
               {selectedTrack.name}
             </button>
           </nav>
         )}
 
-        {/* Team Budget */}
-        <div
-          className="flex items-center min-h-[44px] px-3 bg-[#14161d] border border-white/15 font-mono-tech text-sm font-bold text-[#ffe600] whitespace-nowrap"
-          title="Team budget"
-        >
-          <AnimatedNumber value={credits} prefix="Rs " />
-        </div>
+        <div className="spatial-glass flex items-center gap-1 rounded-full p-1">
+          <div
+            className="flex items-center min-h-[36px] px-3.5 rounded-full text-sm font-semibold tabular-nums text-[var(--sp-ink)] whitespace-nowrap"
+            title="Team budget"
+          >
+            <AnimatedNumber value={credits} prefix="Rs " />
+          </div>
 
-        {/* Driver Callsign */}
-        {!isCompact && (
+          {!isCompact && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                onNavigate('settings');
+              }}
+              onMouseEnter={() => soundEngine.playHover()}
+              className="spatial-interactive flex items-center gap-2 min-h-[36px] px-3 rounded-full bg-white/8 hover:bg-white/15 text-sm font-medium text-[var(--sp-ink)] cursor-pointer whitespace-nowrap"
+              title="Driver profile and settings"
+            >
+              <span className="w-6 h-6 rounded-full bg-[var(--sp-accent)]/20 text-[var(--sp-accent)] flex items-center justify-center">
+                <User className="w-3.5 h-3.5" strokeWidth={2} />
+              </span>
+              <span>{driverName}</span>
+              <span className="text-xs text-[var(--sp-ink-muted)] tabular-nums">
+                Lv {driverLevel}
+              </span>
+            </button>
+          )}
+
+          {(isCompact || isTouchDevice) && (canFs || isIosHintEligible) && (
+            <button
+              type="button"
+              data-testid="menu-fullscreen-btn"
+              onClick={handleFullscreenClick}
+              className="spatial-interactive flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-full text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10 cursor-pointer"
+              title={canFs ? (isFs ? 'Exit fullscreen' : 'Fullscreen') : 'Add to Home Screen for fullscreen'}
+              aria-label={isFs ? 'Exit fullscreen' : 'Fullscreen'}
+            >
+              {isFs ? (
+                <Minimize2 className="w-4 h-4" strokeWidth={1.8} />
+              ) : (
+                <Maximize2 className="w-4 h-4" strokeWidth={1.8} />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               soundEngine.playClick();
-              onNavigate('settings');
+              onToggleMute();
             }}
             onMouseEnter={() => soundEngine.playHover()}
-            className="hidden sm:flex items-center gap-2 min-h-[44px] px-3 text-sm font-medium text-[#f2efe9] hover:text-[#ffe600] transition-colors cursor-pointer whitespace-nowrap"
-            title="Driver profile and settings"
+            className="spatial-interactive flex items-center justify-center min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] rounded-full text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10 cursor-pointer"
+            title={isMuted ? 'Unmute audio' : 'Mute audio'}
+            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
           >
-            <span>{driverName}</span>
-            <span className="font-mono-tech text-xs text-[#c4c9d4]">Lv {driverLevel}</span>
-          </button>
-        )}
-
-        {(isCompact || isTouchDevice) && (canFs || isIosHintEligible) && (
-          <button
-            type="button"
-            data-testid="menu-fullscreen-btn"
-            onClick={handleFullscreenClick}
-            className="flex items-center justify-center min-w-[44px] min-h-[44px] text-[#c4c9d4] hover:text-[#f2efe9] hover:bg-[#14161d] transition-colors cursor-pointer"
-            title={canFs ? (isFs ? 'Exit fullscreen' : 'Fullscreen') : 'Add to Home Screen for fullscreen'}
-            aria-label={isFs ? 'Exit fullscreen' : 'Fullscreen'}
-          >
-            {isFs ? (
-              <Minimize2 className="w-4 h-4" strokeWidth={1.75} />
+            {isMuted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" strokeWidth={1.8} />
             ) : (
-              <Maximize2 className="w-4 h-4" strokeWidth={1.75} />
+              <Volume2 className="w-4 h-4" strokeWidth={1.8} />
             )}
           </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playClick();
-            onToggleMute();
-          }}
-          onMouseEnter={() => soundEngine.playHover()}
-          className="flex items-center justify-center min-w-[44px] min-h-[44px] text-[#c4c9d4] hover:text-[#f2efe9] hover:bg-[#14161d] transition-colors cursor-pointer"
-          title={isMuted ? 'Unmute audio' : 'Mute audio'}
-          aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-        >
-          {isMuted ? (
-            <VolumeX className="w-4 h-4 text-[#ff1f1f]" strokeWidth={1.75} />
-          ) : (
-            <Volume2 className="w-4 h-4" strokeWidth={1.75} />
-          )}
-        </button>
+        </div>
       </div>
 
       {showIosHint && isIosHintEligible && (
         <div
           data-testid="ios-fullscreen-hint"
-          className="absolute right-4 top-full mt-2 px-3 py-2 bg-[#14161d] text-[#f2efe9] border border-white/20 text-sm z-30"
+          className="spatial-glass pointer-events-auto absolute right-4 top-full mt-2 px-4 py-2 rounded-full text-[var(--sp-ink)] text-sm z-30"
         >
           Add to Home Screen for fullscreen
         </div>

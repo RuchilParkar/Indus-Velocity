@@ -1009,3 +1009,117 @@ export function getSteeringWheelTexture(
   }
   return registerCached(key, canvas, true, anisotropy, false);
 }
+
+export function getCarContactShadowTexture(): THREE.Texture {
+  const key = 'car-contact-shadow-128';
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(128, 256);
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 256);
+    const grad = ctx.createRadialGradient(64, 128, 12, 64, 128, 62);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.82)');
+    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.save();
+    ctx.translate(64, 128);
+    ctx.scale(1, 2.0);
+    ctx.translate(-64, -128);
+    ctx.fillRect(0, 0, 128, 256);
+    ctx.restore();
+  }
+  return registerCached(key, canvas, false, 1, false);
+}
+
+export type SurfaceHeightKind = 'asphalt' | 'gravel' | 'grass' | 'sand' | 'cobbles' | 'kerb';
+
+/**
+ * Generates a tileable 1K (Low/Med) or 2K (High/Ultra) linear heightmap for
+ * asphalt aggregate/cracks, gravel stones, soil clumps, sand ripples, cobbles, or kerbs.
+ */
+export function getSurfaceHeightMap(
+  kind: SurfaceHeightKind,
+  quality: GraphicsQuality,
+  anisotropy = 4
+): THREE.Texture {
+  const size = quality === 'High' || quality === 'Ultra' ? 2048 : 1024;
+  const key = `surface-height-${kind}-${size}`;
+  if (TEXTURE_CACHE.has(key)) return TEXTURE_CACHE.get(key)!;
+  const [canvas, ctx] = makeCanvas(size, size);
+  if (ctx) {
+    const rng = mulberry32(kind.length * 7919 + 42);
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, size, size);
+    if (kind === 'asphalt') {
+      // Aggregate micro-bumps, longitudinal tyre grooves & fine cracks
+      const bumps = size === 2048 ? 14000 : 6000;
+      for (let i = 0; i < bumps; i++) {
+        const v = Math.floor(110 + rng() * 44);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(rng() * size, rng() * size, 2, 2);
+      }
+      ctx.strokeStyle = 'rgba(70,70,70,0.45)';
+      ctx.lineWidth = 2;
+      for (let c = 0; c < 14; c++) {
+        ctx.beginPath();
+        let cx = rng() * size;
+        let cy = rng() * size;
+        ctx.moveTo(cx, cy);
+        for (let s = 0; s < 5; s++) {
+          cx += (rng() - 0.5) * 90;
+          cy += (rng() - 0.5) * 90;
+          ctx.lineTo(cx, cy);
+        }
+        ctx.stroke();
+      }
+    } else if (kind === 'gravel') {
+      const stones = size === 2048 ? 9000 : 4000;
+      for (let i = 0; i < stones; i++) {
+        const v = Math.floor(90 + rng() * 145);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.beginPath();
+        ctx.arc(rng() * size, rng() * size, 2 + rng() * 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (kind === 'sand') {
+      for (let y = 0; y < size; y += 4) {
+        const wave = Math.sin((y / size) * Math.PI * 24) * 38 + 128;
+        const v = Math.max(0, Math.min(255, Math.round(wave)));
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, y, size, 4);
+      }
+    } else if (kind === 'cobbles') {
+      const step = size / 16;
+      for (let r = 0; r < 16; r++) {
+        for (let c = 0; c < 16; c++) {
+          const ox = (r % 2) * (step * 0.5);
+          const v = Math.floor(155 + rng() * 70);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect((c * step + ox) % size + 3, r * step + 3, step - 6, step - 6);
+        }
+      }
+    } else if (kind === 'kerb') {
+      for (let y = 0; y < size; y += 8) {
+        const edge = Math.sin((y / size) * Math.PI * 16) > 0 ? 185 : 120;
+        ctx.fillStyle = `rgb(${edge},${edge},${edge})`;
+        ctx.fillRect(0, y, size, 8);
+      }
+    } else {
+      // grass soil clumps
+      for (let i = 0; i < 420; i++) {
+        const x = rng() * size;
+        const y = rng() * size;
+        const rad = 12 + rng() * 34;
+        const g = ctx.createRadialGradient(x, y, 2, x, y, rad);
+        const v = Math.floor(150 + rng() * 80);
+        g.addColorStop(0, `rgba(${v},${v},${v},0.35)`);
+        g.addColorStop(1, 'rgba(128,128,128,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  return registerCached(key, canvas, false, anisotropy, true);
+}

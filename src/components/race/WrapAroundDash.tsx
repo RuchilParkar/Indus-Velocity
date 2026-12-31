@@ -98,8 +98,8 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
         const el = gearNodeRefs.current[g];
         if (!el) continue;
         const active = d.gear === g;
-        el.style.color = active ? '#ffffff' : 'rgba(148,163,184,0.45)';
-        el.style.backgroundColor = active ? '#e10600' : 'transparent';
+        el.style.color = active ? '#07121b' : 'rgba(148,163,184,0.55)';
+        el.style.backgroundColor = active ? '#38bdf8' : 'transparent';
       }
 
       // Horizontal segmented RPM bar
@@ -119,7 +119,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
         } else if (i >= RPM_SEGS - 8) {
           seg.style.backgroundColor = '#f59e0b';
         } else {
-          seg.style.backgroundColor = '#e10600';
+          seg.style.backgroundColor = '#38bdf8';
         }
       }
       if (rpmValRef.current) {
@@ -139,7 +139,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
       for (let i = 0; i < PEDAL_SEGS; i++) {
         const seg = throttleSegRefs.current[i];
         if (!seg) continue;
-        seg.style.backgroundColor = i < thrLit ? '#e10600' : 'rgba(255,255,255,0.08)';
+        seg.style.backgroundColor = i < thrLit ? '#34d399' : 'rgba(255,255,255,0.08)';
       }
 
       // ERS segmented bar & %
@@ -149,7 +149,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
       for (let i = 0; i < ERS_SEGS; i++) {
         const seg = ersSegRefs.current[i];
         if (!seg) continue;
-        seg.style.backgroundColor = i < ersLit ? '#e10600' : 'rgba(255,255,255,0.10)';
+        seg.style.backgroundColor = i < ersLit ? '#38bdf8' : 'rgba(255,255,255,0.10)';
       }
 
       // Active Aero / DRS pill
@@ -161,9 +161,9 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
           drsPillRef.current.style.backgroundColor = 'rgba(34,197,94,0.15)';
         } else if (d.drsAvailable) {
           drsPillRef.current.textContent = 'Active Aero · READY';
-          drsPillRef.current.style.borderColor = 'rgba(225,6,0,0.75)';
-          drsPillRef.current.style.color = '#f4f5f7';
-          drsPillRef.current.style.backgroundColor = 'rgba(225,6,0,0.18)';
+          drsPillRef.current.style.borderColor = 'rgba(56,189,248,0.65)';
+          drsPillRef.current.style.color = '#e0f2fe';
+          drsPillRef.current.style.backgroundColor = 'rgba(56,189,248,0.16)';
         } else {
           drsPillRef.current.textContent = 'Active Aero';
           drsPillRef.current.style.borderColor = 'rgba(255,255,255,0.10)';
@@ -287,39 +287,36 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
     );
   }
 
-  // Angular Motorsport Cockpit Dash (shorter height, spans ~half screen width along footer)
+  // Spatial Rounded Floating Cockpit Dash (zero backdrop-blur for 60fps)
   return (
     <div
       data-testid="dash-wrap-around"
-      className="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-end justify-center gap-2 w-[min(94vw,56vw)] min-w-[660px]"
+      className="pointer-events-none fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-end justify-center gap-2.5 w-[min(94vw,56vw)] min-w-[660px]"
     >
-      {/* LEFT ANGLED WING: Driver, Pos, Tyre Circle, Fuel, Sector */}
-      <div
-        style={{ clipPath: 'polygon(16px 0, 100% 0, 100% 100%, 0 100%)' }}
-        className="relative flex-1 flex flex-col justify-between gap-1 pl-6 pr-3.5 py-1.5 bg-[#0b0d12]/92 border-t-2 border-t-[#e10600] border-b border-b-white/10"
-      >
+      {/* LEFT FLOATING GLASS WIDGET: Driver, Pos, Tyre Circle, Fuel, Sector */}
+      <div className="relative flex-1 flex flex-col justify-between gap-1 px-4 py-2.5 rounded-[22px] bg-[#0c1018]/78 border border-white/15 border-t-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
         <div className="flex items-center justify-between gap-3">
-          <span className="font-body text-[11px] font-semibold italic text-[#f4f5f7] truncate max-w-[110px]">
+          <span className="text-xs font-semibold text-[#f5f7fb] truncate max-w-[110px]">
             {dashDataRef.current.driverName}
           </span>
-          <span ref={posTextRef} className="font-mono-tech text-[11px] font-bold italic text-[#e10600]">
+          <span ref={posTextRef} className="text-xs font-semibold tabular-nums text-[#38bdf8]">
             P1/6
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 text-[10px] font-mono-tech border-t border-white/[0.08] pt-1">
+        <div className="flex items-center justify-between gap-3 text-[11px] tabular-nums border-t border-white/[0.08] pt-1">
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-body text-[#8e95a3]">Tyre</span>
+            <span className="text-[10px] text-[#94a3b8]">Tyre</span>
             <span
               ref={tyreCircleRef}
-              className="w-4 h-4 rounded-full border-2 border-[#facc15] inline-flex items-center justify-center text-[9px] font-bold text-[#f4f5f7]"
+              className="w-4 h-4 rounded-full border-2 border-[#facc15] inline-flex items-center justify-center text-[9px] font-bold text-[#f5f7fb]"
             >
               M
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-[9px] font-body text-[#8e95a3]">Fuel</span>
-            <span ref={fuelTextRef} className="text-[11px] font-bold text-[#f4f5f7]">
+            <span className="text-[10px] text-[#94a3b8]">Fuel</span>
+            <span ref={fuelTextRef} className="text-xs font-semibold text-[#f5f7fb]">
               100%
             </span>
           </div>
@@ -327,55 +324,32 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
 
         <div
           ref={sectorTextRef}
-          className="text-[9px] font-body font-medium text-[#94a3b8] border-t border-white/[0.08] pt-0.5"
+          className="text-[10px] font-medium text-[#94a3b8] border-t border-white/[0.08] pt-0.5"
         >
           Sector 1
         </div>
       </div>
 
-      {/* CENTER HEXAGONAL SPEED + ERS BAR */}
-      <div className="flex flex-col items-center gap-0.5 shrink-0">
-        <div className="relative w-28 h-16 flex flex-col items-center justify-center">
-          <svg viewBox="0 0 140 84" className="absolute inset-0 w-full h-full overflow-visible">
-            <polygon
-              points="22,3 118,3 137,42 118,81 22,81 3,42"
-              fill="#0b0d12"
-              fillOpacity="0.95"
-              stroke="rgba(255,255,255,0.14)"
-              strokeWidth="1.5"
-            />
-            <polyline
-              points="22,3 3,42 22,81"
-              fill="none"
-              stroke="#e10600"
-              strokeWidth="3.5"
-              strokeLinejoin="miter"
-            />
-            <polyline
-              points="118,3 137,42 118,81"
-              fill="none"
-              stroke="#e10600"
-              strokeWidth="3.5"
-              strokeLinejoin="miter"
-            />
-          </svg>
+      {/* CENTER ROUNDED SPEED + ERS PILL */}
+      <div className="flex flex-col items-center gap-1 shrink-0">
+        <div className="relative w-28 h-[68px] rounded-[24px] bg-[#0c1018]/82 border border-white/20 border-t-white/30 shadow-[0_12px_32px_rgba(0,0,0,0.5)] flex flex-col items-center justify-center">
           <div
             ref={primarySpeedRef}
-            className="relative font-mono-tech text-2xl font-black italic text-white tabular-nums leading-none"
+            className="text-3xl font-semibold text-white tabular-nums leading-none"
           >
             0
           </div>
           <div
             ref={primaryUnitRef}
-            className="relative font-mono-tech text-[9px] font-semibold tracking-wider text-[#cbd5e1] mt-0.5"
+            className="text-[10px] font-medium tracking-wide text-[#94a3b8] mt-0.5"
           >
-            {speedUnit === 'mph' ? 'MPH' : 'KM/H'}
+            {speedUnit === 'mph' ? 'mph' : 'km/h'}
           </div>
         </div>
 
-        {/* ERS Segmented Bar below hexagon */}
-        <div className="flex items-center gap-1.5 px-2.5 py-0.5 bg-[#0b0d12]/92 border-t border-white/10">
-          <span className="font-mono-tech text-[8px] font-bold italic text-[#94a3b8]">ERS</span>
+        {/* ERS Segmented Pill */}
+        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0c1018]/78 border border-white/15">
+          <span className="text-[9px] font-semibold text-[#94a3b8]">ERS</span>
           <div className="flex items-center gap-[2px]">
             {Array.from({ length: ERS_SEGS }).map((_, i) => (
               <div
@@ -383,63 +357,60 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
                 ref={(el) => {
                   ersSegRefs.current[i] = el;
                 }}
-                className="w-2 h-1.5 bg-white/10"
+                className="w-2 h-1.5 rounded-full bg-white/10"
               />
             ))}
           </div>
-          <span ref={ersPctRef} className="font-mono-tech text-[9px] font-bold text-[#f4f5f7]">
+          <span ref={ersPctRef} className="text-[10px] font-semibold tabular-nums text-[#f5f7fb]">
             100%
           </span>
         </div>
       </div>
 
       {/* BRAKE & THROTTLE VERTICAL BARS */}
-      <div className="flex items-end gap-2 px-3 py-1.5 bg-[#0b0d12]/92 border-t-2 border-t-white/15 border-b border-b-white/10 shrink-0">
-        <div className="flex flex-col items-center gap-0.5">
-          <span className="font-mono-tech text-[8px] font-bold tracking-wider text-[#94a3b8]">
-            BRAKE
+      <div className="flex items-end gap-2.5 px-3.5 py-2 rounded-[22px] bg-[#0c1018]/78 border border-white/15 border-t-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.45)] shrink-0">
+        <div className="flex flex-col items-center gap-1">
+          <span className="text-[9px] font-medium text-[#94a3b8]">
+            Brake
           </span>
-          <div className="flex flex-col-reverse gap-[1.5px] h-11 w-4">
+          <div className="flex flex-col-reverse gap-[2px] h-11 w-3.5">
             {Array.from({ length: PEDAL_SEGS }).map((_, i) => (
               <div
                 key={i}
                 ref={(el) => {
                   brakeSegRefs.current[i] = el;
                 }}
-                className="flex-1 bg-white/10"
+                className="flex-1 rounded-full bg-white/10"
               />
             ))}
           </div>
         </div>
 
-        <div className="flex flex-col items-center gap-0.5">
-          <span className="font-mono-tech text-[8px] font-bold tracking-wider text-[#94a3b8]">
-            THROTTLE
+        <div className="flex flex-col items-center gap-1">
+          <span className="text-[9px] font-medium text-[#94a3b8]">
+            Throttle
           </span>
-          <div className="flex flex-col-reverse gap-[1.5px] h-11 w-4">
+          <div className="flex flex-col-reverse gap-[2px] h-11 w-3.5">
             {Array.from({ length: PEDAL_SEGS }).map((_, i) => (
               <div
                 key={i}
                 ref={(el) => {
                   throttleSegRefs.current[i] = el;
                 }}
-                className="flex-1 bg-white/10"
+                className="flex-1 rounded-full bg-white/10"
               />
             ))}
           </div>
         </div>
       </div>
 
-      {/* RIGHT ANGLED WING: RPM Segmented Bar + Gear Row + Active Aero */}
-      <div
-        style={{ clipPath: 'polygon(0 0, calc(100% - 16px) 0, 100% 100%, 0 100%)' }}
-        className="flex-1 flex flex-col justify-between gap-1 pl-3.5 pr-6 py-1.5 bg-[#0b0d12]/92 border-t-2 border-t-[#e10600] border-b border-b-white/10"
-      >
+      {/* RIGHT FLOATING WIDGET: RPM Segmented Bar + Gear Row + Active Aero */}
+      <div className="flex-1 flex flex-col justify-between gap-1.5 px-4 py-2.5 rounded-[22px] bg-[#0c1018]/78 border border-white/15 border-t-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.45)]">
         <div className="flex items-baseline justify-between">
-          <span className="font-mono-tech text-[9px] font-semibold italic text-[#94a3b8]">
+          <span className="text-[10px] font-medium text-[#94a3b8]">
             RPM
           </span>
-          <span ref={rpmValRef} className="font-mono-tech text-xs font-bold text-[#f4f5f7]">
+          <span ref={rpmValRef} className="text-xs font-semibold tabular-nums text-[#f5f7fb]">
             0.0k
           </span>
         </div>
@@ -452,20 +423,20 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
               ref={(el) => {
                 rpmSegRefs.current[i] = el;
               }}
-              className="flex-1 h-full bg-white/10"
+              className="flex-1 h-full rounded-full bg-white/10"
             />
           ))}
         </div>
 
         {/* Gear Row: N, 1..8 */}
-        <div className="flex items-center justify-between font-mono-tech text-[11px] font-bold">
+        <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
           {GEARS.map((g) => (
             <span
               key={g}
               ref={(el) => {
                 gearNodeRefs.current[g] = el;
               }}
-              className="px-1.5 py-0.5 leading-none"
+              className="px-1.5 py-0.5 rounded-full leading-none"
             >
               {g}
             </span>
@@ -475,7 +446,7 @@ export const WrapAroundDash: React.FC<WrapAroundDashProps> = ({
         {/* Active Aero */}
         <div
           ref={drsPillRef}
-          className="w-full text-center px-2 py-0.5 border text-[9px] font-body font-semibold"
+          className="w-full text-center px-2 py-0.5 rounded-full border text-[10px] font-medium"
         >
           Active Aero
         </div>

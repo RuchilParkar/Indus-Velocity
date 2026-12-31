@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 import { GraphicsQuality, LegacyWeatherFlag, TimeOfDay } from '../types/game';
+import {
+  BuildingPlacement,
+  SpatialInstancedCuller,
+  TreePlacement,
+  TreeSpecies,
+  buildInstancedBuildings,
+  buildInstancedTrees,
+  createSeededRng,
+  getTargetTreeCountForQuality,
+} from './instancedScenery';
 
 export interface WorldBuildingItem {
   x: number;
@@ -81,6 +91,10 @@ export interface BuildWorldSurroundingsParams {
     sz?: number
   ) => void;
   ownedTextures: THREE.Texture[];
+  culler?: SpatialInstancedCuller;
+  windUniform?: { value: number };
+  treeBillboardTex?: THREE.Texture;
+  disposables?: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }>;
 }
 
 function mergeNonIndexedGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
@@ -109,36 +123,6 @@ function mergeNonIndexedGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry
   out.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
   out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   return out;
-}
-
-function createOakCrownGeometry(): THREE.BufferGeometry {
-  const g1 = new THREE.DodecahedronGeometry(2.8, 0);
-  g1.translate(0, 6.2, 0);
-  const g2 = new THREE.DodecahedronGeometry(2.15, 0);
-  g2.translate(-1.35, 5.2, 0.75);
-  const g3 = new THREE.DodecahedronGeometry(2.05, 0);
-  g3.translate(1.3, 5.4, -0.75);
-  const g4 = new THREE.DodecahedronGeometry(1.75, 0);
-  g4.translate(0.1, 7.6, 0.25);
-  return mergeNonIndexedGeos([g1, g2, g3, g4]);
-}
-
-function createStonePineCrownGeometry(): THREE.BufferGeometry {
-  const g1 = new THREE.DodecahedronGeometry(3.2, 0);
-  g1.scale(1.25, 0.42, 1.25);
-  g1.translate(0, 8.2, 0);
-  const g2 = new THREE.DodecahedronGeometry(2.3, 0);
-  g2.scale(1.15, 0.46, 1.15);
-  g2.translate(0.6, 8.8, -0.4);
-  return mergeNonIndexedGeos([g1, g2]);
-}
-
-function createCypressCrownGeometry(): THREE.BufferGeometry {
-  const g1 = new THREE.ConeGeometry(1.45, 9.8, 7);
-  g1.translate(0, 6.6, 0);
-  const g2 = new THREE.ConeGeometry(1.25, 4.4, 7);
-  g2.translate(0, 3.3, 0);
-  return mergeNonIndexedGeos([g1, g2]);
 }
 
 function createBushGeometry(): THREE.BufferGeometry {
@@ -295,13 +279,19 @@ export function buildWorldSurroundings(params: BuildWorldSurroundingsParams): {
     halfWidth,
     trackCenterX,
     trackCenterZ,
-    groundY,
     quality,
     timeOfDay,
     weather,
     anisotropy,
     ownedTextures,
+    culler: externalCuller,
+    windUniform: externalWind,
+    treeBillboardTex,
+    disposables: externalDisposables,
   } = params;
+  const localCuller = externalCuller ?? new SpatialInstancedCuller(920);
+  const localWind = externalWind ?? { value: 0 };
+  const localDisposables = externalDisposables ?? [];
 
   const isLow = quality === 'Low';
   const isHigh = quality === 'High' || quality === 'Ultra';
@@ -481,72 +471,49 @@ export function buildWorldSurroundings(params: BuildWorldSurroundingsParams): {
     }
   }
 
-  // 3. Real OSM Buildings (grounded with terrain-hugging foundation drop so ZERO corner ever floats)
+  // 3. Real OSM Buildings rendered as 12-variant chunked InstancedMeshes with shared window atlas + aEmissive
   const validBuildings = data.buildings.filter((b) => {
     const diagR = Math.hypot(b.w, b.d) * 0.55;
     if (!isClearOfTrack(b.x, b.z, halfWidth + 14.5 + diagR)) return false;
     return isClearOfStructures(b.x, b.z);
   });
-  const buildingLimit = isLow ? Math.min(240, validBuildings.length) : validBuildings.length;
+  const buildingLimit = isLow ? Math.min(260, validBuildings.length) : validBuildings.length;
   const shownBuildings = validBuildings.slice(0, buildingLimit);
   if (shownBuildings.length > 0) {
-    const villas = shownBuildings.filter((b) => b.kind === 'villa');
-    const others = shownBuildings.filter((b) => b.kind !== 'villa');
-
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.82,
-      metalness: 0.04,
-      emissive: isEvening ? new THREE.Color(0x2b2418) : new THREE.Color(0x000000),
-      emissiveIntensity: isEvening ? 0.35 : 0,
+    const villaPalette = [0xdcc29e, 0xe8d5b7, 0xcab08e, 0xd4c8b8];
+    const urbanPalette = [0x64748b, 0x475569, 0x94a3b8, 0x7c8594];
+    const placements: BuildingPlacement[] = shownBuildings.map((b, idx) => {
+      const cos = Math.cos(b.yaw);
+      const sin = Math.sin(b.yaw);
+      const hw = b.w * 0.5;
+      const hd = b.d * 0.5;
+      const yMax = Math.max(
+        terrainY(b.x + cos * hw - sin * hd, b.z + sin * hw + cos * hd),
+        terrainY(b.x - cos * hw - sin * hd, b.z - sin * hw + cos * hd),
+        terrainY(b.x + cos * hw + sin * hd, b.z + sin * hw - cos * hd),
+        terrainY(b.x - cos * hw + sin * hd, b.z - sin * hw - cos * hd),
+        terrainY(b.x, b.z)
+      );
+      const yMin = Math.min(yMax, terrainY(b.x, b.z)) - 0.65;
+      const totalH = yMax + b.h - yMin;
+      const isVilla = b.kind === 'villa';
+      const variant = isVilla ? (idx % 3 === 0 ? 6 : 1) : (idx % 10) + 2;
+      return {
+        x: b.x,
+        y: yMin,
+        z: b.z,
+        w: b.w,
+        h: totalH,
+        d: b.d,
+        yaw: b.yaw,
+        variant,
+        color: isVilla ? villaPalette[idx % villaPalette.length] : urbanPalette[idx % urbanPalette.length],
+        emissive: isEvening ? 0.35 + ((idx * 37) % 65) / 100 : 0.05 + ((idx * 19) % 25) / 100,
+      };
     });
-    const terraMat = new THREE.MeshStandardMaterial({ color: 0xa64935, roughness: 0.78 });
-    const flatRoofMat = new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.75 });
-    materialCount += 3;
-
-    const unitBox = new THREE.BoxGeometry(1, 1, 1);
-    const hipRoof = new THREE.ConeGeometry(0.76, 1, 4);
-    hipRoof.rotateY(Math.PI / 4);
-
-    const placeBldgGroup = (list: WorldBuildingItem[], roofGeo: THREE.BufferGeometry, roofMat: THREE.Material, wallPalette: number[]) => {
-      if (list.length === 0) return;
-      const bodies = new THREE.InstancedMesh(unitBox, wallMat, list.length);
-      const roofs = new THREE.InstancedMesh(roofGeo, roofMat, list.length);
-      list.forEach((b, idx) => {
-        const cos = Math.cos(b.yaw), sin = Math.sin(b.yaw);
-        const hw = b.w * 0.5, hd = b.d * 0.5;
-        const corners = [
-          terrainY(b.x + cos * hw - sin * hd, b.z + sin * hw + cos * hd),
-          terrainY(b.x - cos * hw - sin * hd, b.z - sin * hw + cos * hd),
-          terrainY(b.x + cos * hw + sin * hd, b.z + sin * hw - cos * hd),
-          terrainY(b.x - cos * hw + sin * hd, b.z - sin * hw - cos * hd),
-        ];
-        const yMax = Math.max(...corners, terrainY(b.x, b.z));
-        const yMin = Math.min(...corners, yMax) - 0.65; // Sunken skirt below lowest corner!
-        const topY = yMax + b.h;
-        const totalH = topY - yMin;
-
-        dummy.position.set(b.x, yMin + totalH * 0.5, b.z);
-        dummy.rotation.set(0, b.yaw, 0);
-        dummy.scale.set(b.w, totalH, b.d);
-        dummy.updateMatrix();
-        bodies.setMatrixAt(idx, dummy.matrix);
-        bodies.setColorAt(idx, colorObj.setHex(wallPalette[idx % wallPalette.length]));
-
-        const roofH = b.kind === 'villa' ? Math.min(3.4, Math.max(1.8, Math.min(b.w, b.d) * 0.25)) : 0.35;
-        dummy.position.set(b.x, topY + roofH * 0.5 - 0.05, b.z);
-        dummy.scale.set(b.w + 0.5, roofH, b.d + 0.5);
-        dummy.updateMatrix();
-        roofs.setMatrixAt(idx, dummy.matrix);
-      });
-      bodies.instanceMatrix.needsUpdate = true;
-      if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
-      roofs.instanceMatrix.needsUpdate = true;
-      group.add(bodies, roofs);
-    };
-
-    placeBldgGroup(villas, hipRoof, terraMat, [0xdcc29e, 0xe8d5b7, 0xcab08e, 0xd4c8b8]);
-    placeBldgGroup(others, unitBox, flatRoofMat, [0x64748b, 0x475569, 0x94a3b8, 0x7c8594]);
+    const bRes = buildInstancedBuildings(group, localCuller, placements, isEvening, 3);
+    materialCount += bRes.materialCount;
+    localDisposables.push(...bRes.disposables);
   }
 
   // 4. Historic Monza Banked Oval ("Sopraelevata") traced cleanly from OSM outside track bounds
@@ -667,74 +634,65 @@ export function buildWorldSurroundings(params: BuildWorldSurroundingsParams): {
     }
   }
 
-  // 5. Varied 3D Parco di Monza Forest Trees (Oak, Italian Stone Pine, Cypress) + Ground Bushes
+  // 5. Varied 3D Parco di Monza Forest Trees (5 species, 3 LODs, wind sway, chunked culling)
   const validTrees = data.trees.filter(
     (tr) => isClearOfTrack(tr.x, tr.z, halfWidth + 14.5) && isClearOfStructures(tr.x, tr.z)
   );
-  const treeMult = isLow ? 0.35 : isHigh ? 1.0 : 0.65;
-  const maxTrees = Math.min(validTrees.length, Math.round(validTrees.length * treeMult));
-  const usedTrees = validTrees.slice(0, maxTrees);
+  const targetTreeCount = getTargetTreeCountForQuality(quality);
+  const usedTrees = validTrees.slice(0, Math.min(validTrees.length, targetTreeCount));
+  const treePlacements: TreePlacement[] = usedTrees.map((tr) => ({
+    x: tr.x,
+    y: terrainY(tr.x, tr.z) - 0.15,
+    z: tr.z,
+    scale: tr.s,
+    yaw: tr.yaw,
+    species:
+      tr.sp === 'pine'
+        ? 'pine'
+        : tr.sp === 'cypress'
+          ? 'poplar'
+          : 'broadleaf',
+    tint: tr.tint,
+  }));
 
-  if (usedTrees.length > 0) {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4d3829, roughness: 0.92 });
-    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, flatShading: true });
-    materialCount += 2;
-
-    const trunkGeo = new THREE.CylinderGeometry(0.32, 0.56, 4.8, 5);
-    trunkGeo.translate(0, 2.3, 0);
-    const oakGeo = createOakCrownGeometry();
-    const pineGeo = createStonePineCrownGeometry();
-    const cypGeo = createCypressCrownGeometry();
-
-    // Split trees into North & South spatial clusters for crisp frustum culling
-    const halves: [WorldTreeItem[], WorldTreeItem[]] = [[], []];
-    usedTrees.forEach((tr) => halves[tr.z >= trackCenterZ ? 1 : 0].push(tr));
-
-    halves.forEach((cluster) => {
-      if (cluster.length === 0) return;
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, cluster.length);
-      cluster.forEach((tr, idx) => {
-        if (tr.x < minX) minX = tr.x; if (tr.x > maxX) maxX = tr.x;
-        if (tr.z < minZ) minZ = tr.z; if (tr.z > maxZ) maxZ = tr.z;
-        const wy = terrainY(tr.x, tr.z);
-        dummy.position.set(tr.x, wy - 0.15, tr.z);
-        dummy.rotation.set(0, tr.yaw, 0);
-        dummy.scale.set(tr.s, tr.sp === 'pine' ? tr.s * 1.45 : tr.s, tr.s);
-        dummy.updateMatrix();
-        trunks.setMatrixAt(idx, dummy.matrix);
-      });
-      const bSphere = new THREE.Sphere(
-        new THREE.Vector3((minX + maxX) * 0.5, groundY + 6, (minZ + maxZ) * 0.5),
-        Math.hypot((maxX - minX) * 0.5, (maxZ - minZ) * 0.5) + 40
-      );
-      trunks.instanceMatrix.needsUpdate = true;
-      trunks.boundingSphere = bSphere.clone();
-      group.add(trunks);
-
-      const bySpecies: Array<{ items: WorldTreeItem[]; geo: THREE.BufferGeometry }> = [
-        { items: cluster.filter((t) => t.sp === 'oak' || t.sp === 'birch'), geo: oakGeo },
-        { items: cluster.filter((t) => t.sp === 'pine'), geo: pineGeo },
-        { items: cluster.filter((t) => t.sp === 'cypress'), geo: cypGeo },
-      ];
-      bySpecies.forEach(({ items, geo }) => {
-        if (items.length === 0) return;
-        const inst = new THREE.InstancedMesh(geo, canopyMat, items.length);
-        items.forEach((tr, idx) => {
-          const wy = terrainY(tr.x, tr.z);
-          dummy.position.set(tr.x, wy - 0.15, tr.z);
-          dummy.rotation.set(0, tr.yaw, 0);
-          dummy.scale.setScalar(tr.s);
-          dummy.updateMatrix();
-          inst.setMatrixAt(idx, dummy.matrix);
-          inst.setColorAt(idx, colorObj.setHex(tr.tint));
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        inst.boundingSphere = bSphere.clone();
-        group.add(inst);
-      });
+  // Seeded scatter top-up up to targetTreeCount (400 / 1000 / 2000 / 3500) avoiding road & grandstands
+  const rng = createSeededRng(10293847);
+  const speciesPool: TreeSpecies[] = ['pine', 'broadleaf', 'broadleaf', 'poplar', 'bush', 'dead'];
+  const tintPool = [0x2d5a27, 0x3a6b31, 0x244c22, 0x457538, 0x325e2e, 0x5c5346];
+  let scatterAttempts = 0;
+  while (treePlacements.length < targetTreeCount && scatterAttempts < targetTreeCount * 6) {
+    scatterAttempts++;
+    const bandRoll = rng();
+    const minR = bandRoll < 0.45 ? 140 : bandRoll < 0.8 ? 320 : 520;
+    const maxR = bandRoll < 0.45 ? 360 : bandRoll < 0.8 ? 620 : 880;
+    const rad = minR + rng() * (maxR - minR);
+    const ang = rng() * Math.PI * 2;
+    const tx = trackCenterX + Math.cos(ang) * rad;
+    const tz = trackCenterZ + Math.sin(ang) * rad;
+    if (!isClearOfTrack(tx, tz, halfWidth + 16.5) || !isClearOfStructures(tx, tz)) continue;
+    const sp = speciesPool[Math.floor(rng() * speciesPool.length)];
+    treePlacements.push({
+      x: tx,
+      y: terrainY(tx, tz) - 0.15,
+      z: tz,
+      scale: 0.82 + rng() * 0.56,
+      yaw: rng() * Math.PI * 2,
+      species: sp,
+      tint: sp === 'dead' ? 0x6b5e4c : tintPool[Math.floor(rng() * 5)],
     });
+  }
+
+  if (treePlacements.length > 0 && treeBillboardTex) {
+    const tRes = buildInstancedTrees(
+      group,
+      localCuller,
+      treePlacements,
+      treeBillboardTex,
+      localWind,
+      4
+    );
+    materialCount += tRes.materialCount;
+    localDisposables.push(...tRes.disposables);
   }
 
   // 6. Grounded Woodland Shrubs / Bushes & Trackside Verge Grass Tufts

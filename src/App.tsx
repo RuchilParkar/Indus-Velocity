@@ -13,13 +13,14 @@ import { soundEngine } from './audio/soundEngine';
 import { useMenuGamepadNavigation } from './input/gamepad';
 import {
   CameraMode,
+  CarbonFinish,
   GraphicsQuality,
   MenuScreen,
   RaceConfig,
   StoryCampaignChapter,
   StoryChapter,
 } from './types/game';
-import { ShowroomScene } from './components/three/ShowroomScene';
+import { ShowroomScene, InspectorTarget } from './components/three/ShowroomScene';
 import { RaceScene } from './components/three/RaceScene';
 import { TopBar } from './components/menu/TopBar';
 import { HomeMenu } from './components/menu/HomeMenu';
@@ -30,7 +31,13 @@ import { TrackSelectionView } from './components/menu/TrackSelectionView';
 import { SettingsView } from './components/menu/SettingsView';
 import { DriverNameModal } from './components/menu/DriverNameModal';
 import { StoryCutsceneModal } from './components/story/StoryCutsceneModal';
-import { getCarHeroColor, getTrackHeroColor, hexToRgbCss } from './components/ui';
+import {
+  getCarHeroColor,
+  getTrackHeroColor,
+  hexToRgbCss,
+  resolveSpatialTheme,
+} from './components/ui';
+import { SpatialShowcase } from './components/ui/SpatialShowcase';
 import {
   requestImmersiveRaceMode,
   syncAppHeightVar,
@@ -88,6 +95,9 @@ export function App() {
   } | null>(null);
   const [showTrialChampionCard, setShowTrialChampionCard] = useState(false);
   const [garagePreviewCarId, setGaragePreviewCarId] = useState<string>(raceConfig.carId);
+  const [carbonFinish, setCarbonFinish] = useState<CarbonFinish>('Gloss');
+  const [inspectorMode, setInspectorMode] = useState(false);
+  const [inspectorTarget, setInspectorTarget] = useState<InspectorTarget>('overview');
 
   const selectedCar = getCarById(raceConfig.carId);
   const selectedTrack = getTrackById(raceConfig.trackId);
@@ -289,9 +299,18 @@ export function App() {
   const heroInk = activeScreen === 'tracks' ? trackTheme.heroInk : carTheme.heroInk;
   const secondaryHex = activeScreen === 'tracks' ? trackTheme.neon : carTheme.secondary;
   const neonHex = activeScreen === 'tracks' ? trackTheme.neon : carTheme.neon;
+  const spatialThemeMode = resolveSpatialTheme(settings.spatialTheme, raceConfig.timeOfDay);
+  const reduceTransparency = Boolean(
+    settings.reduceTransparency || settings.graphicsQuality === 'Low' || isCompactUi
+  );
+  const showDesignSystem =
+    Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).has('design-system');
 
   const themeShellStyle = {
     height: 'var(--app-height, 100dvh)',
+    '--sp-tint-rgb': hexToRgbCss(heroHex),
     '--mp-hero': heroHex,
     '--mp-hero-ink': heroInk,
     '--mp-hero-rgb': hexToRgbCss(heroHex),
@@ -307,22 +326,26 @@ export function App() {
   return (
     <div
       style={themeShellStyle}
-      className="fixed inset-0 w-full flex flex-col bg-[#0b0c10] text-[#f2efe9] overflow-hidden safe-area-shell"
+      data-spatial-theme={spatialThemeMode}
+      data-reduce-transparency={reduceTransparency ? 'true' : 'false'}
+      className="fixed inset-0 w-full flex flex-col bg-[var(--sp-bg)] text-[var(--sp-ink)] overflow-hidden safe-area-shell"
     >
-      {activeScreen !== 'home' && (
-        <ShowroomScene
-          carId={showroomCarId}
-          activeScreen={activeScreen}
-          graphicsQuality={settings.graphicsQuality}
-          helmetColor={getHelmetColors(helmetConfig).shell}
-          isCompact={isCompactUi}
-          isPortrait={isPortrait}
-        />
-      )}
+      {showDesignSystem && <SpatialShowcase />}
+      <ShowroomScene
+        carId={showroomCarId}
+        activeScreen={activeScreen}
+        graphicsQuality={settings.graphicsQuality}
+        helmetColor={getHelmetColors(helmetConfig).shell}
+        carbonFinish={carbonFinish}
+        inspectorMode={activeScreen === 'garage' && inspectorMode}
+        inspectorTarget={inspectorTarget}
+        isCompact={isCompactUi}
+        isPortrait={isPortrait}
+      />
 
       {activeScreen !== 'garage' && activeScreen !== 'home' && (
         <div
-          className="pointer-events-none fixed inset-0 z-[1] bg-[radial-gradient(circle_at_50%_40%,rgba(11,12,16,0.58),rgba(11,12,16,0.88))]"
+          className="pointer-events-none fixed inset-0 z-[1] bg-[radial-gradient(circle_at_50%_40%,rgba(9,11,16,0.45),rgba(9,11,16,0.78))]"
           aria-hidden="true"
         />
       )}
@@ -415,7 +438,13 @@ export function App() {
           credits={credits}
           helmetConfig={helmetConfig}
           brakeBias={settings.brakeBias ?? 56}
+          carbonFinish={carbonFinish}
+          inspectorMode={inspectorMode}
+          inspectorTarget={inspectorTarget}
           storyCh6Completed={storyProgress.completedNodeIds.includes('out-ch6')}
+          onSetCarbonFinish={setCarbonFinish}
+          onSetInspectorMode={setInspectorMode}
+          onSetInspectorTarget={setInspectorTarget}
           isCompact={isCompactUi}
           isPortrait={isPortrait}
           isCarUnlocked={isCarUnlocked}

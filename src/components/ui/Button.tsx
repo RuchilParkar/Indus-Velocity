@@ -1,103 +1,95 @@
 import React from 'react';
 import { soundEngine } from '../../audio/soundEngine';
 
-export function triggerPosterCameraShake(intensity = 1.0): void {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(new CustomEvent('iv-poster-shake', { detail: { intensity } }));
-}
-
-export type ButtonVariant = 'cta' | 'primary' | 'secondary' | 'gold' | 'ghost' | 'yellow' | 'paper';
+export type ButtonVariant =
+  | 'primary'
+  | 'secondary'
+  | 'icon'
+  | 'cta'
+  | 'default'
+  | 'ghost'
+  | 'danger'
+  | 'gold';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  active?: boolean;
+  fullWidth?: boolean;
+  pulse?: boolean;
+  shakeOnSelect?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
-  pulse?: boolean;
-  fullWidth?: boolean;
-  silent?: boolean;
-  soundRole?: 'select' | 'back';
-  shakeOnSelect?: boolean;
+}
+
+export function triggerPosterCameraShake(_intensity = 1): void {
+  // Spatial UI uses smooth spring press feedback instead of brutalist shake
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
-  cta:
-    'bg-[var(--mp-hero)] text-[var(--mp-hero-ink)] border-[3px] border-[#0b0c10] shadow-[4px_4px_0_#0b0c10] hover:bg-[#ffe600] hover:text-[#0b0c10] mp-sweep',
-  yellow:
-    'bg-[#ffe600] text-[#0b0c10] border-[3px] border-[#0b0c10] shadow-[4px_4px_0_#0b0c10] hover:bg-[#f2efe9] mp-sweep',
-  paper:
-    'bg-[#f2efe9] text-[#0b0c10] border-[3px] border-[#0b0c10] shadow-[4px_4px_0_#0b0c10] hover:bg-[#ffe600] mp-sweep',
   primary:
-    'bg-[#f2efe9] text-[#0b0c10] border-[3px] border-[#0b0c10] shadow-[4px_4px_0_#0b0c10] hover:bg-[#ffe600] mp-sweep',
+    'bg-[var(--sp-accent)] text-[var(--sp-accent-ink)] font-semibold border border-white/40 shadow-[0_10px_28px_var(--sp-accent-glow)] hover:brightness-110',
+  cta:
+    'bg-[var(--sp-accent)] text-[var(--sp-accent-ink)] font-semibold border border-white/40 shadow-[0_10px_28px_var(--sp-accent-glow)] hover:brightness-110',
   secondary:
-    'bg-[#14161d] text-[#f2efe9] border-[3px] border-[#f2efe9] shadow-[4px_4px_0_var(--mp-hero)] hover:bg-[#ffe600] hover:text-[#0b0c10] hover:border-[#0b0c10] mp-sweep',
-  gold:
-    'bg-[#f5b942] text-[#0b0c10] border-[3px] border-[#0b0c10] shadow-[4px_4px_0_#0b0c10] hover:bg-[#ffe600] mp-sweep',
+    'spatial-pill text-[var(--sp-ink)] font-medium hover:bg-white/15',
+  default:
+    'spatial-pill text-[var(--sp-ink)] font-medium hover:bg-white/15',
   ghost:
-    'bg-transparent text-[#f2efe9] border-[3px] border-transparent hover:border-[#f2efe9] hover:bg-[#14161d]',
+    'bg-transparent text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10 border border-transparent',
+  danger:
+    'bg-rose-500/85 text-white font-semibold border border-rose-300/40 shadow-[0_8px_24px_rgba(244,63,94,0.35)] hover:bg-rose-500',
+  gold:
+    'bg-amber-400 text-[#0f172a] font-semibold border border-amber-200/60 shadow-[0_8px_24px_rgba(251,191,36,0.35)] hover:brightness-105',
+  icon:
+    'spatial-pill text-[var(--sp-ink)] !px-0 aspect-square',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'min-h-[44px] px-4 text-sm gap-2',
-  md: 'min-h-[48px] px-5 text-base gap-2.5',
-  lg: 'min-h-[56px] px-7 text-lg gap-3',
+  sm: 'min-h-[44px] px-4 text-sm rounded-full',
+  md: 'min-h-[46px] px-5 text-base rounded-full',
+  lg: 'min-h-[54px] px-7 text-base rounded-full',
 };
 
 export const Button: React.FC<ButtonProps> = ({
   variant = 'secondary',
   size = 'md',
+  active = false,
+  fullWidth = false,
+  pulse: _pulse = false,
+  shakeOnSelect: _shake = false,
   leftIcon,
   rightIcon,
-  pulse: _pulse = false,
-  fullWidth = false,
-  silent = false,
-  soundRole = 'select',
-  shakeOnSelect = false,
   className = '',
   onClick,
   onMouseEnter,
-  onFocus,
+  disabled,
   children,
   ...rest
 }) => {
+  const activeStyle = active
+    ? 'ring-2 ring-[var(--sp-accent)] bg-white/18 text-[var(--sp-ink)]'
+    : '';
+
   return (
     <button
-      type={rest.type ?? 'button'}
-      onClick={(e) => {
-        if (!silent) {
-          if (soundRole === 'back') soundEngine.playBack();
-          else soundEngine.playClick();
-        }
-        if (shakeOnSelect) triggerPosterCameraShake(0.9);
-        onClick?.(e);
-      }}
+      type="button"
+      disabled={disabled}
       onMouseEnter={(e) => {
-        if (!silent) soundEngine.playHover();
+        if (!disabled) soundEngine.playHover();
         onMouseEnter?.(e);
       }}
-      onFocus={(e) => {
-        if (!silent) soundEngine.playHover();
-        onFocus?.(e);
+      onClick={(e) => {
+        if (!disabled) soundEngine.playClick();
+        onClick?.(e);
       }}
-      className={[
-        'group relative inline-flex items-center justify-center font-body font-bold uppercase tracking-wider mp-clip-sm transition-[transform,background-color,color,border-color] duration-140 cursor-pointer select-none active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-45 disabled:pointer-events-none',
-        VARIANT_CLASSES[variant],
-        SIZE_CLASSES[size],
-        fullWidth ? 'w-full' : '',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={`spatial-interactive inline-flex items-center justify-center gap-2.5 tracking-normal select-none cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${fullWidth ? 'w-full' : ''} ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${activeStyle} ${className}`}
       {...rest}
     >
       {leftIcon && <span className="shrink-0 flex items-center">{leftIcon}</span>}
-      <span className="truncate">{children}</span>
-      {rightIcon && (
-        <span className="shrink-0 flex items-center transition-transform duration-140 group-hover:translate-x-1">
-          {rightIcon}
-        </span>
-      )}
+      {children}
+      {rightIcon && <span className="shrink-0 flex items-center">{rightIcon}</span>}
     </button>
   );
 };

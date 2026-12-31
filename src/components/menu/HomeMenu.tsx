@@ -1,5 +1,13 @@
 import React from 'react';
-import { ArrowUpRight, Play } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  Compass,
+  Flag,
+  Play,
+  Settings,
+  Wrench,
+} from 'lucide-react';
 import {
   CircuitTrack,
   FormulaCar,
@@ -9,8 +17,7 @@ import {
 } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { formatRaceTime } from '../../utils/formatTime';
-import { Button, triggerPosterCameraShake } from '../ui';
-import { relativeLuminance } from '../ui/tokens';
+import { Button, GlassCard, GlassWindow, Pill, useSpatialParallax } from '../ui';
 import { TrackPreviewSvg } from './TrackPreviewSvg';
 
 interface HomeMenuProps {
@@ -30,11 +37,11 @@ interface HomeMenuProps {
   onQuickStartRace: () => void;
 }
 
-interface PosterWordItem {
+interface SpatialNavItem {
   id: MenuScreen;
-  code: string;
-  word: string;
+  label: string;
   meta: string;
+  icon: React.ReactNode;
 }
 
 export const HomeMenu: React.FC<HomeMenuProps> = ({
@@ -51,185 +58,167 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
   onNavigate,
   onQuickStartRace,
 }) => {
+  const parallax = useSpatialParallax(!isCompact);
   const lapsLabel = `${raceConfig.laps} ${raceConfig.laps === 1 ? 'Lap' : 'Laps'}`;
-  const isLightHero = relativeLuminance(selectedCar.livery.primary) > 0.42;
-  const heroInk = isLightHero ? '#0b0c10' : '#f2efe9';
-  const heroSubInk = isLightHero ? '#1e222d' : '#f2efe9';
-  const secondWordColor = isLightHero ? '#0b0c10' : '#ffe600';
-  const wordShadow = isLightHero ? '6px 6px 0 #f2efe9' : '6px 6px 0 #0b0c10';
 
-  const menuWords: PosterWordItem[] = [
+  const navItems: SpatialNavItem[] = [
     {
       id: 'play',
-      code: '01',
-      word: 'RACE',
+      label: 'Race',
       meta: `${lapsLabel} · ${raceConfig.difficulty}`,
+      icon: <Flag className="w-5 h-5" strokeWidth={1.8} />,
     },
     {
       id: 'story',
-      code: '02',
-      word: 'STORY',
+      label: 'Story',
       meta: `${storyClearedCount} of ${storyTotalCount} chapters`,
+      icon: <BookOpen className="w-5 h-5" strokeWidth={1.8} />,
     },
     {
       id: 'garage',
-      code: '03',
-      word: 'GARAGE',
+      label: 'Garage',
       meta: `#${selectedCar.number} ${selectedCar.name}`,
+      icon: <Wrench className="w-5 h-5" strokeWidth={1.8} />,
     },
     {
       id: 'tracks',
-      code: '04',
-      word: 'CIRCUITS',
+      label: 'Circuits',
       meta: '6 Grand Prix tracks',
+      icon: <Compass className="w-5 h-5" strokeWidth={1.8} />,
     },
     {
       id: 'settings',
-      code: '05',
-      word: 'SETTINGS',
-      meta: 'Display & controls',
+      label: 'Settings',
+      meta: 'Display, theme & controls',
+      icon: <Settings className="w-5 h-5" strokeWidth={1.8} />,
     },
   ];
 
   const handleSelectNav = (id: MenuScreen) => {
     soundEngine.playClick();
-    triggerPosterCameraShake(0.85);
     onNavigate(id);
   };
 
   // =========================================================================
-  // MOBILE PORTRAIT & COMPACT POSTER LAYOUT (390x844)
+  // MOBILE PORTRAIT & COMPACT SPATIAL HOME (390x844)
   // =========================================================================
   if (isCompact) {
     return (
       <div
         data-testid="home-mobile-layout"
-        className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden bg-[#0b0c10]"
+        className="relative z-10 flex-1 min-h-0 flex flex-col justify-between px-3 pb-3 pt-1 gap-3 overflow-y-auto"
       >
-        {/* Top Hero Colour Poster Block */}
-        <div
-          className="relative shrink-0 px-4 pt-4 pb-6 border-b-[3px] border-[#0b0c10]"
-          style={{
-            backgroundColor: 'var(--mp-hero)',
-            clipPath: 'polygon(0 0, 100% 0, 100% 88%, 0 100%)',
-          }}
-        >
-          <div className="flex items-center justify-between gap-2 text-sm font-medium" style={{ color: heroSubInk }}>
-            <span>Precision. Speed. Dominance.</span>
-            <span className="font-mono-tech text-xs">
+        {/* Top Floating Title & Driver Pill */}
+        <GlassWindow depth={1} className="px-4 py-3.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <Pill tone="accent">Season 2026</Pill>
+            <span className="text-xs font-medium text-[var(--sp-ink-muted)] tabular-nums">
               {driverName} · Lv {driverLevel}
             </span>
           </div>
-
-          <h1 className="mt-2 font-poster font-black uppercase leading-[0.84] tracking-[-0.02em] text-[clamp(2.5rem,11vw,3.8rem)] text-right whitespace-nowrap">
-            <span style={{ color: heroInk, textShadow: '4px 4px 0 #0b0c10' }}>
-              INDUS{' '}
-            </span>
-            <span
-              style={{
-                color: secondWordColor,
-                textShadow: isLightHero ? '4px 4px 0 #f2efe9' : '4px 4px 0 #0b0c10',
-              }}
-            >
-              VELOCITY
-            </span>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[var(--sp-ink)]">
+            Indus Velocity
           </h1>
-          <div className="mt-1 text-right font-mono-tech text-xs font-bold" style={{ color: heroSubInk }}>
-            Season 2026 · #{selectedCar.number} {selectedCar.team}
-          </div>
-        </div>
+          <p className="text-xs text-[var(--sp-ink-muted)] mt-0.5">
+            #{selectedCar.number} {selectedCar.name} · {selectedCar.specs.maxSpeedKmh} km/h
+          </p>
+        </GlassWindow>
 
-        {/* Diagonal yellow seam rule */}
-        <div className="h-2 bg-[#ffe600] shrink-0" aria-hidden="true" />
+        {/* Floating Main Navigation Glass Window */}
+        <GlassWindow depth={2} className="p-2.5 shrink-0">
+          <nav className="flex flex-col gap-1.5" aria-label="Main menu">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`home-nav-${item.id}`}
+                onClick={() => handleSelectNav(item.id)}
+                className="spatial-interactive flex items-center justify-between gap-3 min-h-[48px] px-3 py-2 rounded-2xl hover:bg-white/10 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="spatial-pill w-9 h-9 rounded-full flex items-center justify-center text-[var(--sp-accent)] shrink-0">
+                    {item.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base font-semibold text-[var(--sp-ink)] leading-tight">
+                      {item.label}
+                    </div>
+                    <div className="text-xs text-[var(--sp-ink-muted)] truncate">
+                      {item.meta}
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[var(--sp-ink-muted)] shrink-0" strokeWidth={1.8} />
+              </button>
+            ))}
+          </nav>
+        </GlassWindow>
 
-        {/* Clean Unboxed Navigation Rows */}
-        <nav className="flex-1 min-h-0 flex flex-col justify-center px-4 divide-y divide-white/10" aria-label="Main menu">
-          {menuWords.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`home-nav-${item.id}`}
-              onClick={() => handleSelectNav(item.id)}
-              className="group flex items-center justify-between gap-3 min-h-[52px] py-2 px-2 -mx-2 text-left hover:bg-[#ffe600] hover:text-[#0b0c10] focus-visible:bg-[#ffe600] focus-visible:text-[#0b0c10] transition-colors cursor-pointer"
-            >
-              <div className="flex items-baseline gap-3 min-w-0">
-                <span className="font-mono-tech text-xs font-bold text-[#ffe600] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10] w-6 shrink-0">
-                  {item.code}
-                </span>
-                <span className="font-poster font-black uppercase text-4xl leading-none tracking-tight text-[#f2efe9] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10]">
-                  {item.word}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="font-body text-sm text-[#c4c9d4] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10]">
-                  {item.meta}
-                </span>
-                <ArrowUpRight className="w-4 h-4 text-[#c4c9d4] group-hover:text-[#0b0c10]" strokeWidth={2} />
-              </div>
-            </button>
-          ))}
-        </nav>
-
-        {/* Clean Mobile Next Race Strip (full track name readable without truncation) */}
-        <div className="bg-[#f2efe9] text-[#0b0c10] border-t-[3px] border-[#0b0c10] px-4 py-3 shrink-0 space-y-2">
-          <div className="flex items-center justify-between gap-2 text-xs font-mono-tech font-bold text-[#2a2f3d]">
-            <span>NEXT RACE</span>
-            <span>
-              {lapsLabel} · {selectedTrack.lengthKm.toFixed(2)} km · {selectedTrack.lapRecord}
-            </span>
-          </div>
+        {/* Bottom Floating Next Race Card */}
+        <GlassWindow depth={3} className="p-3.5 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-10 bg-[#0b0c10] shrink-0 overflow-hidden">
+              <div className="w-12 h-10 rounded-xl bg-black/35 border border-white/10 shrink-0 overflow-hidden p-1">
                 <TrackPreviewSvg track={selectedTrack} showStartMarker={false} />
               </div>
-              <div className="font-poster font-black uppercase text-2xl leading-none text-[#0b0c10]">
-                {selectedTrack.name}
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-[var(--sp-accent)]">Next race</div>
+                <div className="text-base font-semibold text-[var(--sp-ink)] truncate">
+                  {selectedTrack.name}
+                </div>
+                <div className="text-xs text-[var(--sp-ink-muted)] tabular-nums">
+                  {lapsLabel} · {selectedTrack.lengthKm.toFixed(2)} km
+                </div>
               </div>
             </div>
             <Button
-              variant="cta"
+              variant="primary"
               size="sm"
-              shakeOnSelect
               data-testid="home-quick-start-btn"
               leftIcon={<Play className="w-4 h-4 fill-current" />}
               onClick={onQuickStartRace}
               className="shrink-0"
             >
-              Start Race
+              Start race
             </Button>
           </div>
-        </div>
+        </GlassWindow>
       </div>
     );
   }
 
   // =========================================================================
-  // DESKTOP / ULTRAWIDE MOTORSPORT POSTER HOME (1920x1080+)
+  // DESKTOP / ULTRAWIDE SPATIAL HOME (1920x1080+)
+  // Car centered in softly lit 3D space, floating glass windows left & right
   // =========================================================================
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col justify-between overflow-hidden bg-[#0b0c10]">
-      {/* Background Asymmetric Poster Color Split (Left Carbon, Diagonal Yellow Seam, Right Hero Livery Block) */}
-      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <div
-          className="absolute inset-y-0 right-0 w-[62%]"
-          style={{
-            backgroundColor: 'var(--mp-hero)',
-            clipPath: 'polygon(20% 0, 100% 0, 100% 100%, 2% 100%)',
-          }}
-        />
-        <div
-          className="hidden lg:block absolute inset-y-0 left-[41%] w-12 xl:w-16 bg-[#ffe600] border-x-[3px] border-[#0b0c10]"
-          style={{ transform: 'skewX(-11deg)' }}
-        />
-      </div>
+    <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-between overflow-hidden pointer-events-none">
+      {/* Main Spatial Asymmetric Field */}
+      <div className="flex-1 min-h-0 w-full max-w-[1840px] mx-auto px-8 xl:px-12 py-6 flex items-center justify-between gap-8">
+        {/* LEFT FLOATING GLASS WINDOW: Brand & Navigation */}
+        <GlassWindow
+          depth={2}
+          rounded="lg"
+          parallax={parallax}
+          className="pointer-events-auto w-[330px] xl:w-[365px] p-5 xl:p-6 shrink-0"
+        >
+          <div className="mb-5 px-1">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <Pill tone="accent">Season 2026</Pill>
+              <span className="text-xs font-medium text-[var(--sp-ink-muted)]">
+                {selectedCar.team}
+              </span>
+            </div>
+            <h1 className="text-4xl xl:text-[42px] font-semibold tracking-tight leading-tight text-[var(--sp-ink)]">
+              Indus Velocity
+            </h1>
+            <p className="text-sm text-[var(--sp-ink-muted)] mt-1">
+              Precision. Speed. Dominance.
+            </p>
+          </div>
 
-      {/* Main Content Grid */}
-      <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-between mp-anim-rise">
-        <div className="flex-1 min-h-0 w-full max-w-[1800px] mx-auto px-8 xl:px-12 py-8 flex items-center justify-between gap-12">
-          {/* LEFT ZONE: Huge Stacked Menu Words with Aligned Metadata Column */}
-          <nav className="w-full max-w-[600px] flex flex-col gap-2 shrink-0" aria-label="Main menu">
-            {menuWords.map((item) => (
+          <nav className="flex flex-col gap-2" aria-label="Main menu">
+            {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -237,143 +226,113 @@ export const HomeMenu: React.FC<HomeMenuProps> = ({
                 onClick={() => handleSelectNav(item.id)}
                 onMouseEnter={() => soundEngine.playHover()}
                 onFocus={() => soundEngine.playHover()}
-                className="mp-sweep group flex items-center justify-between gap-8 min-h-[68px] px-4 py-2 text-left hover:bg-[#ffe600] hover:text-[#0b0c10] focus-visible:bg-[#ffe600] focus-visible:text-[#0b0c10] transition-colors duration-140 cursor-pointer"
+                className="spatial-interactive group flex items-center justify-between gap-4 min-h-[56px] px-3.5 py-2.5 rounded-full bg-white/[0.04] hover:bg-white/[0.12] border border-transparent text-left cursor-pointer"
               >
-                <div className="flex items-baseline gap-5 min-w-0">
-                  <span className="font-mono-tech text-sm font-bold text-[#ffe600] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10] w-7 shrink-0">
-                    {item.code}
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <span className="spatial-pill w-10 h-10 rounded-full flex items-center justify-center text-[var(--sp-ink)] group-hover:text-[var(--sp-accent)] transition-colors shrink-0">
+                    {item.icon}
                   </span>
-                  <span className="font-poster font-black uppercase text-[clamp(3.6rem,5.4vw,5.25rem)] leading-[0.86] tracking-tight text-[#f2efe9] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10]">
-                    {item.word}
-                  </span>
+                  <div className="min-w-0">
+                    <div className="text-base font-semibold text-[var(--sp-ink)] leading-snug">
+                      {item.label}
+                    </div>
+                    <div className="text-xs text-[var(--sp-ink-muted)] truncate tabular-nums">
+                      {item.meta}
+                    </div>
+                  </div>
                 </div>
-
-                <div className="flex items-center gap-3 shrink-0">
-                  <span className="font-body text-base font-medium text-[#c4c9d4] group-hover:text-[#0b0c10] group-focus-visible:text-[#0b0c10] tabular-nums">
-                    {item.meta}
-                  </span>
-                  <ArrowUpRight
-                    className="w-5 h-5 text-[#c4c9d4] opacity-0 group-hover:opacity-100 group-hover:text-[#0b0c10] group-focus-visible:opacity-100 group-focus-visible:text-[#0b0c10] transition-opacity"
-                    strokeWidth={2.2}
-                  />
-                </div>
+                <ArrowRight
+                  className="w-4 h-4 text-[var(--sp-ink-muted)] opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all shrink-0"
+                  strokeWidth={1.8}
+                />
               </button>
             ))}
           </nav>
+        </GlassWindow>
 
-          {/* RIGHT ZONE: Calm Hero Field framing "INDUS VELOCITY" */}
-          <div className="flex-1 min-w-0 h-full flex flex-col justify-between items-end text-right py-2 pr-4 xl:pr-8">
-            {/* Top-Right Quiet Campaign & Driver Link */}
-            <div className="flex items-center gap-6 text-base font-medium" style={{ color: heroSubInk }}>
-              {nextStoryNode && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectNav('story')}
-                  onMouseEnter={() => soundEngine.playHover()}
-                  className="min-h-[44px] px-2 hover:underline underline-offset-4 cursor-pointer text-right"
-                  style={{ color: heroInk }}
-                >
-                  Next chapter: {nextStoryNode.code} · {nextStoryNode.title}
-                </button>
-              )}
-              <span className="opacity-40" aria-hidden="true">
-                |
-              </span>
-              <span className="font-mono-tech text-sm font-bold" style={{ color: heroInk }}>
-                {driverName} · Lv {driverLevel}
-              </span>
-            </div>
-
-            {/* Center-Right: Clean Hero Title in Open Space */}
-            <div className="my-auto max-w-full">
-              <p className="font-body text-base font-semibold mb-2" style={{ color: heroSubInk }}>
-                Season 2026 · {selectedCar.team}
-              </p>
-
-              <h1 className="font-poster font-black uppercase leading-[0.82] tracking-[-0.02em] text-[clamp(4.4rem,7.8vw,9.2rem)] select-none whitespace-nowrap">
-                <span style={{ color: heroInk, textShadow: wordShadow }}>
-                  INDUS{' '}
-                </span>
-                <span style={{ color: secondWordColor, textShadow: wordShadow }}>
-                  VELOCITY
-                </span>
-              </h1>
-
-              <p
-                className="mt-4 font-body text-lg xl:text-xl font-bold tracking-wide"
-                style={{ color: heroInk }}
-              >
-                Precision. Speed. Dominance.
-              </p>
-            </div>
-
-            {/* Bottom-Right Quiet Specs Line */}
-            <div
-              className="flex items-center gap-5 font-mono-tech text-base font-bold"
-              style={{ color: heroInk }}
-            >
-              <span>
-                #{selectedCar.number} {selectedCar.name}
-              </span>
-              <span className="opacity-45" aria-hidden="true">
-                ·
-              </span>
-              <span>{selectedCar.specs.maxSpeedKmh} km/h</span>
-              <span className="opacity-45" aria-hidden="true">
-                ·
-              </span>
-              <span>{selectedCar.specs.horsepower.toLocaleString()} hp</span>
-            </div>
-          </div>
+        {/* CENTER OPEN SPACE: Live 3D Showroom Car floats cleanly here */}
+        <div className="flex-1 min-w-0 h-full flex flex-col justify-end items-center pb-2">
+          <GlassCard className="pointer-events-auto px-5 py-2.5 rounded-full flex items-center gap-4 text-xs font-medium text-[var(--sp-ink-muted)] tabular-nums">
+            <span className="text-[var(--sp-ink)] font-semibold">
+              #{selectedCar.number} {selectedCar.name}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{selectedCar.specs.maxSpeedKmh} km/h</span>
+            <span aria-hidden="true">·</span>
+            <span>{selectedCar.specs.horsepower.toLocaleString()} hp</span>
+          </GlassCard>
         </div>
 
-        {/* BOTTOM "NEXT RACE" STRIP */}
-        <footer className="relative z-30 bg-[#f2efe9] text-[#0b0c10] border-t-[3px] border-[#0b0c10] px-8 xl:px-12 py-3 flex items-center justify-between gap-6 shrink-0">
-          <div className="flex items-center gap-5 min-w-0">
-            <span className="font-mono-tech text-xs font-bold uppercase tracking-wider px-2.5 py-1 bg-[#0b0c10] text-[#ffe600] shrink-0">
-              Next Race
-            </span>
+        {/* RIGHT FLOATING GLASS WINDOW: Next Race & Story Card */}
+        <div className="pointer-events-auto w-[300px] xl:w-[335px] flex flex-col gap-4 shrink-0">
+          {nextStoryNode && (
+            <GlassWindow depth={1} parallax={parallax} className="p-4">
+              <button
+                type="button"
+                onClick={() => handleSelectNav('story')}
+                onMouseEnter={() => soundEngine.playHover()}
+                className="spatial-interactive w-full flex items-center justify-between gap-3 rounded-2xl p-1 text-left cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--sp-accent)]">
+                    Next story chapter
+                  </div>
+                  <div className="text-sm font-semibold text-[var(--sp-ink)] truncate mt-0.5">
+                    {nextStoryNode.code} · {nextStoryNode.title}
+                  </div>
+                </div>
+                <span className="spatial-pill w-9 h-9 rounded-full flex items-center justify-center shrink-0">
+                  <ArrowRight className="w-4 h-4 text-[var(--sp-ink)]" strokeWidth={1.8} />
+                </span>
+              </button>
+            </GlassWindow>
+          )}
 
-            <div className="w-24 h-12 bg-[#0b0c10] shrink-0 overflow-hidden">
-              <TrackPreviewSvg track={selectedTrack} showStartMarker={false} />
+          <GlassWindow depth={3} rounded="lg" parallax={parallax} className="p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <Pill tone="accent">Next race</Pill>
+              <span className="text-xs font-medium text-[var(--sp-ink-muted)] tabular-nums">
+                {lapsLabel} · {raceConfig.difficulty}
+              </span>
             </div>
 
-            <div className="min-w-0">
-              <div className="font-poster font-black uppercase text-4xl leading-none tracking-tight text-[#0b0c10] truncate">
+            <div className="h-32 w-full rounded-[20px] bg-black/30 border border-white/10 p-3 flex items-center justify-center overflow-hidden">
+              <TrackPreviewSvg track={selectedTrack} showStartMarker />
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="text-2xl font-semibold tracking-tight text-[var(--sp-ink)] leading-snug">
                 {selectedTrack.name}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono-tech text-sm text-[#2a2f3d] mt-1">
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--sp-ink-muted)] tabular-nums">
                 <span>{selectedTrack.city}</span>
                 <span>·</span>
                 <span>{selectedTrack.lengthKm.toFixed(2)} km</span>
-                <span>·</span>
-                <span>{lapsLabel}</span>
-                <span>·</span>
-                <span>{raceConfig.difficulty}</span>
                 <span>·</span>
                 <span>Record {selectedTrack.lapRecord}</span>
                 {bestLapMs ? (
                   <>
                     <span>·</span>
-                    <span className="font-bold text-[#0b0c10]">Best {formatRaceTime(bestLapMs)}</span>
+                    <span className="text-[var(--sp-accent)] font-semibold">
+                      Best {formatRaceTime(bestLapMs)}
+                    </span>
                   </>
                 ) : null}
               </div>
             </div>
-          </div>
 
-          <Button
-            variant="cta"
-            size="lg"
-            shakeOnSelect
-            data-testid="home-quick-start-btn"
-            leftIcon={<Play className="w-5 h-5 fill-current" />}
-            onClick={onQuickStartRace}
-            className="font-poster text-2xl tracking-wider px-8 shrink-0"
-          >
-            Start Race
-          </Button>
-        </footer>
+            <Button
+              variant="primary"
+              size="lg"
+              data-testid="home-quick-start-btn"
+              leftIcon={<Play className="w-4 h-4 fill-current" />}
+              onClick={onQuickStartRace}
+              className="w-full"
+            >
+              Start race
+            </Button>
+          </GlassWindow>
+        </div>
       </div>
     </div>
   );

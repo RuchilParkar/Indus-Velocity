@@ -38,6 +38,10 @@ export type DashStyle = 'Wrap-around' | 'Compact' | 'Minimal';
 
 export type SpeedUnit = 'kmh' | 'mph';
 
+export type CarbonFinish = 'Gloss' | 'Matte' | 'Forged' | 'Naked';
+
+export type SpatialThemeMode = 'Auto' | 'Dark' | 'Light';
+
 export type TouchControlsMode = 'Auto' | 'On' | 'Off';
 
 export type TouchSteeringMode = 'Buttons' | 'Slide' | 'Tilt';
@@ -217,6 +221,10 @@ export interface GameSettings {
   dashStyle: DashStyle;
   speedUnit: SpeedUnit;
   weatherQuality?: WeatherQuality;
+  cloudResolution?: 'Quarter' | 'Half';
+  cloudSteps?: number;
+  spatialTheme?: SpatialThemeMode;
+  reduceTransparency?: boolean;
 }
 
 export interface RaceConfig {

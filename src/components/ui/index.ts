@@ -1,4 +1,28 @@
-export { POSTER_TOKENS, RC_TOKENS, getCarHeroColor, getTrackHeroColor, getContrastInk, hexToRgbCss } from './tokens';
+export {
+  SPATIAL_TOKENS,
+  POSTER_TOKENS,
+  RC_TOKENS,
+  resolveSpatialTheme,
+  getCarHeroColor,
+  getTrackHeroColor,
+  getContrastInk,
+  hexToRgbCss,
+} from './tokens';
+export { useSpatialParallax } from './useSpatialParallax';
+export type { SpatialParallaxState } from './useSpatialParallax';
+export { GlassWindow } from './GlassWindow';
+export type { GlassWindowProps } from './GlassWindow';
+export { GlassCard } from './GlassCard';
+export type { GlassCardProps } from './GlassCard';
+export { Pill } from './Pill';
+export type { PillProps } from './Pill';
+export { TabRail } from './TabRail';
+export type { TabRailItem } from './TabRail';
+export { Toolbar } from './Toolbar';
+export type { ToolbarProps } from './Toolbar';
+export { Slider } from './Slider';
+export { Toggle } from './Toggle';
+export { Gauge } from './Gauge';
 export { Button, triggerPosterCameraShake } from './Button';
 export type { ButtonVariant, ButtonSize } from './Button';
 export { Tile } from './Tile';

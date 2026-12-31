@@ -11,7 +11,9 @@ import {
   Monitor,
   Music,
   RotateCcw,
+  Sliders,
   Smartphone,
+  Sparkles,
   User,
   Volume2,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
   CameraMode,
   GameSettings,
   GraphicsQuality,
+  SpatialThemeMode,
   TouchControlSize,
   TouchControlsMode,
   TouchSteeringMode,
@@ -34,6 +37,15 @@ import {
   isIosSafariBrowser,
   toggleFullscreenSafe,
 } from '../../utils/device';
+import {
+  Button,
+  GlassCard,
+  GlassWindow,
+  Pill,
+  Slider,
+  Toggle,
+  useSpatialParallax,
+} from '../ui';
 
 interface SettingsViewProps {
   driverName: string;
@@ -44,6 +56,16 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onResetSettings: () => void;
 }
+
+type SettingsTabId = 'graphics' | 'gameplay' | 'controls' | 'audio' | 'profile';
+
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
+  { id: 'graphics', label: 'Graphics & Theme', icon: <Monitor className="w-4 h-4" /> },
+  { id: 'gameplay', label: 'Camera & HUD', icon: <Camera className="w-4 h-4" /> },
+  { id: 'controls', label: 'Driving & Controls', icon: <Sliders className="w-4 h-4" /> },
+  { id: 'audio', label: 'Audio', icon: <Volume2 className="w-4 h-4" /> },
+  { id: 'profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
+];
 
 const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; desc: string }> = [
   { id: 'Low', desc: '1.0x render scale, shadows off for integrated/mobile GPUs' },
@@ -108,13 +130,6 @@ const STEERING_MODES: Array<{ id: TouchSteeringMode; label: string }> = [
 
 const CONTROL_SIZES: TouchControlSize[] = ['S', 'M', 'L'];
 
-const BRUTAL_PANEL =
-  'bg-[#11131a] border-[3px] border-[#f2efe9]/25 shadow-[5px_5px_0_#000000]';
-const BRUTAL_BTN_ACTIVE =
-  'bg-[#ffe600] text-[#0b0c10] border-[3px] border-[#0b0c10] shadow-[3px_3px_0_#ff1f1f] font-bold';
-const BRUTAL_BTN_IDLE =
-  'bg-[#0b0c10] text-[#c4c9d4] border-2 border-white/20 hover:border-[#ffe600] hover:text-[#f2efe9]';
-
 export const SettingsView: React.FC<SettingsViewProps> = ({
   driverName,
   settings,
@@ -124,10 +139,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateSettings,
   onResetSettings,
 }) => {
+  const parallax = useSpatialParallax(!isCompact);
   const gamepad = useConnectedGamepad();
   const isTouchPrimary = detectPrimaryTouchDevice();
   const canFs = canUseFullscreenApi();
   const showIosFsHint = isIosSafariBrowser() && !canFs;
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>('graphics');
   const [isFullscreen, setIsFullscreen] = useState(() => isDocumentFullscreen());
   const [controlTab, setControlTab] = useState<'keyboard' | 'controller' | 'touch'>(() =>
     gamepad.connected ? 'controller' : isTouchPrimary ? 'touch' : 'keyboard'
@@ -136,6 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
   const [timingTestResult, setTimingTestResult] = useState<TimingSelfTestResult | null>(null);
   const [weatherTestResult, setWeatherTestResult] = useState<WeatherSelfTestReport | null>(null);
+
   const activeControls =
     controlTab === 'controller'
       ? GAMEPAD_CONTROLS
@@ -153,6 +172,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     window.setTimeout(() => setSavedNotice(false), 1800);
   };
 
+  const pillBtn = (active: boolean) =>
+    active
+      ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-ink)] font-semibold border border-white/40 shadow-[0_6px_18px_var(--sp-accent-glow)]'
+      : 'spatial-card text-[var(--sp-ink-muted)] hover:text-[var(--sp-ink)] hover:bg-white/10';
+
   return (
     <div
       data-testid={isCompact ? 'settings-mobile-layout' : 'settings-desktop-layout'}
@@ -160,177 +184,194 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     >
       <div
         className={`flex-1 min-h-0 scroll-panel custom-scroll ${
-          isCompact ? 'px-3 py-3' : 'px-6 md:px-8 py-6'
+          isCompact ? 'px-3 py-2' : 'px-8 lg:px-10 py-4'
         }`}
       >
-        <div className="max-w-7xl mx-auto space-y-5">
-          {/* Brutalist Poster Header */}
-          <div className="flex flex-wrap items-end justify-between gap-4 border-b-[4px] border-[#ffe600] pb-3">
-            <div>
-              <span className="inline-block px-2.5 py-0.5 bg-[#ff1f1f] text-[#f2efe9] font-mono-tech text-[11px] font-bold uppercase tracking-widest mb-1">
-                RACE CONTROL // CONFIG
-              </span>
-              <h1 className="font-poster font-black uppercase text-5xl sm:text-7xl leading-[0.85] tracking-tight text-[#f2efe9]">
-                SETTINGS
-              </h1>
+        <div className="max-w-[1440px] mx-auto h-full flex flex-col lg:flex-row gap-5 items-stretch">
+          {/* Left Floating Sidebar (Desktop) / Horizontal Pill Strip (Mobile) */}
+          <GlassWindow
+            depth={1}
+            parallax={parallax}
+            className="lg:w-[270px] shrink-0 p-4 flex flex-col justify-between gap-4"
+          >
+            <div className="space-y-4">
+              <div className="px-1 flex items-center justify-between gap-2">
+                <div>
+                  <Pill tone="accent">Auto-saved</Pill>
+                  <h1 className="text-2xl font-semibold tracking-tight text-[var(--sp-ink)] mt-2">
+                    Settings
+                  </h1>
+                </div>
+              </div>
+
+              <nav
+                aria-label="Settings categories"
+                className="flex lg:flex-col gap-1.5 overflow-x-auto pb-1 lg:pb-0"
+              >
+                {SETTINGS_TABS.map((t) => {
+                  const active = activeTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        setActiveTab(t.id);
+                      }}
+                      onMouseEnter={() => soundEngine.playHover()}
+                      className={`spatial-interactive flex items-center gap-3 min-h-[46px] px-3.5 rounded-full text-sm text-left shrink-0 cursor-pointer ${
+                        active
+                          ? 'bg-[var(--sp-accent)] text-[var(--sp-accent-ink)] font-semibold shadow-[0_8px_22px_var(--sp-accent-glow)]'
+                          : 'text-[var(--sp-ink-muted)] hover:bg-white/10 hover:text-[var(--sp-ink)]'
+                      }`}
+                    >
+                      <span className="shrink-0">{t.icon}</span>
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
             </div>
-            <div className="flex items-center gap-3">
-              <span className="px-2.5 py-1 bg-[#11131a] border-2 border-white/20 font-mono-tech text-[11px] uppercase text-[#c4c9d4]">
-                AUTO-SAVED
-              </span>
-              <button
-                type="button"
+
+            <div className="hidden lg:flex flex-col gap-2 pt-3 border-t border-white/10">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<RotateCcw className="w-4 h-4" />}
                 onClick={() => {
                   soundEngine.playClick();
                   onResetSettings();
                 }}
-                className="flex items-center gap-1.5 h-9 px-3.5 bg-[#0b0c10] hover:bg-[#ff1f1f] border-[3px] border-[#f2efe9] text-xs font-body font-bold uppercase text-[#f2efe9] shadow-[3px_3px_0_#000] cursor-pointer transition-colors"
+                className="w-full"
               >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={2} />
-                <span>Reset defaults</span>
-              </button>
+                Reset defaults
+              </Button>
             </div>
-          </div>
+          </GlassWindow>
 
-          <div
-            className={`grid grid-cols-1 lg:grid-cols-12 items-start ${
-              isCompact ? 'gap-4' : 'gap-6'
-            }`}
+          {/* Right Main Floating Glass Content Window */}
+          <GlassWindow
+            depth={2}
+            rounded="lg"
+            parallax={parallax}
+            className="flex-1 min-w-0 p-5 md:p-7 overflow-y-auto custom-scroll"
           >
-            <div className="lg:col-span-7 space-y-5">
-              {/* Driver Profile */}
-              <form
-                onSubmit={handleSaveName}
-                className={`${BRUTAL_PANEL} p-5 border-l-[6px] border-l-[#ff1f1f]`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2.5">
-                    <User className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                    <h2 className="font-poster text-2xl font-black uppercase tracking-wide text-[#f2efe9]">
-                      Indus Velocity · Driver Profile
+            {/* TAB 1: GRAPHICS & SPATIAL THEME */}
+            {activeTab === 'graphics' && (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-semibold text-[var(--sp-ink)]">
+                      Graphics &amp; Spatial Appearance
                     </h2>
+                    <p className="text-sm text-[var(--sp-ink-muted)] mt-0.5">
+                      Control 3D rendering detail, glass translucency, and weather effects.
+                    </p>
                   </div>
-                  <span className="font-mono-tech text-[11px] uppercase text-[#8e95a3]">
-                    Local Save
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <input
-                    id="driver-name-input"
-                    name="driverName"
-                    type="text"
-                    maxLength={18}
-                    value={nameDraft}
-                    onChange={(e) => setNameDraft(e.target.value)}
-                    aria-label="Driver name"
-                    className="flex-1 h-10 px-3 bg-[#0b0c10] border-2 border-white/25 focus:border-[#ffe600] font-mono-tech text-sm text-[#f2efe9] outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!nameDraft.trim()}
-                    className="h-10 px-5 bg-[#ff1f1f] hover:bg-[#ffe600] hover:text-[#0b0c10] disabled:bg-[#1a1d26] disabled:text-[#6e7685] border-[3px] border-[#0b0c10] shadow-[3px_3px_0_#000] text-[#f2efe9] text-xs font-body font-bold uppercase flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    {savedNotice && <Check className="w-3.5 h-3.5" strokeWidth={2.2} />}
-                    <span>{savedNotice ? 'Saved' : 'Save name'}</span>
-                  </button>
-                </div>
-              </form>
-
-              {/* Graphics Quality */}
-              <div className={`${BRUTAL_PANEL} p-5`}>
-                <div className="flex items-center gap-2.5 mb-4">
-                  <Monitor className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  <h2 className="font-poster text-2xl font-black uppercase tracking-wide text-[#f2efe9]">
-                    Graphics Quality
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {GRAPHICS_OPTIONS.map((opt) => {
-                    const active = settings.graphicsQuality === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playClick();
-                          onUpdateSettings({ graphicsQuality: opt.id });
-                        }}
-                        className={`p-3 text-left transition-colors cursor-pointer ${
-                          active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                        }`}
-                      >
-                        <div className="font-poster text-xl uppercase leading-none">{opt.id}</div>
-                        <p
-                          className={`text-[11px] mt-1.5 leading-snug ${
-                            active ? 'text-[#0b0c10]/85 font-medium' : 'text-[#8e95a3]'
-                          }`}
-                        >
-                          {opt.desc}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-4 pt-3 border-t-2 border-white/10 flex flex-wrap items-center justify-between gap-3">
-                  <label className="flex items-center gap-2.5 text-xs font-body font-semibold text-[#f2efe9] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      data-testid="smooth-performance-toggle"
-                      checked={settings.smoothPerformance !== false}
-                      onChange={(e) => onUpdateSettings({ smoothPerformance: e.target.checked })}
-                      className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                    />
-                    <span>Smooth performance (dynamic resolution scaling)</span>
-                  </label>
-
-                  <span className="font-mono-tech text-[11px] uppercase text-[#8e95a3]">
-                    {settings.smoothPerformance !== false ? 'AUTO 60 FPS' : 'NATIVE RES'}
-                  </span>
-                </div>
-
-                <div className="mt-3 pt-3 border-t-2 border-white/10 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-body font-bold uppercase text-[#f2efe9]">
-                      Camera shake
-                    </div>
-                    <div className="text-[11px] text-[#8e95a3]">
-                      Speed vibration and kerb bump feedback
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="camera-shake-toggle"
-                      onClick={() => {
-                        soundEngine.playClick();
-                        onUpdateSettings({ cameraShake: settings.cameraShake === false });
-                      }}
-                      className={`px-4 py-1.5 text-xs uppercase cursor-pointer transition-colors ${
-                        settings.cameraShake !== false ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                      }`}
+                  {(canFs || showIosFsHint) && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={
+                        isFullscreen ? (
+                          <Minimize2 className="w-4 h-4" />
+                        ) : (
+                          <Maximize2 className="w-4 h-4" />
+                        )
+                      }
+                      onClick={async () => setIsFullscreen(await toggleFullscreenSafe())}
                     >
-                      {settings.cameraShake !== false ? 'On' : 'Off'}
-                    </button>
+                      {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                    </Button>
+                  )}
+                </div>
+
+                {/* Spatial Theme & Reduce Transparency */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <GlassCard className="p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--sp-ink)]">
+                      <Sparkles className="w-4 h-4 text-[var(--sp-accent)]" />
+                      <span>Spatial theme</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Auto', 'Dark', 'Light'] as SpatialThemeMode[]).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ spatialTheme: mode });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.spatialTheme ?? 'Auto') === mode
+                          )}`}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-[var(--sp-ink-muted)]">
+                      Auto switches to Light glass in Morning sessions and Dark glass in Afternoon/Evening.
+                    </p>
+                  </GlassCard>
+
+                  <GlassCard className="p-4 flex flex-col justify-center">
+                    <Toggle
+                      label="Reduce transparency"
+                      description="Use solid panels instead of frosted blur (auto-enabled on Low & mobile)"
+                      checked={Boolean(settings.reduceTransparency)}
+                      onChange={(val) => onUpdateSettings({ reduceTransparency: val })}
+                    />
+                  </GlassCard>
+                </div>
+
+                {/* Graphics Quality */}
+                <div className="space-y-2.5">
+                  <div className="text-sm font-semibold text-[var(--sp-ink)]">
+                    3D Graphics preset
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    {GRAPHICS_OPTIONS.map((opt) => {
+                      const active = settings.graphicsQuality === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ graphicsQuality: opt.id });
+                          }}
+                          className={`spatial-interactive p-4 rounded-[20px] text-left cursor-pointer ${pillBtn(
+                            active
+                          )}`}
+                        >
+                          <div className="text-base font-semibold">{opt.id}</div>
+                          <p
+                            className={`text-xs mt-1 leading-snug ${
+                              active ? 'opacity-85' : 'text-[var(--sp-ink-muted)]'
+                            }`}
+                          >
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                {/* Weather Quality */}
-                <div className="mt-3 pt-3 border-t-2 border-white/10 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-body font-bold uppercase text-[#f2efe9]">
-                      Weather quality
+                {/* Weather Quality + Toggles */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <GlassCard className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-semibold text-[var(--sp-ink)]">
+                        Weather &amp; cloud quality
+                      </span>
+                      <span className="text-xs text-[var(--sp-ink-muted)]">
+                        Rain &amp; volumetric clouds
+                      </span>
                     </div>
-                    <div className="text-[11px] text-[#8e95a3]">
-                      Rain streaks, spray density &amp; wet mirror resolution
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {(['Off', 'Low', 'High'] as const).map((wq) => {
-                      const active = (settings.weatherQuality ?? 'High') === wq;
-                      return (
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Off', 'Low', 'High'] as const).map((wq) => (
                         <button
                           key={wq}
                           type="button"
@@ -339,198 +380,183 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             soundEngine.playClick();
                             onUpdateSettings({ weatherQuality: wq });
                           }}
-                          className={`px-3 py-1.5 text-xs uppercase cursor-pointer transition-colors ${
-                            active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                          }`}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.weatherQuality ?? 'High') === wq
+                          )}`}
                         >
                           {wq}
                         </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && (
-                  <div className="mt-3 pt-3 border-t-2 border-white/10 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setTimingTestResult(runTimingSelfTest())}
-                      className="px-3 py-1.5 bg-[#0b0c10] hover:bg-[#ffe600] hover:text-[#0b0c10] border-2 border-cyan-400 text-xs font-mono-tech font-bold uppercase text-cyan-300 cursor-pointer transition-colors"
-                    >
-                      Run 30/60/144 FPS Timing Self-Test
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setWeatherTestResult(runWeatherSelfTest())}
-                      className="ml-2 px-3 py-1.5 bg-[#0b0c10] hover:bg-[#ffe600] hover:text-[#0b0c10] border-2 border-emerald-400 text-xs font-mono-tech font-bold uppercase text-emerald-300 cursor-pointer transition-colors"
-                    >
-                      Run 3-Lap All-Weather Self-Test
-                    </button>
-                    {weatherTestResult && (
-                      <div className="text-[11px] font-mono-tech text-[#f2efe9] bg-[#0b0c10] p-2 border-2 border-white/15">
-                        <span
-                          className={
-                            weatherTestResult.passed ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'
-                          }
-                        >
-                          {weatherTestResult.passed ? 'PASS' : 'FAIL'}
-                        </span>{' '}
-                        · {weatherTestResult.results.length} weather states × 3 laps verified (0 NaNs)
-                      </div>
-                    )}
-                    {timingTestResult && (
-                      <div className="text-[11px] font-mono-tech text-[#f2efe9] bg-[#0b0c10] p-2 border-2 border-white/15">
-                        <span
-                          className={
-                            timingTestResult.passed ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'
-                          }
-                        >
-                          {timingTestResult.passed ? 'PASS' : 'FAIL'}
-                        </span>{' '}
-                        · Max diff across 30/60/144 FPS: {timingTestResult.maxDiffMs.toFixed(3)} ms
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Audio Mix */}
-              <div className={`${BRUTAL_PANEL} p-5 space-y-4`}>
-                <div className="flex items-center gap-2.5">
-                  <Volume2 className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  <h2 className="font-poster text-2xl font-black uppercase tracking-wide text-[#f2efe9]">
-                    Audio Mix
-                  </h2>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-2">
-                    <span className="text-[#c4c9d4] font-semibold flex items-center gap-2">
-                      <Volume2 className="w-3.5 h-3.5 text-[#8e95a3]" strokeWidth={1.8} />
-                      Sound effects &amp; engine
-                    </span>
-                    <span className="font-mono-tech font-bold text-[#ffe600]">
-                      {settings.soundVolume}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={settings.soundVolume}
-                    onChange={(e) => onUpdateSettings({ soundVolume: Number(e.target.value) })}
-                    className="racing-slider w-full"
-                    aria-label="Sound effects volume"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-2">
-                    <span className="text-[#c4c9d4] font-semibold flex items-center gap-2">
-                      <Music className="w-3.5 h-3.5 text-[#8e95a3]" strokeWidth={1.8} />
-                      Menu music volume
-                    </span>
-                    <span className="font-mono-tech font-bold text-[#ffe600]">
-                      {settings.musicVolume}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={settings.musicVolume}
-                    onChange={(e) => onUpdateSettings({ musicVolume: Number(e.target.value) })}
-                    className="racing-slider w-full"
-                    aria-label="Menu music volume"
-                  />
-                </div>
-              </div>
-
-              {/* Camera & Gameplay */}
-              <div className={`${BRUTAL_PANEL} p-5 space-y-4`}>
-                <div className="flex items-center gap-2.5">
-                  <Camera className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  <h2 className="font-poster text-2xl font-black uppercase tracking-wide text-[#f2efe9]">
-                    Camera, HUD &amp; Gameplay
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {CAMERA_MODES.map((cam) => {
-                    const active = settings.cameraMode === cam.id;
-                    return (
-                      <button
-                        key={cam.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playClick();
-                          onUpdateSettings({ cameraMode: cam.id });
-                        }}
-                        className={`p-3 text-left transition-colors cursor-pointer ${
-                          active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                        }`}
-                      >
-                        <div className="font-poster text-lg uppercase leading-none">
-                          {cam.id === 'Cockpit' ? 'Driver View' : cam.id}
-                        </div>
-                        <div
-                          className={`text-[11px] mt-1 ${
-                            active ? 'text-[#0b0c10]/80 font-medium' : 'text-[#8e95a3]'
-                          }`}
-                        >
-                          {cam.desc}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-                  <div className="bg-[#0b0c10] border-2 border-white/15 p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold uppercase text-[#f2efe9]">Driver FOV</span>
-                      <span className="font-mono-tech font-bold text-[#ffe600]">
-                        {settings.cockpitFov ?? 100}°
-                      </span>
+                      ))}
                     </div>
-                    <input
-                      type="range"
-                      min={80}
-                      max={120}
-                      step={1}
-                      value={settings.cockpitFov ?? 100}
-                      onChange={(e) => onUpdateSettings({ cockpitFov: Number(e.target.value) })}
-                      className="w-full accent-[#ffe600] cursor-pointer"
-                      aria-label="Driver view FOV"
-                    />
-                  </div>
-
-                  <div className="bg-[#0b0c10] border-2 border-white/15 p-3 space-y-2">
-                    <div className="text-xs font-bold uppercase text-[#f2efe9]">Head motion</div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(['Off', 'Low', 'Normal'] as const).map((hm) => (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      {(['Quarter', 'Half'] as const).map((cr) => (
                         <button
-                          key={hm}
+                          key={cr}
                           type="button"
                           onClick={() => {
                             soundEngine.playClick();
-                            onUpdateSettings({ headMotion: hm });
+                            onUpdateSettings({ cloudResolution: cr });
                           }}
-                          className={`py-1.5 text-xs uppercase cursor-pointer ${
-                            (settings.headMotion ?? 'Normal') === hm
-                              ? BRUTAL_BTN_ACTIVE
-                              : BRUTAL_BTN_IDLE
-                          }`}
+                          className={`spatial-interactive min-h-[38px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.cloudResolution ?? 'Quarter') === cr
+                          )}`}
                         >
-                          {hm}
+                          Clouds: {cr} Res
                         </button>
                       ))}
                     </div>
-                  </div>
+                    <Slider
+                      label="Cloud raymarch steps"
+                      value={settings.cloudSteps ?? 12}
+                      min={6}
+                      max={24}
+                      step={2}
+                      onChange={(v) => onUpdateSettings({ cloudSteps: v })}
+                    />
+                  </GlassCard>
 
-                  <div className="bg-[#0b0c10] border-2 border-white/15 p-3 space-y-2">
-                    <div className="text-xs font-bold uppercase text-[#f2efe9]">Cockpit HUD</div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                  <GlassCard className="p-4 space-y-3">
+                    <Toggle
+                      label="Smooth performance"
+                      description="Dynamic resolution scaler targeting 60 FPS"
+                      checked={settings.smoothPerformance !== false}
+                      testId="smooth-performance-toggle"
+                      onChange={(val) => onUpdateSettings({ smoothPerformance: val })}
+                    />
+                    <Toggle
+                      label="Camera shake"
+                      description="Speed vibration and kerb bump feedback"
+                      checked={settings.cameraShake !== false}
+                      testId="camera-shake-toggle"
+                      onChange={(val) => onUpdateSettings({ cameraShake: val })}
+                    />
+                  </GlassCard>
+                </div>
+
+                {(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV && (
+                  <GlassCard className="p-4 space-y-3">
+                    <div className="text-xs font-semibold text-[var(--sp-ink-muted)]">
+                      Developer diagnostics
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setTimingTestResult(runTimingSelfTest())}
+                      >
+                        Run 30/60/144 FPS Timing Test
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setWeatherTestResult(runWeatherSelfTest())}
+                      >
+                        Run 3-Lap All-Weather Test
+                      </Button>
+                    </div>
+                    {timingTestResult && (
+                      <div className="text-xs text-[var(--sp-ink)] tabular-nums">
+                        Timing: {timingTestResult.passed ? 'PASS' : 'FAIL'} · Max diff{' '}
+                        {timingTestResult.maxDiffMs.toFixed(3)} ms
+                      </div>
+                    )}
+                    {weatherTestResult && (
+                      <div className="text-xs text-[var(--sp-ink)] tabular-nums">
+                        Weather: {weatherTestResult.passed ? 'PASS' : 'FAIL'} ·{' '}
+                        {weatherTestResult.results.length} states × 3 laps (0 NaNs)
+                      </div>
+                    )}
+                  </GlassCard>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: CAMERA & HUD */}
+            {activeTab === 'gameplay' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-semibold text-[var(--sp-ink)]">
+                    Camera, Cockpit &amp; HUD
+                  </h2>
+                  <p className="text-sm text-[var(--sp-ink-muted)] mt-0.5">
+                    Configure driver eye-line, dashboard layout, and race assists.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {CAMERA_MODES.map((cam) => (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onUpdateSettings({ cameraMode: cam.id });
+                      }}
+                      className={`spatial-interactive p-3.5 rounded-[20px] text-left cursor-pointer ${pillBtn(
+                        settings.cameraMode === cam.id
+                      )}`}
+                    >
+                      <div className="text-sm font-semibold">{cam.id}</div>
+                      <div className="text-xs opacity-75 mt-0.5">{cam.desc}</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <GlassCard className="p-4 space-y-4">
+                    <Slider
+                      label="Cockpit FOV"
+                      value={settings.cockpitFov ?? 100}
+                      min={80}
+                      max={120}
+                      step={2}
+                      unit="°"
+                      onChange={(v) => onUpdateSettings({ cockpitFov: v })}
+                    />
+                    <div className="space-y-2">
+                      <div className="text-sm font-medium text-[var(--sp-ink)]">Head motion</div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['Off', 'Low', 'Normal'] as const).map((hm) => (
+                          <button
+                            key={hm}
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              onUpdateSettings({ headMotion: hm });
+                            }}
+                            className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                              (settings.headMotion ?? 'Normal') === hm
+                            )}`}
+                          >
+                            {hm}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="text-sm font-medium text-[var(--sp-ink)]">Dash style</div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['Wrap-around', 'Compact', 'Minimal'] as const).map((ds) => (
+                          <button
+                            key={ds}
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              onUpdateSettings({ dashStyle: ds });
+                            }}
+                            className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                              (settings.dashStyle ?? 'Wrap-around') === ds
+                            )}`}
+                          >
+                            {ds}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </GlassCard>
+
+                  <GlassCard className="p-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-2 pb-2">
                       {(['Minimal', 'Full'] as const).map((ch) => (
                         <button
                           key={ch}
@@ -539,48 +565,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             soundEngine.playClick();
                             onUpdateSettings({ cockpitHud: ch });
                           }}
-                          className={`py-1.5 text-xs uppercase cursor-pointer ${
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
                             (settings.cockpitHud ?? 'Minimal') === ch
-                              ? BRUTAL_BTN_ACTIVE
-                              : BRUTAL_BTN_IDLE
-                          }`}
+                          )}`}
                         >
-                          {ch}
+                          Cockpit HUD: {ch}
                         </button>
                       ))}
                     </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-[#0b0c10] border-2 border-white/15 p-3 space-y-2">
-                    <div className="text-xs font-bold uppercase text-[#f2efe9]">
-                      Speedometer dash style
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(['Wrap-around', 'Compact', 'Minimal'] as const).map((ds) => (
-                        <button
-                          key={ds}
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            onUpdateSettings({ dashStyle: ds });
-                          }}
-                          className={`py-1.5 text-xs uppercase cursor-pointer ${
-                            (settings.dashStyle ?? 'Wrap-around') === ds
-                              ? BRUTAL_BTN_ACTIVE
-                              : BRUTAL_BTN_IDLE
-                          }`}
-                        >
-                          {ds}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="bg-[#0b0c10] border-2 border-white/15 p-3 space-y-2">
-                    <div className="text-xs font-bold uppercase text-[#f2efe9]">Speed unit</div>
-                    <div className="grid grid-cols-2 gap-1.5">
+                    <div className="grid grid-cols-2 gap-2 pb-2">
                       {(['kmh', 'mph'] as const).map((unit) => (
                         <button
                           key={unit}
@@ -589,478 +582,405 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             soundEngine.playClick();
                             onUpdateSettings({ speedUnit: unit });
                           }}
-                          className={`py-1.5 text-xs uppercase cursor-pointer ${
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
                             (settings.speedUnit ?? 'kmh') === unit
-                              ? BRUTAL_BTN_ACTIVE
-                              : BRUTAL_BTN_IDLE
-                          }`}
+                          )}`}
                         >
-                          {unit === 'kmh' ? 'KM/H' : 'MPH'}
+                          {unit === 'kmh' ? 'km/h' : 'mph'}
+                        </button>
+                      ))}
+                    </div>
+                    <Toggle
+                      label="Show circuit minimap"
+                      checked={settings.showMinimap}
+                      onChange={(v) => onUpdateSettings({ showMinimap: v })}
+                    />
+                    <Toggle
+                      label="Show racing line"
+                      checked={settings.showRacingLine}
+                      onChange={(v) => onUpdateSettings({ showRacingLine: v })}
+                    />
+                    <Toggle
+                      label="Skip story dialogue"
+                      checked={Boolean(settings.skipStoryDialogue)}
+                      onChange={(v) => onUpdateSettings({ skipStoryDialogue: v })}
+                    />
+                    <Toggle
+                      label="Show Hades Ghost"
+                      checked={settings.showHadesGhost !== false}
+                      onChange={(v) => onUpdateSettings({ showHadesGhost: v })}
+                    />
+                  </GlassCard>
+                </div>
+
+                <GlassCard className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-[var(--sp-ink)]">
+                      Story race length
+                    </div>
+                    <div className="text-xs text-[var(--sp-ink-muted)]">
+                      Compact (1-3 laps), Medium, or Full distance
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    {(['Compact', 'Medium', 'Full'] as const).map((len) => (
+                      <button
+                        key={len}
+                        type="button"
+                        data-testid={`story-length-${len}`}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onUpdateSettings({ storyRaceLength: len });
+                        }}
+                        className={`spatial-interactive min-h-[44px] px-4 rounded-full text-xs cursor-pointer ${pillBtn(
+                          (settings.storyRaceLength ?? 'Compact') === len
+                        )}`}
+                      >
+                        {len}
+                      </button>
+                    ))}
+                  </div>
+                </GlassCard>
+              </div>
+            )}
+
+            {/* TAB 3: DRIVING & CONTROLS */}
+            {activeTab === 'controls' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-semibold text-[var(--sp-ink)]">
+                    Handling, Touch &amp; Controls
+                  </h2>
+                  <p className="text-sm text-[var(--sp-ink-muted)] mt-0.5">
+                    Tune physics assists, steering curve, and input bindings.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <GlassCard className="p-4 space-y-4">
+                    <div className="text-sm font-semibold text-[var(--sp-ink)]">
+                      Handling preset
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Beginner', 'Normal', 'Pro'] as const).map((hp) => (
+                        <button
+                          key={hp}
+                          type="button"
+                          data-testid={`handling-preset-${hp}`}
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ handlingPreset: hp });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.handlingPreset ?? 'Normal') === hp
+                          )}`}
+                        >
+                          {hp}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['Automatic', 'Manual'] as const).map((tm) => (
+                        <button
+                          key={tm}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ transmissionMode: tm });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.transmissionMode ?? 'Automatic') === tm
+                          )}`}
+                        >
+                          {tm} gears
+                        </button>
+                      ))}
+                    </div>
+
+                    <Slider
+                      label="Steering sensitivity"
+                      value={settings.steeringSensitivity ?? 100}
+                      min={50}
+                      max={150}
+                      step={5}
+                      unit="%"
+                      onChange={(v) => onUpdateSettings({ steeringSensitivity: v })}
+                    />
+
+                    <Toggle
+                      label="ABS braking"
+                      checked={settings.absEnabled !== false}
+                      onChange={(v) => onUpdateSettings({ absEnabled: v })}
+                    />
+                    <Toggle
+                      label="Cosmetic damage"
+                      checked={settings.cosmeticDamageEnabled !== false}
+                      onChange={(v) => onUpdateSettings({ cosmeticDamageEnabled: v })}
+                    />
+                  </GlassCard>
+
+                  <GlassCard className="p-4 space-y-4">
+                    <div className="text-sm font-semibold text-[var(--sp-ink)]">
+                      Mobile touch layout
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {TOUCH_MODES.map((tm) => (
+                        <button
+                          key={tm.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ touchControls: tm.id });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.touchControls ?? 'Auto') === tm.id
+                          )}`}
+                        >
+                          {tm.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {STEERING_MODES.map((sm) => (
+                        <button
+                          key={sm.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ touchSteeringMode: sm.id });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.touchSteeringMode ?? 'Buttons') === sm.id
+                          )}`}
+                        >
+                          {sm.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {CONTROL_SIZES.map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            onUpdateSettings({ touchControlSize: sz });
+                          }}
+                          className={`spatial-interactive min-h-[44px] rounded-full text-xs cursor-pointer ${pillBtn(
+                            (settings.touchControlSize ?? 'M') === sz
+                          )}`}
+                        >
+                          Size {sz}
+                        </button>
+                      ))}
+                    </div>
+                    <Slider
+                      label="Touch opacity"
+                      value={settings.touchControlOpacity ?? 45}
+                      min={25}
+                      max={80}
+                      step={5}
+                      unit="%"
+                      onChange={(v) => onUpdateSettings({ touchControlOpacity: v })}
+                    />
+                    <Toggle
+                      label="Left-handed layout"
+                      checked={Boolean(settings.touchLeftHanded)}
+                      onChange={(v) => onUpdateSettings({ touchLeftHanded: v })}
+                    />
+                    <Toggle
+                      label="Touch haptics"
+                      checked={settings.touchHaptics !== false}
+                      onChange={(v) => onUpdateSettings({ touchHaptics: v })}
+                    />
+                  </GlassCard>
+                </div>
+
+                {/* Control Bindings Reference */}
+                <GlassCard className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-[var(--sp-ink)]">
+                      Controls reference
+                    </span>
+                    <div className="flex gap-2">
+                      {[
+                        { id: 'keyboard' as const, label: 'Keyboard', icon: <Keyboard className="w-3.5 h-3.5" /> },
+                        { id: 'controller' as const, label: 'Controller', icon: <Gamepad2 className="w-3.5 h-3.5" /> },
+                        { id: 'touch' as const, label: 'Touch', icon: <Smartphone className="w-3.5 h-3.5" /> },
+                      ].map((ct) => (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setControlTab(ct.id);
+                          }}
+                          className={`spatial-interactive min-h-[38px] px-3.5 rounded-full text-xs inline-flex items-center gap-1.5 cursor-pointer ${pillBtn(
+                            controlTab === ct.id
+                          )}`}
+                        >
+                          {ct.icon}
+                          <span>{ct.label}</span>
                         </button>
                       ))}
                     </div>
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {activeControls.map((row) => (
+                      <div
+                        key={row.action}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-2xl bg-white/[0.04] text-xs"
+                      >
+                        <span className="text-[var(--sp-ink-muted)]">{row.action}</span>
+                        <span className="font-semibold text-[var(--sp-ink)] tabular-nums">
+                          {row.keys}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </GlassCard>
+              </div>
+            )}
+
+            {/* TAB 4: AUDIO */}
+            {activeTab === 'audio' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-semibold text-[var(--sp-ink)]">Audio Mix</h2>
+                  <p className="text-sm text-[var(--sp-ink-muted)] mt-0.5">
+                    Balance procedural engine audio, weather ambience, and soundtrack volume.
+                  </p>
                 </div>
 
-                <div className="pt-2 flex flex-wrap gap-5">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.showMinimap}
-                      onChange={(e) => onUpdateSettings({ showMinimap: e.target.checked })}
-                      className="accent-[#ffe600] w-4 h-4 cursor-pointer"
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <GlassCard className="p-5 space-y-4">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--sp-ink)]">
+                      <Volume2 className="w-4 h-4 text-[var(--sp-accent)]" />
+                      <span>Race &amp; UI Sound Effects</span>
+                    </div>
+                    <Slider
+                      label="Effects volume"
+                      value={settings.soundVolume}
+                      min={0}
+                      max={100}
+                      step={1}
+                      unit="%"
+                      onChange={(v) => onUpdateSettings({ soundVolume: v })}
                     />
-                    <span>Show track minimap</span>
-                  </label>
+                  </GlassCard>
 
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.showRacingLine}
-                      onChange={(e) => onUpdateSettings({ showRacingLine: e.target.checked })}
-                      className="accent-[#ffe600] w-4 h-4 cursor-pointer"
+                  <GlassCard className="p-5 space-y-4">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-[var(--sp-ink)]">
+                      <Music className="w-4 h-4 text-[var(--sp-accent)]" />
+                      <span>Menu &amp; Podium Music</span>
+                    </div>
+                    <Slider
+                      label="Music volume"
+                      value={settings.musicVolume}
+                      min={0}
+                      max={100}
+                      step={1}
+                      unit="%"
+                      onChange={(v) => onUpdateSettings({ musicVolume: v })}
                     />
-                    <span>Show racing line</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(settings.skipStoryDialogue)}
-                      onChange={(e) => onUpdateSettings({ skipStoryDialogue: e.target.checked })}
-                      className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                    />
-                    <span>Skip story dialogue</span>
-                  </label>
-
-                  <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.showHadesGhost !== false}
-                      onChange={(e) => onUpdateSettings({ showHadesGhost: e.target.checked })}
-                      className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                    />
-                    <span>Show Hades ghost (Trials)</span>
-                  </label>
-                </div>
-
-                <div className="pt-2">
-                  <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-1.5">
-                    Story race distance
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'Compact', desc: '3–5 laps · Fast paced' },
-                        { id: 'Medium', desc: '10–18 laps · Strategy' },
-                        { id: 'Full', desc: '30–55 laps · Script GP' },
-                      ] as const
-                    ).map((lenOpt) => {
-                      const active = (settings.storyRaceLength ?? 'Compact') === lenOpt.id;
-                      return (
-                        <button
-                          key={lenOpt.id}
-                          type="button"
-                          data-testid={`story-length-${lenOpt.id}`}
-                          onClick={() => {
-                            soundEngine.playClick();
-                            onUpdateSettings({ storyRaceLength: lenOpt.id });
-                          }}
-                          className={`p-2.5 text-left transition-colors cursor-pointer ${
-                            active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                          }`}
-                        >
-                          <div className="font-poster text-lg uppercase leading-none">{lenOpt.id}</div>
-                          <div
-                            className={`text-[10px] mt-1 ${
-                              active ? 'text-[#0b0c10]/80 font-medium' : 'text-[#8e95a3]'
-                            }`}
-                          >
-                            {lenOpt.desc}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Handling, Assists & Transmission */}
-                <div className="pt-3 border-t-2 border-white/10 space-y-3">
-                  <div>
-                    <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-2">
-                      Handling assist preset
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'Beginner', desc: 'High TC & stability' },
-                          { id: 'Normal', desc: 'Balanced traction' },
-                          { id: 'Pro', desc: 'Raw Pacejka grip' },
-                        ] as const
-                      ).map((hp) => {
-                        const active = (settings.handlingPreset ?? 'Normal') === hp.id;
-                        return (
-                          <button
-                            key={hp.id}
-                            type="button"
-                            data-testid={`handling-preset-${hp.id}`}
-                            onClick={() => {
-                              soundEngine.playClick();
-                              onUpdateSettings({ handlingPreset: hp.id });
-                            }}
-                            className={`p-2.5 text-left transition-colors cursor-pointer ${
-                              active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                            }`}
-                          >
-                            <div className="font-poster text-lg uppercase leading-none">{hp.id}</div>
-                            <div
-                              className={`text-[10px] mt-1 ${
-                                active ? 'text-[#0b0c10]/80 font-medium' : 'text-[#8e95a3]'
-                              }`}
-                            >
-                              {hp.desc}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                    <div>
-                      <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-1.5">Gearbox</div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {(['Automatic', 'Manual'] as const).map((tm) => {
-                          const active = (settings.transmissionMode ?? 'Automatic') === tm;
-                          return (
-                            <button
-                              key={tm}
-                              type="button"
-                              onClick={() => {
-                                soundEngine.playClick();
-                                onUpdateSettings({ transmissionMode: tm });
-                              }}
-                              className={`h-9 px-2 text-xs uppercase transition-colors cursor-pointer ${
-                                active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                              }`}
-                            >
-                              {tm}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-4 pt-3 sm:pt-5">
-                      <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={settings.absEnabled !== false}
-                          onChange={(e) => onUpdateSettings({ absEnabled: e.target.checked })}
-                          className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                        />
-                        <span>ABS braking</span>
-                      </label>
-
-                      <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={settings.cosmeticDamageEnabled !== false}
-                          onChange={(e) =>
-                            onUpdateSettings({ cosmeticDamageEnabled: e.target.checked })
-                          }
-                          className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                        />
-                        <span>Cosmetic sparks</span>
-                      </label>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-bold uppercase text-[#c4c9d4]">
-                        Steering sensitivity
-                      </span>
-                      <span className="font-mono-tech font-bold text-[#ffe600]">
-                        {settings.steeringSensitivity ?? 100}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      data-testid="steering-sensitivity-slider"
-                      min={50}
-                      max={150}
-                      step={5}
-                      value={settings.steeringSensitivity ?? 100}
-                      onChange={(e) =>
-                        onUpdateSettings({ steeringSensitivity: Number(e.target.value) })
-                      }
-                      className="racing-slider w-full"
-                      aria-label="Steering sensitivity"
-                    />
-                  </div>
-                </div>
-
-                {/* Touch Controls */}
-                <div className="pt-3 border-t-2 border-white/10 space-y-4">
-                  <div>
-                    <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-2 flex items-center gap-2">
-                      <Smartphone className="w-3.5 h-3.5 text-[#ffe600]" strokeWidth={2} />
-                      <span>Mobile touch controls</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      {TOUCH_MODES.map((tm) => {
-                        const active = (settings.touchControls ?? 'Auto') === tm.id;
-                        return (
-                          <button
-                            key={tm.id}
-                            type="button"
-                            onClick={() => {
-                              soundEngine.playClick();
-                              onUpdateSettings({ touchControls: tm.id });
-                            }}
-                            className={`h-9 px-2 text-xs uppercase transition-colors cursor-pointer ${
-                              active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                            }`}
-                          >
-                            {tm.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-2">
-                        Steering mode
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {STEERING_MODES.map((sm) => {
-                          const active = (settings.touchSteeringMode ?? 'Buttons') === sm.id;
-                          return (
-                            <button
-                              key={sm.id}
-                              type="button"
-                              onClick={async () => {
-                                soundEngine.playClick();
-                                if (sm.id === 'Tilt') {
-                                  try {
-                                    const devOri = window.DeviceOrientationEvent as unknown as {
-                                      requestPermission?: () => Promise<'granted' | 'denied'>;
-                                    };
-                                    if (typeof devOri?.requestPermission === 'function') {
-                                      await devOri.requestPermission();
-                                    }
-                                  } catch {
-                                    // Ignore if unsupported
-                                  }
-                                }
-                                onUpdateSettings({ touchSteeringMode: sm.id });
-                              }}
-                              className={`h-8 px-2 text-xs uppercase transition-colors cursor-pointer flex items-center justify-center gap-1 ${
-                                active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                              }`}
-                            >
-                              {sm.id === 'Tilt' && <Compass className="w-3 h-3" strokeWidth={1.8} />}
-                              <span>{sm.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="text-xs font-bold uppercase text-[#c4c9d4] mb-2">
-                        Control size
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {CONTROL_SIZES.map((sz) => {
-                          const active = (settings.touchControlSize ?? 'M') === sz;
-                          return (
-                            <button
-                              key={sz}
-                              type="button"
-                              onClick={() => {
-                                soundEngine.playClick();
-                                onUpdateSettings({ touchControlSize: sz });
-                              }}
-                              className={`h-8 text-xs uppercase transition-colors cursor-pointer ${
-                                active ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                              }`}
-                            >
-                              {sz}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-2">
-                      <span className="font-bold uppercase text-[#c4c9d4]">
-                        Touch control opacity
-                      </span>
-                      <span className="font-mono-tech font-bold text-[#ffe600]">
-                        {settings.touchControlOpacity ?? 45}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={25}
-                      max={80}
-                      value={settings.touchControlOpacity ?? 45}
-                      onChange={(e) =>
-                        onUpdateSettings({ touchControlOpacity: Number(e.target.value) })
-                      }
-                      className="racing-slider w-full"
-                      aria-label="Touch control opacity"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap gap-6 pt-1">
-                    <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(settings.touchLeftHanded)}
-                        onChange={(e) => onUpdateSettings({ touchLeftHanded: e.target.checked })}
-                        className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                      />
-                      <span>Left-handed layout</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 text-xs font-semibold text-[#c4c9d4] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={settings.touchHaptics ?? true}
-                        onChange={(e) => onUpdateSettings({ touchHaptics: e.target.checked })}
-                        className="accent-[#ffe600] w-4 h-4 cursor-pointer"
-                      />
-                      <span>Touch haptics</span>
-                    </label>
-                  </div>
+                  </GlassCard>
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* Right: Control Instructions */}
-            <div className={`lg:col-span-5 ${BRUTAL_PANEL} p-5 space-y-4 border-t-[6px] border-t-[#ffe600]`}>
-              <div className="flex items-center justify-between gap-2 pb-3 border-b-2 border-white/15">
-                <div className="flex items-center gap-2.5">
-                  {controlTab === 'controller' ? (
-                    <Gamepad2 className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  ) : controlTab === 'touch' ? (
-                    <Smartphone className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  ) : (
-                    <Keyboard className="w-4 h-4 text-[#ffe600]" strokeWidth={2} />
-                  )}
-                  <h2 className="font-poster text-2xl font-black uppercase tracking-wide text-[#f2efe9]">
-                    Control Bindings
+            {/* TAB 5: DRIVER PROFILE */}
+            {activeTab === 'profile' && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-semibold text-[var(--sp-ink)]">
+                    Driver Profile &amp; Data
                   </h2>
+                  <p className="text-sm text-[var(--sp-ink-muted)] mt-0.5">
+                    Stored locally in your browser profile.
+                  </p>
                 </div>
 
-                <span
-                  className={`text-[11px] font-mono-tech font-bold uppercase px-2 py-0.5 border-2 ${
-                    gamepad.connected
-                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
-                      : 'bg-[#0b0c10] border-white/20 text-[#c4c9d4]'
-                  }`}
-                >
-                  {gamepad.connected ? gamepad.name : 'PLUG & PLAY'}
-                </span>
-              </div>
+                <GlassCard className="p-5 space-y-4 max-w-xl">
+                  <form onSubmit={handleSaveName} className="space-y-3">
+                    <label
+                      htmlFor="driver-name-input"
+                      className="block text-sm font-medium text-[var(--sp-ink)]"
+                    >
+                      Driver callsign
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        id="driver-name-input"
+                        name="driverName"
+                        type="text"
+                        maxLength={18}
+                        value={nameDraft}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        className="flex-1 min-h-[44px] px-4 rounded-full bg-black/25 border border-white/20 focus:border-[var(--sp-accent)] text-sm text-[var(--sp-ink)] outline-none"
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        disabled={!nameDraft.trim()}
+                        leftIcon={savedNotice ? <Check className="w-4 h-4" /> : undefined}
+                      >
+                        {savedNotice ? 'Saved' : 'Save name'}
+                      </Button>
+                    </div>
+                  </form>
 
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    setControlTab('keyboard');
-                  }}
-                  className={`h-9 text-xs uppercase transition-colors cursor-pointer ${
-                    controlTab === 'keyboard' ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                  }`}
-                >
-                  Keyboard
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    setControlTab('controller');
-                  }}
-                  className={`h-9 text-xs uppercase transition-colors cursor-pointer ${
-                    controlTab === 'controller' ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                  }`}
-                >
-                  Controller
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    setControlTab('touch');
-                  }}
-                  className={`h-9 text-xs uppercase transition-colors cursor-pointer ${
-                    controlTab === 'touch' ? BRUTAL_BTN_ACTIVE : BRUTAL_BTN_IDLE
-                  }`}
-                >
-                  Touch
-                </button>
-              </div>
-
-              <div className="divide-y-2 divide-white/[0.08]">
-                {activeControls.map((item) => (
-                  <div key={item.action} className="py-2.5 flex items-center justify-between gap-4">
-                    <span className="text-sm font-medium text-[#c4c9d4]">{item.action}</span>
-                    <kbd className="font-mono-tech text-xs font-bold px-2.5 py-1 bg-[#0b0c10] border-2 border-[#ffe600]/60 text-[#ffe600] shrink-0">
-                      {item.keys}
-                    </kbd>
+                  <div className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
+                    <div className="text-xs text-[var(--sp-ink-muted)]">
+                      Restore all graphics, audio, and control settings to defaults.
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={<Compass className="w-4 h-4" />}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onResetSettings();
+                      }}
+                    >
+                      Reset defaults
+                    </Button>
                   </div>
-                ))}
+                </GlassCard>
               </div>
-            </div>
-          </div>
+            )}
+          </GlassWindow>
         </div>
       </div>
 
-      {/* Sticky Bottom Back + Fullscreen Bar on Touch/Narrow Mobile */}
       {isCompact && onBack && (
         <div
           data-testid="settings-sticky-footer"
-          className="shrink-0 z-20 flex items-center justify-between gap-2.5 px-3 py-2 border-t-[3px] border-[#ffe600] bg-[#0b0c10]"
+          className="px-3 py-2.5 flex items-center justify-between gap-2 shrink-0"
         >
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
             data-testid="settings-sticky-back"
+            leftIcon={<ArrowLeft className="w-4 h-4" />}
             onClick={() => {
-              soundEngine.playClick();
+              soundEngine.playBack();
               onBack();
             }}
-            className="flex-1 min-h-[52px] px-4 bg-[#ff1f1f] text-[#f2efe9] border-[3px] border-[#0b0c10] shadow-[3px_3px_0_#ffe600] text-sm font-poster uppercase tracking-wider font-black flex items-center justify-center gap-2 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" strokeWidth={2} />
-            <span>Back to menu</span>
-          </button>
-
-          {canFs ? (
-            <button
-              type="button"
-              onClick={async () => {
-                soundEngine.playClick();
-                setIsFullscreen(await toggleFullscreenSafe());
-              }}
-              className="min-h-[52px] px-4 bg-[#11131a] border-[3px] border-white/25 text-xs font-bold uppercase text-[#f2efe9] flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-            >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              <span>{isFullscreen ? 'Exit' : 'Fullscreen'}</span>
-            </button>
-          ) : showIosFsHint ? (
-            <div className="px-3 py-2 bg-[#11131a] border-2 border-white/20 text-[11px] text-[#c4c9d4] max-w-[170px] leading-tight">
-              Add to Home Screen for fullscreen
-            </div>
-          ) : null}
+            Back
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<RotateCcw className="w-4 h-4" />}
+            onClick={() => {
+              soundEngine.playClick();
+              onResetSettings();
+            }}
+          >
+            Reset
+          </Button>
         </div>
       )}
     </div>

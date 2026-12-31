@@ -1,55 +1,81 @@
-import { CircuitTrack, FormulaCar } from '../../types/game';
+import { CircuitTrack, FormulaCar, SpatialThemeMode, TimeOfDay } from '../../types/game';
 
 /**
- * Motorsport Poster Design System Tokens
+ * Spatial UI Design Tokens
  *
- * High-contrast graphic racing poster palette: off-white paper, carbon black,
- * thick 3-4px borders, flat hard-edged offset shadows, dynamic hero color block,
- * and neon timing accent.
+ * Floating translucent glass windows over a softly lit 3D scene:
+ * neutral glass, specular top/left edge highlights, 3 depth layers,
+ * adaptive scene tint, and a single bright primary accent.
  */
-export const POSTER_TOKENS = {
+export const SPATIAL_TOKENS = {
   color: {
-    paper: '#F2EFE9',
-    carbon: '#0B0C10',
-    carbonElevated: '#14161D',
-    inkOnDark: '#F2EFE9',
-    inkMutedOnDark: '#C4C9D4',
-    inkOnLight: '#0B0C10',
-    inkMutedOnLight: '#2A2F3D',
-    hotYellow: '#FFE600',
-    signalRed: '#FF1F1F',
-    electricBlue: '#0066FF',
-    neonCyan: '#00E5FF',
-    emerald: '#16C765',
-    gold: '#F5B942',
+    bgDark: '#090B10',
+    bgLight: '#DBE4F0',
+    inkDark: '#F5F7FB',
+    inkMutedDark: 'rgba(235, 240, 250, 0.72)',
+    inkLight: '#0F172A',
+    inkMutedLight: 'rgba(15, 23, 42, 0.72)',
+    accent: '#38BDF8',
+    accentEmerald: '#34D399',
+    accentAmber: '#FBBF24',
+    accentRose: '#F43F5E',
+    // Compatibility color keys
+    paper: '#F5F7FB',
+    carbon: '#090B10',
+    carbonElevated: 'rgba(22, 26, 38, 0.76)',
+    inkOnDark: '#F5F7FB',
+    inkMutedOnDark: 'rgba(235, 240, 250, 0.72)',
+    inkOnLight: '#0F172A',
+    inkMutedOnLight: 'rgba(15, 23, 42, 0.72)',
+    hotYellow: '#38BDF8',
+    signalRed: '#F43F5E',
+    electricBlue: '#3B82F6',
+    neonCyan: '#38BDF8',
+    emerald: '#34D399',
+    gold: '#FBBF24',
+  },
+  blur: {
+    none: '0px',
+    glass: '16px',
+    pill: '12px',
+  },
+  radius: {
+    window: '28px',
+    windowLg: '34px',
+    card: '22px',
+    pill: '9999px',
+  },
+  depth: {
+    back: { z: -20, scale: 0.97, shadow: '0 12px 32px -12px rgba(0,0,0,0.42)' },
+    mid: { z: 0, scale: 1, shadow: 'var(--sp-shadow-mid)' },
+    front: { z: 24, scale: 1.01, shadow: 'var(--sp-shadow-high)' },
   },
   type: {
-    display: "'Big Shoulders Display', 'Archivo', sans-serif",
-    sans: "'Archivo', system-ui, -apple-system, sans-serif",
-    mono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
+    display: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+    sans: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+    mono: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
   },
   spacing: {
     touchMinPx: 44,
-    borderPx: 3,
-    borderThickPx: 4,
-    hardShadowSm: '3px 3px 0 #0B0C10',
-    hardShadowMd: '5px 5px 0 #0B0C10',
-    hardShadowHero: '6px 6px 0 var(--mp-hero)',
-  },
-  shape: {
-    clipChamferSm: 'polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%)',
-    clipChamferMd: 'polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px)',
-    clipPosterDiag: 'polygon(0 0, 100% 0, 84% 100%, 0 100%)',
-    clipTape: 'polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%)',
   },
   motion: {
-    easeSnap: 'cubic-bezier(0.16, 1, 0.3, 1)',
-    durationSnapMs: 140,
-    durationWipeMs: 320,
+    easeSpring: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    durationMs: 280,
+    windowEnterMs: 380,
   },
 } as const;
 
-export const RC_TOKENS = POSTER_TOKENS;
+export const POSTER_TOKENS = SPATIAL_TOKENS;
+export const RC_TOKENS = SPATIAL_TOKENS;
+
+export function resolveSpatialTheme(
+  preference: SpatialThemeMode | undefined,
+  timeOfDay: TimeOfDay
+): 'dark' | 'light' {
+  if (preference === 'Light') return 'light';
+  if (preference === 'Dark') return 'dark';
+  return timeOfDay === 'Morning' ? 'light' : 'dark';
+}
 
 function parseHexRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '').trim();
@@ -60,7 +86,7 @@ function parseHexRgb(hex: string): [number, number, number] {
           .map((c) => c + c)
           .join('')
       : clean;
-  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [255, 31, 31];
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return [56, 189, 248];
   return [
     parseInt(full.slice(0, 2), 16),
     parseInt(full.slice(2, 4), 16),
@@ -82,11 +108,8 @@ export function relativeLuminance(hex: string): number {
   );
 }
 
-/**
- * Ensures strong WCAG AA contrast on any solid poster color block.
- */
 export function getContrastInk(bgHex: string): string {
-  return relativeLuminance(bgHex) > 0.32 ? '#0B0C10' : '#F2EFE9';
+  return relativeLuminance(bgHex) > 0.36 ? '#0F172A' : '#F5F7FB';
 }
 
 export function hexToRgbCss(hex: string): string {
@@ -94,9 +117,6 @@ export function hexToRgbCss(hex: string): string {
   return `${r}, ${g}, ${b}`;
 }
 
-/**
- * Picks a bold graphic poster hero color from the car's livery + a contrasting neon accent.
- */
 export function getCarHeroColor(car: FormulaCar): {
   hero: string;
   heroInk: string;
@@ -104,15 +124,14 @@ export function getCarHeroColor(car: FormulaCar): {
   neon: string;
 } {
   const candidates = [car.livery.primary, car.livery.accent, car.livery.secondary];
-  let hero = candidates.find((c) => relativeLuminance(c) >= 0.075) ?? POSTER_TOKENS.color.signalRed;
-  if (relativeLuminance(hero) > 0.84 && relativeLuminance(car.livery.accent) >= 0.075) {
+  let hero = candidates.find((c) => relativeLuminance(c) >= 0.08) ?? SPATIAL_TOKENS.color.accent;
+  if (relativeLuminance(hero) > 0.85 && relativeLuminance(car.livery.accent) >= 0.08) {
     hero = car.livery.accent;
   }
   const secondary =
     candidates.find((c) => c.toLowerCase() !== hero.toLowerCase() && relativeLuminance(c) >= 0.08) ??
-    POSTER_TOKENS.color.hotYellow;
-  const neon =
-    relativeLuminance(hero) > 0.45 ? POSTER_TOKENS.color.neonCyan : POSTER_TOKENS.color.hotYellow;
+    SPATIAL_TOKENS.color.accent;
+  const neon = SPATIAL_TOKENS.color.accent;
 
   return {
     hero,
@@ -122,26 +141,23 @@ export function getCarHeroColor(car: FormulaCar): {
   };
 }
 
-/**
- * Picks a bold poster field color per circuit biome.
- */
 export function getTrackHeroColor(track: CircuitTrack): {
   hero: string;
   heroInk: string;
   neon: string;
 } {
-  const biomeMap: Record<CircuitTrack['biome'], string> = {
-    coastal: '#0066FF',
-    'night-marina': '#00D9FF',
-    alpine: '#FF1F1F',
-    cliffs: '#FFE600',
-    parkland: '#16C765',
-    desert: '#FFE600',
+  const map: Record<CircuitTrack['biome'], string> = {
+    coastal: '#38BDF8',
+    'night-marina': '#818CF8',
+    alpine: '#34D399',
+    cliffs: '#38BDF8',
+    parkland: '#34D399',
+    desert: '#F59E0B',
   };
-  const hero = biomeMap[track.biome] ?? POSTER_TOKENS.color.hotYellow;
+  const hero = map[track.biome] ?? SPATIAL_TOKENS.color.accent;
   return {
     hero,
     heroInk: getContrastInk(hero),
-    neon: relativeLuminance(hero) > 0.45 ? POSTER_TOKENS.color.neonCyan : POSTER_TOKENS.color.hotYellow,
+    neon: hero,
   };
 }
